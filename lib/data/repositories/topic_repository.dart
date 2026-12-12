@@ -1,0 +1,365 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:sembast/sembast.dart';
+
+import '../../core/code_utils.dart' as code_utils;
+import '../../core/json_cast.dart';
+import '../core/nga_dio_configurator.dart';
+import '../models/base_url_config.dart';
+import '../models/topic.dart';
+import '../models/topic_detail.dart';
+import '../models/topic_history.dart';
+
+enum _TopicFetchStrategy {
+  compactJsonDefaultUa,
+  compactJsonWindowsPhoneUa,
+  verboseJson,
+  legacyJs,
+}
+
+class TopicRepository {
+  TopicRepository(this.database, this._dio);
+
+  final Database database;
+  final Dio _dio;
+  final _historyStore = intMapStoreFactory.store('topic_histories');
+
+  Future<TopicListData> getTopicList({
+    int? fid,
+    int? authorId,
+    int? page,
+    bool recommend = false,
+    int type = 0,
+  }) async {
+    final buffer = StringBuffer('thread.php?__output=8');
+    if (fid != null) {
+      buffer.write(type == 1 ? '&stid=$fid' : '&fid=$fid');
+    }
+    if (authorId != null) buffer.write('&authorid=$authorId');
+    if (page != null) buffer.write('&page=$page');
+    if (recommend) buffer.write('&recommend=1&order_by=postdatedesc');
+
+    final response = await _dio.get<Map<String, dynamic>>(buffer.toString());
+    return TopicListData.fromJson(response.data ?? const {}, page);
+  }
+
+  Future<TopicListData> getUserReplies(int authorId, int page) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      'thread.php?__output=8&searchpost=1&authorid=$authorId&page=$page',
+    );
+    return TopicListData.fromJson(response.data ?? const {}, page);
+  }
+
+  Future<TopicListData> getFavouriteTopicList(int page) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      'thread.php?favor=1&__output=8&page=$page',
+    );
+    return TopicListData.fromJson(response.data ?? const {}, page);
+  }
+
+  Future<String?> addFavouriteTopic(int tid) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      'nuke.php?__lib=topic_favor&__output=8&__act=topic_favor&action=add&tid=$tid',
+    );
+    return response.data?['0']?.toString();
+  }
+
+  Future<String?> deleteFavouriteTopic(int tid, int page) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      'nuke.php',
+      data:
+          '__output=8&__lib=topic_favor&__act=topic_favor&action=del&page=$page&tidarray=$tid',
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    return response.data?['0']?.toString();
+  }
+
+  Future<TopicDetailData> getTopicDetail(
+    int tid,
+    int page, {
+    int? authorId,
+  }) async {
+    final query = 'tid=$tid&page=$page${authorId == null ? '' : '&authorid=$authorId'}';
+    return _fetchTopicDetailWithFallback(query);
+  }
+
+  Future<TopicDetailData> getTopicByPid(int pid) async {
+    return _fetchTopicDetailWithFallback('pid=$pid');
+  }
+
+  Future<TopicDetailData> _fetchTopicDetailWithFallback(String baseQuery) async {
+    Object? firstError;
+    StackTrace? firstStack;
+
+    for (var i = 0; i < _TopicFetchStrategy.values.length; i++) {
+      final strategy = _TopicFetchStrategy.values[i];
+      try {
+        final path = switch (strategy) {
+          _TopicFetchStrategy.compactJsonDefaultUa ||
+          _TopicFetchStrategy.compactJsonWindowsPhoneUa =>
+            'read.php?__output=8&$baseQuery',
+          _TopicFetchStrategy.verboseJson => 'read.php?__output=11&$baseQuery',
+          _TopicFetchStrategy.legacyJs => 'read.php?lite=js&$baseQuery',
+        };
+        final headers = <String, dynamic>{};
+        if (i > 0) headers['Connection'] = 'close';
+        if (strategy != _TopicFetchStrategy.compactJsonDefaultUa) {
+          headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
+        }
+        final response = await _dio.get<Map<String, dynamic>>(
+          path,
+          options: headers.isEmpty ? null : Options(headers: headers),
+        );
+        final data = response.data;
+        if (data == null) throw const FormatException('响应体为空');
+        return TopicDetailData.fromJson(data);
+      } catch (err, st) {
+        if (NgaDioConfigurator.isExplicitServerError(err)) rethrow;
+        firstError ??= err;
+        firstStack ??= st;
+        debugPrint('TopicDetail fallback ${strategy.name} failed: $err');
+        if (i + 1 < _TopicFetchStrategy.values.length) {
+          NgaDioConfigurator.resetConnectionPool(_dio);
+        }
+      }
+    }
+    Error.throwWithStackTrace(firstError!, firstStack!);
+  }
+
+  Future<List<TopicTag>> getTopicTagList(int fid) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      'nuke.php?fid=$fid&__output=8&__lib=topic_key&__act=get',
+    );
+    final raw = response.data?['0'];
+    if (raw is! Map && raw is! List) return const [];
+    final tagMap = asJsonIndexedMap(raw, 'TopicRepository.tags');
+    final list = <TopicTag>[];
+    tagMap.forEach((k, v) {
+      final id = int.tryParse(k);
+      if (id == null) return;
+      String? content;
+      if (v is Map) {
+        content = (v['0'] ?? v[0])?.toString();
+      } else if (v is List && v.isNotEmpty) {
+        content = v[0]?.toString();
+      } else if (v is String) {
+        content = v;
+      }
+      if (content != null && content.isNotEmpty) {
+        list.add((id: id, content: content));
+      }
+    });
+    return list;
+  }
+
+  Future<String?> getAuthCode(int? fid, int? tid, String action) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      'post.php?__output=8&fid=$fid${tid != null ? '&tid=$tid' : ''}&action=$action',
+    );
+    return response.data?['auth']?.toString();
+  }
+
+  Future<Map<String, dynamic>> uploadAttachment(
+    int? fid,
+    String? authCode,
+    String filePath,
+  ) async {
+    final fileName = p.basename(filePath);
+    final formData = FormData.fromMap({
+      'attachment_file1': await MultipartFile.fromFile(
+        filePath,
+        filename: fileName,
+      ),
+      'attachment_file1_url_utf8_name': fileName,
+      'fid': '$fid',
+      'auth': authCode,
+      'func': 'upload',
+      '__output': '11',
+      'attachment_file1_auto_size': '',
+      'attachment_file1_watermark': '',
+      'attachment_file1_dscp': '',
+      'attachment_file1_img': '1',
+      'origin_domain': 'bbs.nga.cn',
+      'noprefix': '',
+    });
+    final response = await _dio.post<Map<String, dynamic>>(
+      'https://img8.nga.cn/attach.php',
+      data: formData,
+    );
+    return response.data ?? const {};
+  }
+
+  Future<String> createTopic({
+    required int fid,
+    required String subject,
+    required String content,
+    bool isAnonymous = false,
+    String attachments = '',
+    String attachmentsCheck = '',
+  }) {
+    final postData =
+        'step=2'
+        '&post_content=${code_utils.urlEncodeGbk(content)}'
+        '&action=new'
+        '&post_subject=${code_utils.urlEncodeGbk(subject)}'
+        '&fid=$fid${isAnonymous ? '&anony=1' : ''}'
+        '${attachments.isNotEmpty ? '&attachments=$attachments' : ''}'
+        '${attachmentsCheck.isNotEmpty ? '&attachments_check=$attachmentsCheck' : ''}';
+    return _submitPostForm(postData);
+  }
+
+  Future<String> createReply({
+    required int tid,
+    required int fid,
+    String subject = '',
+    required String content,
+    bool isAnonymous = false,
+    String attachments = '',
+    String attachmentsCheck = '',
+  }) {
+    final postData =
+        'step=2'
+        '&post_content=${code_utils.urlEncodeGbk(content)}'
+        '&tid=$tid'
+        '&action=reply'
+        '&post_subject=${code_utils.urlEncodeGbk(subject)}'
+        '&fid=$fid${isAnonymous ? '&anony=1' : ''}'
+        '${attachments.isNotEmpty ? '&attachments=$attachments' : ''}'
+        '${attachmentsCheck.isNotEmpty ? '&attachments_check=$attachmentsCheck' : ''}';
+    return _submitPostForm(postData);
+  }
+
+  Future<String> _submitPostForm(String postData) async {
+    final response = await _dio.post<String>(
+      'post.php',
+      data: postData,
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    final result = parsePostResultHtml(response.data ?? '');
+    if (result.isError) {
+      throw DioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        error: result.message,
+      );
+    }
+    return result.message;
+  }
+
+  static final _msgInfoPattern = RegExp(
+    r'<!--msginfostart-->([\s\S]*?)<!--msginfoend-->',
+    caseSensitive: false,
+  );
+  static final _msgCodePattern = RegExp(
+    r'<!--msgcodestart-->\s*(-?\d+)\s*<!--msgcodeend-->',
+    caseSensitive: false,
+  );
+  static final _spanMessagePattern = RegExp(
+    r'<span[^>]*>&gt;</span>\s*([\s\S]*?)<br\s*/?>',
+    caseSensitive: false,
+  );
+  static final _titlePattern = RegExp(
+    r'<title>([\s\S]*?)</title>',
+    caseSensitive: false,
+  );
+  static final _titleSuccessPattern = RegExp(
+    r'(?<![未不没无非])(发[贴帖]完毕|发表成功|修改完毕|回复成功|操作成功)',
+  );
+  static final _htmlTagPattern = RegExp(r'<!--[\s\S]*?-->|<[^>]+>');
+
+  static ({bool isError, String message}) parsePostResultHtml(String html) {
+    String? clean(String? raw) {
+      if (raw == null) return null;
+      final s = code_utils
+          .unescapeHtml(raw.replaceAll(_htmlTagPattern, ''))
+          .trim();
+      return s.isEmpty ? null : s;
+    }
+
+    final msgInfo = clean(_msgInfoPattern.firstMatch(html)?.group(1));
+    final spanMsg = clean(_spanMessagePattern.firstMatch(html)?.group(1));
+    final titleMsg = clean(_titlePattern.firstMatch(html)?.group(1));
+    final message = msgInfo ?? spanMsg ?? titleMsg;
+    if (message == null) return (isError: true, message: '发帖失败');
+    final code = _msgCodePattern.firstMatch(html)?.group(1);
+    final hasErrorPrefix = html.contains('(ERROR:');
+    final hasVerifiedSuccess = msgInfo != null || code == '0';
+    final unverified =
+        !hasVerifiedSuccess && !_titleSuccessPattern.hasMatch(message);
+    final isError =
+        hasErrorPrefix || (code != null && code != '0') || unverified;
+    return (isError: isError, message: message);
+  }
+
+  Future<ToggleLikeReaction> likeReply(int tid, int pid) =>
+      _recommendReply(tid, pid, 1);
+
+  Future<ToggleLikeReaction> dislikeReply(int tid, int pid) =>
+      _recommendReply(tid, pid, -1);
+
+  Future<ToggleLikeReaction> _recommendReply(int tid, int pid, int value) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      'nuke.php',
+      data:
+          '__output=8&__lib=topic_recommend&__act=add&raw=3&pid=$pid&value=$value&tid=$tid',
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    return ToggleLikeReaction.fromJson(response.data ?? const {});
+  }
+
+  Future<TopicListData> searchTopic({
+    required String keyword,
+    int? fid,
+    bool content = false,
+    int page = 1,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      'thread.php',
+      queryParameters: {
+        'fid': ?fid,
+        'key': keyword,
+        'page': page,
+        if (content) 'content': 1,
+        '__output': 8,
+      },
+    );
+    return TopicListData.fromJson(response.data ?? const {}, page);
+  }
+
+  Future<int> insertTopicHistory(TopicHistory history) async {
+    final finder = Finder(
+      limit: 1,
+      filter: Filter.equals('tid', history.tid),
+      sortOrders: [SortOrder('time', false)],
+    );
+    final record = await _historyStore.query(finder: finder).getSnapshot(database);
+    if (record != null) {
+      await _historyStore.record(record.key).update(database, history.toJson());
+      return record.key;
+    }
+    return _historyStore.add(database, history.toJson());
+  }
+
+  Future<List<TopicHistory>> getTopicHistories({int limit = 100}) async {
+    final results = await _historyStore.find(
+      database,
+      finder: Finder(limit: limit, sortOrders: [SortOrder('time', false)]),
+    );
+    return results
+        .map((r) => TopicHistory.fromJson(r.value as Map, id: r.key))
+        .toList();
+  }
+
+  Future<Set<int>> getHistoryTopicIds() async {
+    final records = await _historyStore.find(database);
+    return {
+      for (final r in records)
+        if (r.value['tid'] is int) r.value['tid'] as int,
+    };
+  }
+
+  Future<void> deleteHistoryById(int id) => _historyStore.record(id).delete(database);
+
+  Future<int> deleteAllHistory() => _historyStore.delete(database);
+}

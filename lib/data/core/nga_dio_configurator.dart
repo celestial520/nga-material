@@ -1,0 +1,290 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:fast_gbk/fast_gbk.dart';
+import 'package:flutter/foundation.dart';
+
+import '../../core/code_utils.dart' as code_utils;
+import '../../core/nga_domains.dart';
+import '../models/user.dart';
+
+const String kTagCid = 'ngaPassportCid';
+const String kTagUid = 'ngaPassportUid';
+const String kTagUserName = 'ngaPassportUrlencodedUname';
+
+enum NgaDioErrorKind { parseFailure, serverError }
+
+class NgaDioException extends DioException {
+  NgaDioException({
+    required super.requestOptions,
+    required this.kind,
+    super.response,
+    super.error,
+    super.type = DioExceptionType.unknown,
+  });
+
+  final NgaDioErrorKind kind;
+}
+
+class NgaDioConfigurator {
+  NgaDioConfigurator(this._loadDefaultUser);
+
+  static const String rawResponseKey = 'nga_raw_response';
+  static const String textResponseKey = 'nga_text_response';
+
+  static bool isParseFailure(Object error) =>
+      error is NgaDioException && error.kind == NgaDioErrorKind.parseFailure;
+
+  static bool isExplicitServerError(Object error) =>
+      error is NgaDioException && error.kind == NgaDioErrorKind.serverError;
+
+  final Future<CacheUser?> Function() _loadDefaultUser;
+  final GbkCodec _gbk = const GbkCodec(allowMalformed: true);
+
+  void configure(Dio dio) {
+    dio.options.connectTimeout = const Duration(milliseconds: 12000);
+    dio.options.receiveTimeout = const Duration(milliseconds: 12000);
+    dio.options.responseType = ResponseType.bytes;
+    dio.options.headers['Accept-Encoding'] = 'gzip';
+    dio.options.headers['Cache-Control'] = 'max-age=0';
+    dio.options.headers['Connection'] = 'Keep-Alive';
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: _handleRequest,
+        onResponse: _handleResponse,
+        onError: _handleError,
+      ),
+    );
+  }
+
+  static void resetConnectionPool(Dio dio) {
+    final adapter = dio.httpClientAdapter;
+    if (adapter is IOHttpClientAdapter) {
+      adapter.close(force: false);
+      dio.httpClientAdapter = IOHttpClientAdapter();
+    }
+  }
+
+  Future<void> _handleRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) async {
+    if (shouldAttachLoginCookie(options)) {
+      if (options.headers['Cookie'] == null) {
+        final user = await _loadDefaultUser();
+        if (user != null) {
+          options.headers['Cookie'] =
+              '$kTagUid=${user.uid};$kTagCid=${user.cid}';
+        }
+      }
+      if (options.headers['Referer'] == null) {
+        final referer = options.baseUrl.isNotEmpty
+            ? options.baseUrl
+            : (options.uri.hasScheme ? '${options.uri.origin}/' : '');
+        if (referer.isNotEmpty) {
+          options.headers['Referer'] = referer;
+        }
+      }
+      if (options.headers['X-User-Agent'] == null) {
+        final ua = options.headers['User-Agent']?.toString();
+        if (ua != null && ua.isNotEmpty) {
+          options.headers['X-User-Agent'] = ua;
+        }
+      }
+    }
+    handler.next(options);
+  }
+
+  static bool shouldAttachLoginCookie(RequestOptions options) {
+    final host = options.uri.host.toLowerCase();
+    if (host.isEmpty) return false;
+    if (isNgaHost(host)) return true;
+    final baseHost = Uri.tryParse(options.baseUrl)?.host.toLowerCase() ?? '';
+    return baseHost.isNotEmpty && host == baseHost;
+  }
+
+  Future<void> _handleResponse(
+    Response response,
+    ResponseInterceptorHandler handler,
+  ) async {
+    if (response.requestOptions.extra[rawResponseKey] == true) {
+      handler.next(response);
+      return;
+    }
+    if (response.requestOptions.extra[textResponseKey] == true) {
+      final data = response.data;
+      if (data is List<int>) {
+        response.data = _gbk.decode(data);
+      } else if (data != null && data is! String) {
+        response.data = data.toString();
+      }
+      handler.next(response);
+      return;
+    }
+
+    response.headers.set('Content-Type', 'application/json; charset=GBK');
+    final body = _formatResponseBody(response);
+    final map = _tryDecodeMap(body);
+    if (map == null) {
+      if (_expectsJsonResponse(response.requestOptions, body)) {
+        final hasCookie = response.requestOptions.headers['Cookie'] != null;
+        final trimmed = body.trim();
+        final isTruncated =
+            trimmed.startsWith('{') && !trimmed.endsWith('}');
+        final message = isTruncated && !hasCookie
+            ? '未登录时服务端返回数据不完整，请登录后重试'
+            : '服务端返回数据解析失败，请稍后重试';
+        handler.reject(
+          NgaDioException(
+            requestOptions: response.requestOptions,
+            response: response,
+            error: message,
+            kind: NgaDioErrorKind.parseFailure,
+          ),
+        );
+        return;
+      }
+      response.data = body;
+      handler.next(response);
+      return;
+    }
+
+    final serverError = _preHandleServerError(response, map);
+    if (serverError != null) {
+      handler.reject(serverError);
+      return;
+    }
+    response.data = map.containsKey('data') ? map['data'] : map;
+    handler.next(response);
+  }
+
+  Future<void> _handleError(
+    DioException e,
+    ErrorInterceptorHandler handler,
+  ) async {
+    debugPrint('[dio] $e');
+    if (e.error is IOException) {
+      handler.next(
+        DioException(
+          requestOptions: e.requestOptions,
+          error: '网络错误，请检查连接后重试',
+          type: DioExceptionType.unknown,
+        ),
+      );
+      return;
+    }
+    if (e.requestOptions.extra[rawResponseKey] == true ||
+        e.requestOptions.extra[textResponseKey] == true ||
+        e.response?.data == null) {
+      handler.next(e);
+      return;
+    }
+    final body = _formatResponseBody(e.response!);
+    final map = _tryDecodeMap(body);
+    if (map == null) {
+      handler.next(e);
+      return;
+    }
+    handler.next(_preHandleServerError(e.response, map) ?? e);
+  }
+
+  bool _expectsJsonResponse(RequestOptions options, String responseBody) {
+    final path = options.path;
+    if (path.contains('__output=') ||
+        path.contains('lite=js') ||
+        options.queryParameters.containsKey('__output') ||
+        options.queryParameters['lite'] == 'js') {
+      return true;
+    }
+    return responseBody.trimLeft().startsWith('{');
+  }
+
+  Map<String, dynamic>? _tryDecodeMap(String body) {
+    try {
+      final decoded = json.decode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  String _formatResponseBody(Response response) {
+    final raw = response.data;
+    var body = raw is List<int> ? _gbk.decode(raw) : raw?.toString() ?? '';
+    body = body
+        .replaceAll(
+          "<html><head><meta http-equiv='Content-Type' content='text/html; charset=GBK'></head><body><script>",
+          '',
+        )
+        .replaceAll('</script></body></html>', '')
+        .replaceAll('window.script_muti_get_var_store=', '');
+    if (_expectsJsonResponse(response.requestOptions, body)) {
+      body = code_utils.sanitizeJsonControlChars(body);
+      if (response.requestOptions.path.contains('__lib=noti') &&
+          response.requestOptions.path.contains('__act=get_all')) {
+        body = code_utils.fixUnquotedJsonKeys(body);
+      }
+    } else {
+      body = code_utils.stripLow(body);
+    }
+    return body;
+  }
+
+  DioException? _preHandleServerError(
+    Response? response,
+    Map<String, dynamic> map,
+  ) {
+    if (response == null) return null;
+    final data = map['data'];
+    if (data is Map && data.containsKey('__MESSAGE')) {
+      final rawMessage = data['__MESSAGE'];
+      Object? msg;
+      if (rawMessage is Map) {
+        msg = rawMessage['1'] ?? rawMessage[1];
+      } else if (rawMessage is List && rawMessage.length > 1) {
+        msg = rawMessage[1];
+      } else if (rawMessage is String) {
+        msg = rawMessage;
+      }
+      return NgaDioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        error: msg,
+        kind: NgaDioErrorKind.serverError,
+      );
+    }
+    final errMsg = _extractErrorField(map['error']);
+    if (errMsg != null) {
+      return NgaDioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        error: errMsg,
+        kind: NgaDioErrorKind.serverError,
+      );
+    }
+    return null;
+  }
+
+  static String? _extractErrorField(dynamic rawError) {
+    if (rawError is String) return rawError;
+    if (rawError is Map) {
+      final primary = rawError['0'] ?? rawError[0];
+      if (primary is String) return primary;
+      if (primary is num) return primary.toString();
+      for (final entry in rawError.entries) {
+        if (entry.key?.toString() == 'code') continue;
+        if (entry.value is String && (entry.value as String).isNotEmpty) {
+          return entry.value as String;
+        }
+      }
+    }
+    if (rawError is List) {
+      for (final item in rawError) {
+        if (item is String && item.isNotEmpty) return item;
+      }
+    }
+    return null;
+  }
+}

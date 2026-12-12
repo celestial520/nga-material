@@ -1,0 +1,193 @@
+﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../providers/app_providers.dart';
+import '../widgets/import_cookies_dialog.dart';
+import 'about_page.dart';
+import 'login_page.dart';
+import 'settings_page.dart';
+import 'user_profile_page.dart';
+
+class MinePage extends ConsumerWidget {
+  const MinePage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accountAsync = ref.watch(accountProvider);
+    final activeUser = accountAsync.value?.activeUser;
+    final accounts = accountAsync.value?.accounts ?? const [];
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('我的'),
+        actions: [
+          IconButton(
+            tooltip: '设置',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsPage()),
+            ),
+            icon: const Icon(Icons.settings_outlined),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: scheme.primaryContainer,
+                    child: Icon(
+                      activeUser == null ? Icons.person_outline : Icons.person,
+                      color: scheme.onPrimaryContainer,
+                      size: 30,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          activeUser?.nickname ?? '未登录（游客模式）',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          activeUser != null
+                              ? 'UID: ${activeUser.uid}'
+                              : '登录后可发帖、回帖、查看收藏与完整楼层',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (activeUser != null)
+                    IconButton(
+                      tooltip: '查看我的主页',
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => UserProfilePage(uid: activeUser.uid),
+                        ),
+                      ),
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const LoginPage()),
+                  ),
+                  icon: const Icon(Icons.login),
+                  label: Text(activeUser == null ? '网页登录 NGA' : '添加其他账号'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => showDialog<bool>(
+                    context: context,
+                    builder: (_) => ImportCookiesDialog(
+                      onImportCookies: (c) =>
+                          ref.read(accountProvider.notifier).saveCookies(c),
+                    ),
+                  ),
+                  icon: const Icon(Icons.cookie_outlined),
+                  label: const Text('导入 Cookies'),
+                ),
+              ),
+            ],
+          ),
+          if (accounts.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            Text(
+              '多账号切换 (${accounts.length})',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  for (final acc in accounts) ...[
+                    ListTile(
+                      leading: Icon(
+                        acc.enabled
+                            ? Icons.check_circle
+                            : Icons.radio_button_unchecked,
+                        color: acc.enabled ? scheme.primary : null,
+                      ),
+                      title: Text(acc.nickname),
+                      subtitle: Text('UID: ${acc.uid}'),
+                      trailing: IconButton(
+                        tooltip: '移除账号',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => ref
+                            .read(accountProvider.notifier)
+                            .deleteAccount(acc),
+                      ),
+                      onTap: () => ref
+                          .read(accountProvider.notifier)
+                          .switchAccount(acc),
+                    ),
+                    if (acc != accounts.last) const Divider(height: 1),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 22),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.palette_outlined),
+                  title: const Text('主题配色与阅读设置'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SettingsPage()),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.block_outlined),
+                  title: const Text('黑名单屏蔽管理'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const BlocklistSettingsPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('关于与检查更新'),
+                  subtitle: const Text('查看版本信息并从 GitHub 检查更新'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const AboutPage()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,82 @@
+# NGA Material
+
+一个基于 **Google Flutter + Material Design 3（Material You）** 打造的第三方 NGA 玩家社区客户端，专为 **Android 手机与平板** 自适应阅读体验设计。
+
+> 仓库地址：[https://github.com/celestial520/nga-material](https://github.com/celestial520/nga-material)
+
+---
+
+## 下载与安装
+
+- 前往 [**Releases 页面**](https://github.com/celestial520/nga-material/releases) 下载最新的 `nga-material-v*-release.apk`（或 `app-release.apk`）。
+- **固定签名与无痛升级**：所有正式 Release APK 均使用同一把固定 Release 签名密钥打包（SHA-256 指纹：`04:16:1A:28:59:04:11:CD:0A:5A:C6:2B:4F:F3:A0:0F:8F:B4:37:D9:CC:77:84:2B:D9:3A:85:D0:44:6F:02:CA`）。后续发布新版本时，**直接覆盖安装即可保留全部登录状态、收藏与本地设置，无需先卸载旧版本**。
+- **应用内检查更新**：打开 App → **我的** 或 **设置** → **关于与检查更新** → 点击 **检查更新**，即可自动查询 GitHub 最新 Release、查看更新日志并跳转下载 APK。
+
+---
+
+## 核心特性
+
+### 1. Google Material Design 3 与手机/平板自适应
+- **手机端（`< 600dp`）**：底部 `NavigationBar` 单栏流畅浏览。
+- **平板 / 大屏（`>= 600dp` / `>= 840dp`）**：左侧自适应 `NavigationRail` + **左右双栏（Master-Detail）联动**，左侧浏览帖子列表、右侧直接阅读楼层正文与回复。
+- **三套 Material 3 配色预设**：
+  - **NGA 经典暖黄**（护眼米黄底色 + 琥珀金强调色）
+  - **Material 3 靛蓝**
+  - **Material 3 青绿**
+- 支持浅色 / 深色 / 跟随系统切换，以及正文字号缩放、行高调节。
+
+### 2. 完整 NGA 协议与容错能力
+- **GBK 编解码与脏 JSON 清洗**：自动转换 NGA GBK 响应、处理控制字符与脚本包装。
+- **多域名与老图床兼容**：支持在 `bbs.nga.cn`、`ngabbs.com`、`nga.178.com` 之间切换；自动把已失效的 `img.nga.178.com` / `img4.ngacn.cc` 改写为 `img.nga.cn` / `img4.nga.cn`。
+- **Cookie 安全隔离**：仅向 NGA 自有域名附加登录 Cookie，避免第三方外链泄露凭据。
+- **帖子详情多策略降级**：`read.php` 自动按 `__output=8` → Windows Phone UA → `__output=11` → `lite=js` 依次降级容错。
+
+### 3. UBB 富文本与社区互动
+- 完整支持：`[quote]` 引用卡片与点击跳楼、`[collapse]` 动画折叠、`[s:...]` 全套表情（默认 / AC娘 / 新AC娘 / NG娘 / 潘斯特 / 外域三人组 / 企鹅）、`[dice]` 骰子、`[crypt]` RC4 加密内容解密、`[dict]` 词条弹窗、`[table]` 表格、`[album]` 相册、图片点击缩放与保存相册。
+- **登录与多账号**：内置 WebView 网页登录自动抓取 Cookie，同时提供「导入 Cookies（整段粘贴 / 手动 UID+CID）」与多账号一键切换。
+- **发帖与互动**：发布新主题、引用/直接回复、上传图片附件、匿名发布开关、楼层赞/踩、只看楼主、滑块跳页。
+- **个性化工具**：版块收藏（本地 + 云端同步）、帖子收藏、浏览历史与已读置灰、全站/版内搜索、用户/关键词屏蔽黑名单（支持云端同步）。
+
+---
+
+## 技术栈
+
+| 模块 | 选型 |
+| :--- | :--- |
+| UI 框架 | Flutter 3.50 + Material Design 3 (`material_ui`) |
+| 状态管理 | `flutter_riverpod` |
+| 网络与编码 | `dio` + `fast_gbk` |
+| 本地存储 | `sembast` + `shared_preferences` |
+| 富文本与媒体 | `flutter_widget_from_html_core`、`cached_network_image`、`photo_view`、`gal` |
+| 登录与更新 | `flutter_inappwebview`、`package_info_plus`、`url_launcher` |
+
+---
+
+## 本地开发与固定签名构建
+
+### 1. 环境要求
+- Flutter SDK >= 3.50（Dart >= 3.14）
+- Android SDK（API 35/36）与 JDK 17
+
+### 2. 运行测试与编译
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release
+```
+
+### 3. 配置固定 Release 签名
+为保证每次构建都能覆盖安装而无需卸载，仓库忽略了私钥文件，请按模板配置本地签名：
+1. 复制 [android/key.properties.example](android/key.properties.example) 为 `android/key.properties`。
+2. 填入你的 `.jks` 密钥库路径与密码（本机打包时将自动读取 `android/key.properties` 对 Release APK 签名）。
+
+---
+
+## 致谢
+
+- 感谢开源项目 [`loshine/flutter-nga`](https://github.com/loshine/flutter-nga)，本项目的 NGA 接口适配、GBK 清洗与 UBB 解析逻辑参考了其长期积累的实践经验。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

@@ -1,0 +1,321 @@
+﻿import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/theme.dart';
+import '../data/core/app_database.dart';
+import '../data/core/nga_dio_configurator.dart';
+import '../data/models/base_url_config.dart';
+import '../data/models/block.dart';
+import '../data/models/forum.dart';
+import '../data/models/user.dart';
+import '../data/repositories/forum_repository.dart';
+import '../data/repositories/topic_repository.dart';
+import '../data/repositories/user_repository.dart';
+
+final appStorageProvider = Provider<AppStorage>((ref) {
+  throw UnimplementedError('AppStorage must be overridden in ProviderScope');
+});
+
+class AppSettingsState {
+  const AppSettingsState({
+    required this.themeMode,
+    required this.colorPreset,
+    required this.baseUrlPreset,
+    required this.userAgentPreset,
+    required this.fontScale,
+    required this.lineHeight,
+    required this.blockUsers,
+    required this.blockWords,
+  });
+
+  final ThemeMode themeMode;
+  final AppColorPreset colorPreset;
+  final BaseUrlPreset baseUrlPreset;
+  final UserAgentPreset userAgentPreset;
+  final double fontScale;
+  final double lineHeight;
+  final List<String> blockUsers;
+  final List<String> blockWords;
+
+  AppSettingsState copyWith({
+    ThemeMode? themeMode,
+    AppColorPreset? colorPreset,
+    BaseUrlPreset? baseUrlPreset,
+    UserAgentPreset? userAgentPreset,
+    double? fontScale,
+    double? lineHeight,
+    List<String>? blockUsers,
+    List<String>? blockWords,
+  }) => AppSettingsState(
+        themeMode: themeMode ?? this.themeMode,
+        colorPreset: colorPreset ?? this.colorPreset,
+        baseUrlPreset: baseUrlPreset ?? this.baseUrlPreset,
+        userAgentPreset: userAgentPreset ?? this.userAgentPreset,
+        fontScale: fontScale ?? this.fontScale,
+        lineHeight: lineHeight ?? this.lineHeight,
+        blockUsers: blockUsers ?? this.blockUsers,
+        blockWords: blockWords ?? this.blockWords,
+      );
+}
+
+class AppSettingsNotifier extends Notifier<AppSettingsState> {
+  static const _kThemeMode = 'settings_theme_mode';
+  static const _kColorPreset = 'settings_color_preset';
+  static const _kBaseUrl = 'settings_base_url';
+  static const _kUserAgent = 'settings_user_agent';
+  static const _kFontScale = 'settings_font_scale';
+  static const _kLineHeight = 'settings_line_height';
+  static const _kBlockUsers = 'settings_block_users';
+  static const _kBlockWords = 'settings_block_words';
+
+  @override
+  AppSettingsState build() {
+    final prefs = ref.watch(appStorageProvider).prefs;
+    final themeIdx = prefs.getInt(_kThemeMode) ?? ThemeMode.system.index;
+    final presetIdx = prefs.getInt(_kColorPreset) ?? 0;
+    return AppSettingsState(
+      themeMode: ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
+      colorPreset: AppColorPreset
+          .values[presetIdx.clamp(0, AppColorPreset.values.length - 1)],
+      baseUrlPreset: BaseUrlPreset.fromKey(prefs.getString(_kBaseUrl)),
+      userAgentPreset: UserAgentPreset.fromKey(prefs.getString(_kUserAgent)),
+      fontScale: prefs.getDouble(_kFontScale) ?? 1.0,
+      lineHeight: prefs.getDouble(_kLineHeight) ?? 1.5,
+      blockUsers: prefs.getStringList(_kBlockUsers) ?? const [],
+      blockWords: prefs.getStringList(_kBlockWords) ?? const [],
+    );
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    state = state.copyWith(themeMode: mode);
+    await ref.read(appStorageProvider).prefs.setInt(_kThemeMode, mode.index);
+  }
+
+  Future<void> setColorPreset(AppColorPreset preset) async {
+    state = state.copyWith(colorPreset: preset);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setInt(_kColorPreset, preset.index);
+  }
+
+  Future<void> setBaseUrlPreset(BaseUrlPreset preset) async {
+    state = state.copyWith(baseUrlPreset: preset);
+    await ref.read(appStorageProvider).prefs.setString(_kBaseUrl, preset.key);
+  }
+
+  Future<void> setUserAgentPreset(UserAgentPreset preset) async {
+    state = state.copyWith(userAgentPreset: preset);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kUserAgent, preset.key);
+  }
+
+  Future<void> setFontScale(double value) async {
+    final clamped = value.clamp(0.85, 1.5);
+    state = state.copyWith(fontScale: clamped);
+    await ref.read(appStorageProvider).prefs.setDouble(_kFontScale, clamped);
+  }
+
+  Future<void> setLineHeight(double value) async {
+    final clamped = value.clamp(1.2, 2.0);
+    state = state.copyWith(lineHeight: clamped);
+    await ref.read(appStorageProvider).prefs.setDouble(_kLineHeight, clamped);
+  }
+
+  Future<void> addBlockUser(String user) async {
+    final trimmed = user.trim();
+    if (trimmed.isEmpty || state.blockUsers.contains(trimmed)) return;
+    final next = [...state.blockUsers, trimmed];
+    state = state.copyWith(blockUsers: next);
+    await ref.read(appStorageProvider).prefs.setStringList(_kBlockUsers, next);
+  }
+
+  Future<void> removeBlockUser(String user) async {
+    final next = state.blockUsers.where((e) => e != user).toList();
+    state = state.copyWith(blockUsers: next);
+    await ref.read(appStorageProvider).prefs.setStringList(_kBlockUsers, next);
+  }
+
+  Future<void> addBlockWord(String word) async {
+    final trimmed = word.trim();
+    if (trimmed.isEmpty || state.blockWords.contains(trimmed)) return;
+    final next = [...state.blockWords, trimmed];
+    state = state.copyWith(blockWords: next);
+    await ref.read(appStorageProvider).prefs.setStringList(_kBlockWords, next);
+  }
+
+  Future<void> removeBlockWord(String word) async {
+    final next = state.blockWords.where((e) => e != word).toList();
+    state = state.copyWith(blockWords: next);
+    await ref.read(appStorageProvider).prefs.setStringList(_kBlockWords, next);
+  }
+
+  Future<void> replaceBlockLists({
+    required List<String> users,
+    required List<String> words,
+  }) async {
+    state = state.copyWith(blockUsers: users, blockWords: words);
+    final prefs = ref.read(appStorageProvider).prefs;
+    await prefs.setStringList(_kBlockUsers, users);
+    await prefs.setStringList(_kBlockWords, words);
+  }
+}
+
+final settingsProvider =
+    NotifierProvider<AppSettingsNotifier, AppSettingsState>(
+      AppSettingsNotifier.new,
+    );
+
+final blockMatcherProvider = Provider<BlockMatcher>((ref) {
+  final settings = ref.watch(settingsProvider);
+  return BlockMatcher(users: settings.blockUsers, words: settings.blockWords);
+});
+
+final dioProvider = Provider<Dio>((ref) {
+  final storage = ref.watch(appStorageProvider);
+  final settings = ref.watch(settingsProvider);
+  final userRepoForCookie = UserRepository(storage.database, Dio());
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: settings.baseUrlPreset.url,
+      headers: {'User-Agent': settings.userAgentPreset.userAgent},
+    ),
+  );
+  NgaDioConfigurator(userRepoForCookie.getDefaultUser).configure(dio);
+  return dio;
+});
+
+final userRepositoryProvider = Provider<UserRepository>((ref) {
+  return UserRepository(
+    ref.watch(appStorageProvider).database,
+    ref.watch(dioProvider),
+  );
+});
+
+final forumRepositoryProvider = Provider<ForumRepository>((ref) {
+  final userRepo = ref.watch(userRepositoryProvider);
+  return ForumRepository(
+    ref.watch(appStorageProvider).database,
+    ref.watch(dioProvider),
+    userRepo.getDefaultUser,
+  );
+});
+
+final topicRepositoryProvider = Provider<TopicRepository>((ref) {
+  return TopicRepository(
+    ref.watch(appStorageProvider).database,
+    ref.watch(dioProvider),
+  );
+});
+
+class AccountState {
+  const AccountState({this.activeUser, this.accounts = const []});
+
+  final CacheUser? activeUser;
+  final List<CacheUser> accounts;
+}
+
+class AccountNotifier extends AsyncNotifier<AccountState> {
+  @override
+  Future<AccountState> build() async {
+    final repo = ref.watch(userRepositoryProvider);
+    final accounts = await repo.getAllLoginUsers();
+    final active = await repo.getDefaultUser();
+    return AccountState(activeUser: active, accounts: accounts);
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncValue.loading();
+    state = await AsyncValue.guard(() async {
+      final repo = ref.read(userRepositoryProvider);
+      return AccountState(
+        activeUser: await repo.getDefaultUser(),
+        accounts: await repo.getAllLoginUsers(),
+      );
+    });
+  }
+
+  Future<void> saveCookies(String cookies) async {
+    final repo = ref.read(userRepositoryProvider);
+    await repo.saveLoginCookies(cookies);
+    await refresh();
+    ref.invalidate(favouriteForumsProvider);
+  }
+
+  Future<void> saveLogin(String uid, String cid, String username) async {
+    final repo = ref.read(userRepositoryProvider);
+    await repo.saveLogin(uid, cid, username);
+    await refresh();
+    ref.invalidate(favouriteForumsProvider);
+  }
+
+  Future<void> switchAccount(CacheUser user) async {
+    await ref.read(userRepositoryProvider).setDefault(user);
+    await refresh();
+    ref.invalidate(favouriteForumsProvider);
+  }
+
+  Future<void> deleteAccount(CacheUser user) async {
+    await ref.read(userRepositoryProvider).deleteCacheUser(user);
+    await refresh();
+    ref.invalidate(favouriteForumsProvider);
+  }
+
+  Future<void> logoutAll() async {
+    await ref.read(userRepositoryProvider).quitAllLoginUsers();
+    await refresh();
+    ref.invalidate(favouriteForumsProvider);
+  }
+}
+
+final accountProvider =
+    AsyncNotifierProvider<AccountNotifier, AccountState>(AccountNotifier.new);
+
+final forumCategoriesProvider = FutureProvider<List<ForumCategory>>((ref) async {
+  final repo = ref.watch(forumRepositoryProvider);
+  try {
+    return await repo.fetchForumCategories();
+  } catch (e) {
+    final cached = await repo.getCachedForumCategories();
+    if (cached != null && cached.isNotEmpty) return cached;
+    rethrow;
+  }
+});
+
+class FavouriteForumsNotifier extends AsyncNotifier<List<Forum>> {
+  @override
+  Future<List<Forum>> build() async {
+    final repo = ref.watch(forumRepositoryProvider);
+    return repo.getFavouriteList();
+  }
+
+  Future<void> toggle(Forum forum) async {
+    final repo = ref.read(forumRepositoryProvider);
+    final current = state.value ?? const <Forum>[];
+    final exists = current.any((f) => f.identity == forum.identity);
+    if (exists) {
+      await repo.deleteFavourite(forum);
+    } else {
+      await repo.saveFavourite(forum);
+    }
+    state = AsyncValue.data(await repo.getFavouriteList());
+  }
+
+  Future<void> syncRemote() async {
+    final repo = ref.read(forumRepositoryProvider);
+    state = const AsyncValue.loading();
+    state = await AsyncValue.guard(repo.syncFavouriteList);
+  }
+}
+
+final favouriteForumsProvider =
+    AsyncNotifierProvider<FavouriteForumsNotifier, List<Forum>>(
+      FavouriteForumsNotifier.new,
+    );
+
+final historyTopicIdsProvider = FutureProvider<Set<int>>((ref) async {
+  return ref.watch(topicRepositoryProvider).getHistoryTopicIds();
+});
