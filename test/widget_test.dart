@@ -176,5 +176,19 @@ void main() {
       expect(AppReleaseInfo.isNewerVersion('v1.0.0', '1.0.0'), isFalse);
       expect(AppReleaseInfo.isNewerVersion('v0.9.9', '1.0.0'), isFalse);
     });
+
+    test('resolves GitHub direct and mirror URLs properly', () {
+      const raw =
+          'https://github.com/celestial520/nga-material/releases/download/v1.0.2/nga-material-v1.0.2-release.apk';
+      expect(DownloadMirror.direct.resolveUrl(raw), raw);
+      expect(
+        DownloadMirror.ghFast.resolveUrl(raw),
+        'https://ghfast.top/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxy.resolveUrl(raw),
+        'https://gh-proxy.com/$raw',
+      );
+    });
   });
 }

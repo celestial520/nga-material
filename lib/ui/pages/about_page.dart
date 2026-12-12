@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/code_utils.dart' as code_utils;
 import '../../data/repositories/update_repository.dart';
 
 class AboutPage extends StatefulWidget {
@@ -68,67 +70,12 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   void _showUpdateDialog(AppReleaseInfo release) {
-    final downloadTarget = release.apkDownloadUrl ?? release.htmlUrl;
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('发现新版本 ${release.tagName}'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '当前版本：v$_version → 最新版本：${release.tagName}',
-                  style: Theme.of(ctx).textTheme.labelLarge?.copyWith(
-                    color: Theme.of(ctx).colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  release.body.trim().isEmpty ? '暂无更新说明' : release.body.trim(),
-                  style: Theme.of(ctx).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '提示：本应用采用固定签名发布，下载新版本 APK 后可直接覆盖安装，无需卸载。',
-                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('稍后'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              launchUrl(
-                Uri.parse(release.htmlUrl),
-                mode: LaunchMode.externalApplication,
-              );
-            },
-            child: const Text('查看 Release'),
-          ),
-          FilledButton.icon(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              launchUrl(
-                Uri.parse(downloadTarget),
-                mode: LaunchMode.externalApplication,
-              );
-            },
-            icon: const Icon(Icons.download_outlined, size: 18),
-            label: const Text('下载 APK'),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (_) => _InAppUpdateDialog(
+        currentVersion: _version,
+        release: release,
       ),
     );
   }
@@ -239,10 +186,12 @@ class _AboutPageState extends State<AboutPage> {
                   ),
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.verified_user_outlined),
-                  title: const Text('固定签名机制'),
-                  subtitle: const Text('后续版本均使用同一签名密钥打包，直接覆盖安装即可保留登录与设置'),
+                const ListTile(
+                  leading: Icon(Icons.verified_user_outlined),
+                  title: Text('固定签名与应用内更新'),
+                  subtitle: Text(
+                    '支持在应用内直接下载新版 APK 并调起系统覆盖安装，无需卸载即可保留登录与设置',
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -262,6 +211,293 @@ class _AboutPageState extends State<AboutPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+enum _UpdatePhase { ready, downloading, permissionNeeded, readyToInstall, failed }
+
+class _InAppUpdateDialog extends StatefulWidget {
+  const _InAppUpdateDialog({
+    required this.currentVersion,
+    required this.release,
+  });
+
+  final String currentVersion;
+  final AppReleaseInfo release;
+
+  @override
+  State<_InAppUpdateDialog> createState() => _InAppUpdateDialogState();
+}
+
+class _InAppUpdateDialogState extends State<_InAppUpdateDialog> {
+  final _repo = UpdateRepository();
+  DownloadMirror _mirror = DownloadMirror.direct;
+  _UpdatePhase _phase = _UpdatePhase.ready;
+  CancelToken? _cancelToken;
+  int _received = 0;
+  int _total = 0;
+  String? _downloadedPath;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _total = widget.release.apkSize ?? 0;
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel('dialog closed');
+    super.dispose();
+  }
+
+  Future<void> _startDownload() async {
+    final apkUrl = widget.release.apkDownloadUrl;
+    if (apkUrl == null || apkUrl.isEmpty) {
+      await launchUrl(
+        Uri.parse(widget.release.htmlUrl),
+        mode: LaunchMode.externalApplication,
+      );
+      return;
+    }
+
+    _cancelToken?.cancel();
+    final token = CancelToken();
+    setState(() {
+      _cancelToken = token;
+      _phase = _UpdatePhase.downloading;
+      _received = 0;
+      _total = widget.release.apkSize ?? 0;
+      _errorMsg = null;
+    });
+
+    try {
+      final path = await _repo.downloadApk(
+        rawUrl: apkUrl,
+        versionTag: widget.release.tagName,
+        mirror: _mirror,
+        cancelToken: token,
+        onProgress: (received, total) {
+          if (!mounted) return;
+          setState(() {
+            _received = received;
+            if (total > 0) {
+              _total = total;
+            }
+          });
+        },
+      );
+      if (!mounted) return;
+      _downloadedPath = path;
+      await _triggerInstall();
+    } on DioException catch (e) {
+      if (!mounted) return;
+      if (CancelToken.isCancel(e)) {
+        setState(() {
+          _phase = _UpdatePhase.ready;
+          _errorMsg = null;
+        });
+      } else {
+        setState(() {
+          _phase = _UpdatePhase.failed;
+          _errorMsg = '下载失败：${e.message ?? e.error ?? e}';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _phase = _UpdatePhase.failed;
+        _errorMsg = '下载或安装失败：$e';
+      });
+    }
+  }
+
+  Future<void> _triggerInstall() async {
+    final path = _downloadedPath;
+    if (path == null) return;
+    try {
+      final status = await ApkInstaller.installApk(path);
+      if (!mounted) return;
+      if (status == ApkInstallStatus.permissionRequired) {
+        setState(() => _phase = _UpdatePhase.permissionNeeded);
+      } else {
+        setState(() => _phase = _UpdatePhase.readyToInstall);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _phase = _UpdatePhase.failed;
+        _errorMsg = '调起系统安装器失败：$e';
+      });
+    }
+  }
+
+  Future<void> _openPermissionSettings() async {
+    await ApkInstaller.openUnknownSourcesSettings();
+    if (!mounted) return;
+    setState(() => _phase = _UpdatePhase.readyToInstall);
+  }
+
+  void _cancelDownload() {
+    _cancelToken?.cancel('user cancelled');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final progress = (_total > 0 && _received >= 0)
+        ? (_received / _total).clamp(0.0, 1.0)
+        : null;
+
+    return AlertDialog(
+      title: Text('发现新版本 ${widget.release.tagName}'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '当前版本：v${widget.currentVersion} → 最新版本：${widget.release.tagName}',
+                style: textTheme.labelLarge?.copyWith(color: scheme.primary),
+              ),
+              if (widget.release.apkSize != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '安装包大小：${code_utils.formatSize(widget.release.apkSize!)}',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Container(
+                constraints: const BoxConstraints(maxHeight: 200),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: SingleChildScrollView(
+                  child: Text(
+                    widget.release.body.trim().isEmpty
+                        ? '暂无更新说明'
+                        : widget.release.body.trim(),
+                    style: textTheme.bodyMedium,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_phase == _UpdatePhase.ready || _phase == _UpdatePhase.failed)
+                DropdownButtonFormField<DownloadMirror>(
+                  initialValue: _mirror,
+                  decoration: const InputDecoration(
+                    labelText: '下载线路（直连慢可切换镜像加速）',
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final m in DownloadMirror.values)
+                      DropdownMenuItem(value: m, child: Text(m.label)),
+                  ],
+                  onChanged: (m) {
+                    if (m != null) setState(() => _mirror = m);
+                  },
+                ),
+              if (_phase == _UpdatePhase.downloading) ...[
+                const SizedBox(height: 4),
+                LinearProgressIndicator(value: progress),
+                const SizedBox(height: 8),
+                Text(
+                  _total > 0
+                      ? '正在下载 ${(progress! * 100).toStringAsFixed(0)}%  (${code_utils.formatSize(_received)} / ${code_utils.formatSize(_total)})'
+                      : '正在下载 ${code_utils.formatSize(_received)}...',
+                  style: textTheme.bodySmall?.copyWith(color: scheme.primary),
+                ),
+              ],
+              if (_phase == _UpdatePhase.permissionNeeded) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '安装包已下载完成！首次应用内更新需要您授权「允许安装来自此来源的应用」，授权后点击「立即安装」即可覆盖升级。',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+              if (_phase == _UpdatePhase.readyToInstall) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '安装包已准备就绪，若系统安装界面未自动弹出，请点击下方「立即安装」。',
+                  style: textTheme.bodySmall?.copyWith(color: scheme.primary),
+                ),
+              ],
+              if (_phase == _UpdatePhase.failed && _errorMsg != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '$_errorMsg\n提示：可尝试切换上方「下载线路」为镜像加速后重试。',
+                  style: textTheme.bodySmall?.copyWith(color: scheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (_phase == _UpdatePhase.downloading) ...[
+          TextButton(
+            onPressed: _cancelDownload,
+            child: const Text('取消下载'),
+          ),
+        ] else ...[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('稍后'),
+          ),
+          TextButton(
+            onPressed: () {
+              final url =
+                  widget.release.apkDownloadUrl ?? widget.release.htmlUrl;
+              launchUrl(
+                Uri.parse(_mirror.resolveUrl(url)),
+                mode: LaunchMode.externalApplication,
+              );
+            },
+            child: const Text('浏览器下载'),
+          ),
+          if (_phase == _UpdatePhase.permissionNeeded) ...[
+            FilledButton.icon(
+              onPressed: _openPermissionSettings,
+              icon: const Icon(Icons.security_outlined, size: 18),
+              label: const Text('去授权'),
+            ),
+            FilledButton.tonal(
+              onPressed: _triggerInstall,
+              child: const Text('我已授权，安装'),
+            ),
+          ] else if (_phase == _UpdatePhase.readyToInstall) ...[
+            FilledButton.icon(
+              onPressed: _triggerInstall,
+              icon: const Icon(Icons.install_mobile_outlined, size: 18),
+              label: const Text('立即安装'),
+            ),
+          ] else ...[
+            FilledButton.icon(
+              onPressed: _startDownload,
+              icon: const Icon(Icons.download_outlined, size: 18),
+              label: Text(_phase == _UpdatePhase.failed ? '重试下载' : '立即更新'),
+            ),
+          ],
+        ],
+      ],
     );
   }
 }

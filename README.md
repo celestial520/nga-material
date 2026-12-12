@@ -75,6 +75,12 @@ flutter build apk --release
 
 ## 更新日志
 
+### v1.0.2
+- **新增 App 内直接下载与安装更新**：
+  - 在「关于与检查更新」点击检查更新发现新版本后，支持直接在 App 内流式下载 APK，实时显示进度条、下载百分比、已下载大小与取消按钮。
+  - 下载线路支持 **GitHub 官方直连** 与多条 **国内镜像加速**（`ghfast.top`、`gh-proxy.com`）一键切换。
+  - 下载完成后自动通过 Android `FileProvider` 调起系统安装界面，并自动引导授予「允许安装未知应用」权限，配合固定签名直接覆盖升级。
+
 ### v1.0.1
 - **修复部分版块无法进入**：兼容 NGA 后端返回的空字符串/弱类型字段（如 `ForumInfo.sub_forums`），解决「手机研究所」等版块打开报 `FormatException` 的问题。
 - **大幅优化版块页面滑动帧率**：将「全部版块」重构为顶部横向分类筛选 + 原生懒加载 `CustomScrollView` / `SliverGrid`，配合图片解码尺寸限制与 `RepaintBoundary`，消除掉帧卡顿。

@@ -1,10 +1,59 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 const String kGithubRepoOwner = 'celestial520';
 const String kGithubRepoName = 'nga-material';
-const String kGithubRepoUrl = 'https://github.com/$kGithubRepoOwner/$kGithubRepoName';
+const String kGithubRepoUrl =
+    'https://github.com/$kGithubRepoOwner/$kGithubRepoName';
 const String kGithubLatestReleaseApi =
     'https://api.github.com/repos/$kGithubRepoOwner/$kGithubRepoName/releases/latest';
+
+enum DownloadMirror {
+  direct('GitHub 官方直连', ''),
+  ghFast('镜像加速 1 (ghfast.top)', 'https://ghfast.top/'),
+  ghProxy('镜像加速 2 (gh-proxy.com)', 'https://gh-proxy.com/');
+
+  const DownloadMirror(this.label, this.prefix);
+
+  final String label;
+  final String prefix;
+
+  String resolveUrl(String rawUrl) {
+    if (prefix.isEmpty || !rawUrl.startsWith('https://github.com/')) {
+      return rawUrl;
+    }
+    return '$prefix$rawUrl';
+  }
+}
+
+enum ApkInstallStatus { started, permissionRequired }
+
+class ApkInstaller {
+  static const _channel = MethodChannel('com.nga.material/installer');
+
+  static Future<bool> canRequestPackageInstalls() async {
+    final res = await _channel.invokeMethod<bool>('canRequestPackageInstalls');
+    return res ?? true;
+  }
+
+  static Future<void> openUnknownSourcesSettings() async {
+    await _channel.invokeMethod<void>('openUnknownSourcesSettings');
+  }
+
+  static Future<ApkInstallStatus> installApk(String path) async {
+    final res = await _channel.invokeMethod<String>('installApk', {
+      'path': path,
+    });
+    if (res == 'PERMISSION_REQUIRED') {
+      return ApkInstallStatus.permissionRequired;
+    }
+    return ApkInstallStatus.started;
+  }
+}
 
 class AppReleaseInfo {
   const AppReleaseInfo({
@@ -13,6 +62,7 @@ class AppReleaseInfo {
     required this.body,
     required this.htmlUrl,
     this.apkDownloadUrl,
+    this.apkSize,
     this.publishedAt,
   });
 
@@ -21,6 +71,7 @@ class AppReleaseInfo {
   final String body;
   final String htmlUrl;
   final String? apkDownloadUrl;
+  final int? apkSize;
   final String? publishedAt;
 
   String get normalizedVersion => normalizeVersionTag(tagName);
@@ -35,7 +86,6 @@ class AppReleaseInfo {
     return v;
   }
 
-  /// Compare semantic versions (e.g. `1.0.1` > `1.0.0`).
   static bool isNewerVersion(String remoteTag, String currentVersion) {
     final remoteParts = _parseParts(normalizeVersionTag(remoteTag));
     final localParts = _parseParts(normalizeVersionTag(currentVersion));
@@ -77,8 +127,8 @@ class UpdateRepository {
             dio ??
             Dio(
               BaseOptions(
-                connectTimeout: const Duration(seconds: 10),
-                receiveTimeout: const Duration(seconds: 10),
+                connectTimeout: const Duration(seconds: 12),
+                receiveTimeout: const Duration(seconds: 15),
                 headers: {'Accept': 'application/vnd.github+json'},
               ),
             );
@@ -101,6 +151,7 @@ class UpdateRepository {
     final publishedAt = data['published_at']?.toString();
 
     String? apkUrl;
+    int? apkSize;
     final assets = data['assets'];
     if (assets is List) {
       for (final asset in assets) {
@@ -109,6 +160,8 @@ class UpdateRepository {
           final dl = asset['browser_download_url']?.toString();
           if (dl != null && assetName.endsWith('.apk')) {
             apkUrl = dl;
+            final rawSize = asset['size'];
+            if (rawSize is int) apkSize = rawSize;
             break;
           }
         }
@@ -121,6 +174,7 @@ class UpdateRepository {
       body: body,
       htmlUrl: htmlUrl,
       apkDownloadUrl: apkUrl,
+      apkSize: apkSize,
       publishedAt: publishedAt,
     );
 
@@ -129,5 +183,65 @@ class UpdateRepository {
       currentVersion: currentVersion,
       latestRelease: release,
     );
+  }
+
+  Future<String> downloadApk({
+    required String rawUrl,
+    required String versionTag,
+    required DownloadMirror mirror,
+    required void Function(int received, int total) onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final dir = await getTemporaryDirectory();
+    await _cleanupOldUpdateApks(dir);
+
+    final safeTag = versionTag.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final targetPath = p.join(dir.path, 'nga_material_update_$safeTag.apk');
+    final partPath = '$targetPath.part';
+
+    final partFile = File(partPath);
+    if (await partFile.exists()) {
+      await partFile.delete();
+    }
+
+    final downloadUrl = mirror.resolveUrl(rawUrl);
+    await _dio.download(
+      downloadUrl,
+      partPath,
+      cancelToken: cancelToken,
+      deleteOnError: true,
+      onReceiveProgress: onProgress,
+      options: Options(
+        receiveTimeout: const Duration(minutes: 5),
+        followRedirects: true,
+        headers: {'Accept': '*/*'},
+      ),
+    );
+
+    final completed = File(partPath);
+    if (!await completed.exists() || await completed.length() < 1024) {
+      throw const FormatException('下载的安装包不完整');
+    }
+
+    final targetFile = File(targetPath);
+    if (await targetFile.exists()) {
+      await targetFile.delete();
+    }
+    await completed.rename(targetPath);
+    return targetPath;
+  }
+
+  Future<void> _cleanupOldUpdateApks(Directory dir) async {
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (name.startsWith('nga_material_update_') &&
+              (name.endsWith('.apk') || name.endsWith('.part'))) {
+            await entity.delete();
+          }
+        }
+      }
+    } catch (_) {}
   }
 }
