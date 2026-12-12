@@ -96,13 +96,17 @@ class TopicDetailData {
   final List<int> hotReplies;
 
   factory TopicDetailData.fromJson(Map<String, dynamic> map) {
-    final userMap = asJsonIndexedMap(map['__U'], 'TopicDetailData.__U');
-    final replyMap = asJsonIndexedMap(map['__R'], 'TopicDetailData.__R');
-    final topicInfoMap = asJsonMap(map['__T'], 'TopicDetailData.__T');
-    final usersPayload = TopicUsersPayload.fromJson(userMap);
+    final userMap =
+        asJsonIndexedMapOrNull(map['__U'], 'TopicDetailData.__U') ?? {};
+    final replyMap =
+        asJsonIndexedMapOrNull(map['__R'], 'TopicDetailData.__R') ?? {};
+    final topicInfoMap =
+        asJsonMapOrNull(map['__T'], 'TopicDetailData.__T') ?? {};
+    final usersPayload = TopicUsersPayload.fromJson(userMap, lenient: true);
 
     final tempReplyMap = <String, Reply>{};
     for (final entry in replyMap.entries) {
+      if (entry.value is! Map) continue;
       tempReplyMap[entry.key] = Reply.fromJson(
         asJsonMap(entry.value, 'TopicDetailData.__R.${entry.key}'),
       );

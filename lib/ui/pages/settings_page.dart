@@ -71,7 +71,15 @@ class SettingsPage extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('正文字号缩放：${(settings.fontScale * 100).round()}%'),
+                      Text('帖子列表字号缩放：${(settings.listFontScale * 100).round()}%'),
+                      Slider(
+                        min: 0.85,
+                        max: 1.45,
+                        divisions: 12,
+                        value: settings.listFontScale,
+                        onChanged: notifier.setListFontScale,
+                      ),
+                      Text('帖子正文字号缩放：${(settings.fontScale * 100).round()}%'),
                       Slider(
                         min: 0.85,
                         max: 1.45,
@@ -79,7 +87,7 @@ class SettingsPage extends ConsumerWidget {
                         value: settings.fontScale,
                         onChanged: notifier.setFontScale,
                       ),
-                      Text('行高：${settings.lineHeight.toStringAsFixed(2)}'),
+                      Text('正文行高：${settings.lineHeight.toStringAsFixed(2)}'),
                       Slider(
                         min: 1.2,
                         max: 1.9,

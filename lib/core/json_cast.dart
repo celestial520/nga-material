@@ -11,7 +11,11 @@ Map<String, dynamic> asJsonMap(dynamic value, String path) {
 }
 
 Map<String, dynamic>? asJsonMapOrNull(dynamic value, String path) {
-  if (value == null) return null;
+  if (value == null || value == '' || value == false) return null;
+  if (value is! Map) {
+    debugPrint('[json] $path expected Map or null, got ${value.runtimeType}');
+    return null;
+  }
   return asJsonMap(value, path);
 }
 
@@ -24,7 +28,13 @@ Map<String, dynamic> asJsonIndexedMap(dynamic value, String path) {
 }
 
 Map<String, dynamic>? asJsonIndexedMapOrNull(dynamic value, String path) {
-  if (value == null) return null;
+  if (value == null || value == '' || value == false) return null;
+  if (value is! Map && value is! List) {
+    debugPrint(
+      '[json] $path expected Map/List or null, got ${value.runtimeType}',
+    );
+    return null;
+  }
   return asJsonIndexedMap(value, path);
 }
 

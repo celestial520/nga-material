@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +13,8 @@ import '../widgets/reply_card.dart';
 import 'forum_detail_page.dart';
 import 'publish_page.dart';
 import 'user_profile_page.dart';
+
+typedef _JumpSnapshot = ({int page, double offset, String label});
 
 class TopicDetailPage extends ConsumerStatefulWidget {
   const TopicDetailPage({
@@ -42,7 +46,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   Object? _error;
   TopicDetailData? _data;
   bool _isFavourited = false;
+
   final ScrollController _scrollCtrl = ScrollController();
+  final List<_JumpSnapshot> _jumpStack = [];
+  final Map<int, GlobalKey> _replyKeys = {};
+  int? _highlightedPid;
+  Timer? _highlightTimer;
 
   @override
   void initState() {
@@ -53,11 +62,40 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _scrollCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadPage(int page) async {
+  GlobalKey _keyForPid(int pid) =>
+      _replyKeys.putIfAbsent(pid, () => GlobalKey());
+
+  double get _currentScrollOffset =>
+      _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+
+  void _pushJumpSnapshot() {
+    _jumpStack.add((
+      page: _currentPage,
+      offset: _currentScrollOffset,
+      label: '第 $_currentPage 页',
+    ));
+  }
+
+  void _flashHighlightPid(int pid) {
+    _highlightTimer?.cancel();
+    setState(() => _highlightedPid = pid);
+    _highlightTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted && _highlightedPid == pid) {
+        setState(() => _highlightedPid = null);
+      }
+    });
+  }
+
+  Future<void> _loadPage(
+    int page, {
+    double scrollToOffset = 0,
+    int? highlightPid,
+  }) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -71,6 +109,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         authorId: _onlyAuthorId,
       );
       if (!mounted) return;
+      _replyKeys.clear();
       setState(() {
         _data = data;
         _maxPage = data.maxPage;
@@ -78,15 +117,149 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       });
       await repo.insertTopicHistory(data.topic.createHistory());
       ref.invalidate(historyTopicIdsProvider);
-      if (_scrollCtrl.hasClients) {
-        _scrollCtrl.jumpTo(0);
-      }
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (highlightPid != null) {
+          _scrollToPidOnCurrentPage(highlightPid);
+        } else if (_scrollCtrl.hasClients) {
+          final maxExtent = _scrollCtrl.position.maxScrollExtent;
+          _scrollCtrl.jumpTo(scrollToOffset.clamp(0.0, maxExtent));
+        }
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  List<Reply> _filteredReplies() {
+    final blockMatcher = ref.read(blockMatcherProvider);
+    return (_data?.replyList.values.toList() ?? const <Reply>[]).where((r) {
+      final user = _data?.userList['${r.authorId}'];
+      return !blockMatcher.matchesReply(r, username: user?.username);
+    }).toList();
+  }
+
+  void _scrollToPidOnCurrentPage(int pid) {
+    _flashHighlightPid(pid);
+    final keyCtx = _replyKeys[pid]?.currentContext;
+    if (keyCtx != null) {
+      Scrollable.ensureVisible(
+        keyCtx,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+        alignment: 0.12,
+      );
+      return;
+    }
+
+    final replies = _filteredReplies();
+    final idx = replies.indexWhere((r) => r.pid == pid);
+    if (idx >= 0 && _scrollCtrl.hasClients) {
+      final maxExt = _scrollCtrl.position.maxScrollExtent;
+      final approx = replies.isEmpty
+          ? 0.0
+          : (idx / replies.length) * maxExt;
+      _scrollCtrl.jumpTo(approx.clamp(0.0, maxExt));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _replyKeys[pid]?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: 0.12,
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _jumpToTopOfThread() async {
+    if (_loading) return;
+    if (_currentPage == 1) {
+      if (_currentScrollOffset > 80) {
+        _pushJumpSnapshot();
+        setState(() {});
+        await _scrollCtrl.animateTo(
+          0,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+      } else if (_scrollCtrl.hasClients) {
+        await _scrollCtrl.animateTo(
+          0,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    } else {
+      _pushJumpSnapshot();
+      await _loadPage(1, scrollToOffset: 0);
+    }
+  }
+
+  Future<void> _returnToPreviousLocation() async {
+    if (_jumpStack.isEmpty) return;
+    final snap = _jumpStack.removeLast();
+    setState(() {});
+    if (snap.page == _currentPage) {
+      if (_scrollCtrl.hasClients) {
+        final target = snap.offset.clamp(
+          0.0,
+          _scrollCtrl.position.maxScrollExtent,
+        );
+        await _scrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    } else {
+      await _loadPage(snap.page, scrollToOffset: snap.offset);
+    }
+  }
+
+  Future<void> _jumpToPid(int pid) async {
+    final currentReplies = _filteredReplies();
+    if (currentReplies.any((r) => r.pid == pid)) {
+      _pushJumpSnapshot();
+      setState(() {});
+      _scrollToPidOnCurrentPage(pid);
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('正在定位楼层...'),
+        duration: Duration(milliseconds: 900),
+      ),
+    );
+    try {
+      final single = await ref.read(topicRepositoryProvider).getTopicByPid(pid);
+      if (!mounted) return;
+      final reply = single.replyList.values.firstOrNull;
+      if (reply != null &&
+          reply.tid == widget.tid &&
+          reply.lou != null &&
+          _onlyAuthorId == null) {
+        final perPage = (_data?.replyPageRows ?? 20).clamp(1, 100);
+        final targetPage = (reply.lou! ~/ perPage) + 1;
+        _pushJumpSnapshot();
+        await _loadPage(targetPage, highlightPid: pid);
+        return;
+      }
+      await _showSingleReplyDialogWithData(pid, single);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('定位楼层失败: $e')));
+      }
     }
   }
 
@@ -205,8 +378,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
             ),
             FilledButton(
               onPressed: () {
+                final page = target.round();
                 Navigator.of(ctx).pop();
-                _loadPage(target.round());
+                if (page != _currentPage) {
+                  _pushJumpSnapshot();
+                  _loadPage(page);
+                }
               },
               child: const Text('跳转'),
             ),
@@ -226,7 +403,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         final tid = int.tryParse(q['tid'] ?? '');
         final pid = int.tryParse(q['pid'] ?? '');
         if (pid != null) {
-          _showSingleReplyDialog(pid);
+          _jumpToPid(pid);
           return;
         }
         if (tid != null) {
@@ -268,71 +445,68 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   void _handleQuoteTap(String? pidStr, String? tidStr) {
     final pid = int.tryParse(pidStr ?? '');
     if (pid != null) {
-      _showSingleReplyDialog(pid);
+      _jumpToPid(pid);
       return;
     }
     final tid = int.tryParse(tidStr ?? '');
     if (tid != null) {
-      Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => TopicDetailPage(tid: tid)),
-      );
+      if (tid == widget.tid) {
+        _jumpToTopOfThread();
+      } else {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => TopicDetailPage(tid: tid)),
+        );
+      }
     }
   }
 
-  Future<void> _showSingleReplyDialog(int pid) async {
-    showDialog<void>(
+  Future<void> _showSingleReplyDialogWithData(
+    int pid,
+    TopicDetailData data,
+  ) async {
+    if (data.replyList.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('未找到该楼层')),
+      );
+      return;
+    }
+    final reply = data.replyList.values.first;
+    final user = data.userList['${reply.authorId}'];
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => FutureBuilder<TopicDetailData>(
-        future: ref.read(topicRepositoryProvider).getTopicByPid(pid),
-        builder: (ctx, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
-            return const AlertDialog(
-              content: SizedBox(
-                height: 100,
-                child: Center(child: CircularProgressIndicator()),
-              ),
-            );
-          }
-          if (snap.hasError ||
-              snap.data == null ||
-              snap.data!.replyList.isEmpty) {
-            return AlertDialog(
-              title: const Text('楼层详情'),
-              content: Text('加载失败: ${snap.error ?? "未找到该楼层"}'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('关闭'),
-                ),
-              ],
-            );
-          }
-          final data = snap.data!;
-          final reply = data.replyList.values.first;
-          final user = data.userList['${reply.authorId}'];
-          return AlertDialog(
-            title: Text(user?.username ?? '楼层 #$pid'),
-            content: SizedBox(
-              width: 480,
-              child: SingleChildScrollView(
-                child: ReplyCard(
-                  reply: reply,
-                  user: user,
-                  onReply: () {},
-                  onLike: () => _react(reply, true),
-                  onDislike: () => _react(reply, false),
-                  onTapLink: _handleLink,
-                ),
-              ),
+      builder: (ctx) => AlertDialog(
+        title: Text(user?.username ?? '楼层 #$pid'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: ReplyCard(
+              reply: reply,
+              user: user,
+              onReply: () {},
+              onLike: () => _react(reply, true),
+              onDislike: () => _react(reply, false),
+              onTapLink: _handleLink,
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('关闭'),
-              ),
-            ],
-          );
-        },
+          ),
+        ),
+        actions: [
+          if (reply.tid != null && reply.tid != widget.tid)
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => TopicDetailPage(tid: reply.tid!),
+                  ),
+                );
+              },
+              child: const Text('打开原帖'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
       ),
     );
   }
@@ -355,6 +529,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       for (final r in replies) (pid: r.pid, content: r.content),
     ]);
 
+    final lastJump = _jumpStack.lastOrNull;
+    final scheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
         leading: widget.embedded
@@ -366,10 +543,32 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                     )
                   : null)
             : null,
-        title: Text(
-          subject,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        title: Tooltip(
+          message: '点击回到第 1 页主楼',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: _jumpToTopOfThread,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      subject,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.vertical_align_top,
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
         actions: [
           IconButton(
@@ -399,10 +598,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           ),
         ],
       ),
-      body: _loading && _data == null
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null && _data == null
-          ? Center(
+      body: Stack(
+        children: [
+          if (_loading && _data == null)
+            const Center(child: CircularProgressIndicator())
+          else if (_error != null && _data == null)
+            Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Column(
@@ -411,13 +612,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                     Icon(
                       Icons.error_outline,
                       size: 42,
-                      color: Theme.of(context).colorScheme.error,
+                      color: scheme.error,
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      '$_error',
-                      textAlign: TextAlign.center,
-                    ),
+                    Text('$_error', textAlign: TextAlign.center),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: () => _loadPage(_currentPage),
@@ -427,20 +625,23 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 ),
               ),
             )
-          : RefreshIndicator(
+          else
+            RefreshIndicator(
               onRefresh: () => _loadPage(_currentPage),
               child: ListView.builder(
                 controller: _scrollCtrl,
-                padding: const EdgeInsets.only(top: 6, bottom: 88),
+                padding: const EdgeInsets.only(top: 6, bottom: 96),
                 itemCount: replies.length + 1,
                 itemBuilder: (context, index) {
                   if (index == 0) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                      child: Text(
-                        subject,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                    return InkWell(
+                      onTap: _jumpToTopOfThread,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                        child: Text(
+                          subject,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
                     );
@@ -453,48 +654,78 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   final isHot =
                       reply.pid != null &&
                       (_data?.hotReplies.contains(reply.pid) ?? false);
+                  final isHighlighted =
+                      reply.pid != null && reply.pid == _highlightedPid;
 
-                  return ReplyCard(
-                    reply: reply,
-                    user: user,
-                    groupName: group,
-                    topicAuthorId: _data?.topic.authorId,
-                    quoteBodyByPid: quoteCache,
-                    isHot: isHot,
-                    onReply: () => _openReplyComposer(quoteReply: reply),
-                    onLike: () => _react(reply, true),
-                    onDislike: () => _react(reply, false),
-                    onTapLink: _handleLink,
-                    onTapQuote: _handleQuoteTap,
-                    onTapUser: reply.authorId != null
-                        ? () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => UserProfilePage(
-                                  uid: '${reply.authorId}',
-                                  username: user?.username,
-                                ),
+                  return RepaintBoundary(
+                    child: Container(
+                      key: reply.pid != null ? _keyForPid(reply.pid!) : null,
+                      decoration: isHighlighted
+                          ? BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: scheme.primary,
+                                width: 2,
                               ),
-                            );
-                          }
-                        : null,
-                    onBlockUser: user?.username != null
-                        ? () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            await ref
-                                .read(settingsProvider.notifier)
-                                .addBlockUser(user!.username!);
-                            if (mounted) {
-                              messenger.showSnackBar(
-                                SnackBar(content: Text('已屏蔽 ${user.username}')),
-                              );
-                            }
-                          }
-                        : null,
+                            )
+                          : null,
+                      child: ReplyCard(
+                        reply: reply,
+                        user: user,
+                        groupName: group,
+                        topicAuthorId: _data?.topic.authorId,
+                        quoteBodyByPid: quoteCache,
+                        isHot: isHot,
+                        onReply: () => _openReplyComposer(quoteReply: reply),
+                        onLike: () => _react(reply, true),
+                        onDislike: () => _react(reply, false),
+                        onTapLink: _handleLink,
+                        onTapQuote: _handleQuoteTap,
+                        onTapUser: reply.authorId != null
+                            ? () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => UserProfilePage(
+                                      uid: '${reply.authorId}',
+                                      username: user?.username,
+                                    ),
+                                  ),
+                                );
+                              }
+                            : null,
+                        onBlockUser: user?.username != null
+                            ? () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                await ref
+                                    .read(settingsProvider.notifier)
+                                    .addBlockUser(user!.username!);
+                                if (mounted) {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text('已屏蔽 ${user.username}'),
+                                    ),
+                                  );
+                                }
+                              }
+                            : null,
+                      ),
+                    ),
                   );
                 },
               ),
             ),
+          if (lastJump != null)
+            Positioned(
+              left: 16,
+              bottom: 12,
+              child: FilledButton.tonalIcon(
+                onPressed: _returnToPreviousLocation,
+                icon: const Icon(Icons.undo, size: 18),
+                label: Text('返回跳转前（${lastJump.label}）'),
+              ),
+            ),
+        ],
+      ),
       bottomNavigationBar: _data == null
           ? null
           : BottomAppBar(

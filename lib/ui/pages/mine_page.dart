@@ -1,4 +1,5 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../providers/app_providers.dart';
@@ -16,6 +17,7 @@ class MinePage extends ConsumerWidget {
     final accountAsync = ref.watch(accountProvider);
     final activeUser = accountAsync.value?.activeUser;
     final accounts = accountAsync.value?.accounts ?? const [];
+    final avatarUrl = ref.watch(activeUserAvatarProvider).value;
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -42,11 +44,19 @@ class MinePage extends ConsumerWidget {
                   CircleAvatar(
                     radius: 28,
                     backgroundColor: scheme.primaryContainer,
-                    child: Icon(
-                      activeUser == null ? Icons.person_outline : Icons.person,
-                      color: scheme.onPrimaryContainer,
-                      size: 30,
-                    ),
+                    backgroundImage: avatarUrl != null &&
+                            avatarUrl.startsWith('http')
+                        ? CachedNetworkImageProvider(avatarUrl)
+                        : null,
+                    child: avatarUrl == null || !avatarUrl.startsWith('http')
+                        ? Icon(
+                            activeUser == null
+                                ? Icons.person_outline
+                                : Icons.person,
+                            color: scheme.onPrimaryContainer,
+                            size: 30,
+                          )
+                        : null,
                   ),
                   const SizedBox(width: 14),
                   Expanded(

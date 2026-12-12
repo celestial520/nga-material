@@ -214,11 +214,15 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, i) {
                   final item = list[i];
+                  final listScale = ref.watch(
+                    settingsProvider.select((s) => s.listFontScale),
+                  );
                   return ListTile(
                     title: Text(
                       code_utils.unescapeHtml(item.subject),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 15 * listScale),
                     ),
                     subtitle: Text(
                       [
@@ -226,6 +230,9 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                         if (item.time != null)
                           code_utils.formatPostDate(item.time!),
                       ].join(' · '),
+                      style: TextStyle(
+                        fontSize: 12 * listScale.clamp(0.9, 1.25),
+                      ),
                     ),
                     onTap: () => widget.onTap(item),
                   );

@@ -102,6 +102,19 @@ void main() {
       expect(data.replyList['0']?.content, 'Body');
     });
 
+    test('handles PHP empty string sub_forums without throwing', () {
+      final listData = TopicListData.fromJson({
+        '__F': {'fid': 436, 'sub_forums': ''},
+        '__T': {
+          '0': {'tid': 999, 'fid': 436, 'subject': '手机研究所测试贴', 'parent': ''},
+        },
+        '__ROWS': 1,
+      }, 1);
+      expect(listData.forum.fid, 436);
+      expect(listData.forum.subForums, isEmpty);
+      expect(listData.topics.first.subject, '手机研究所测试贴');
+    });
+
     test('BlockMatcher filters blocked users and keywords', () {
       final matcher = BlockMatcher(users: ['123', 'BadUser'], words: ['广告']);
       expect(

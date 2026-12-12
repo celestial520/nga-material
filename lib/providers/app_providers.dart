@@ -2,6 +2,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/nga_domains.dart';
 import '../core/theme.dart';
 import '../data/core/app_database.dart';
 import '../data/core/nga_dio_configurator.dart';
@@ -24,6 +25,7 @@ class AppSettingsState {
     required this.baseUrlPreset,
     required this.userAgentPreset,
     required this.fontScale,
+    required this.listFontScale,
     required this.lineHeight,
     required this.blockUsers,
     required this.blockWords,
@@ -34,6 +36,7 @@ class AppSettingsState {
   final BaseUrlPreset baseUrlPreset;
   final UserAgentPreset userAgentPreset;
   final double fontScale;
+  final double listFontScale;
   final double lineHeight;
   final List<String> blockUsers;
   final List<String> blockWords;
@@ -44,6 +47,7 @@ class AppSettingsState {
     BaseUrlPreset? baseUrlPreset,
     UserAgentPreset? userAgentPreset,
     double? fontScale,
+    double? listFontScale,
     double? lineHeight,
     List<String>? blockUsers,
     List<String>? blockWords,
@@ -53,6 +57,7 @@ class AppSettingsState {
         baseUrlPreset: baseUrlPreset ?? this.baseUrlPreset,
         userAgentPreset: userAgentPreset ?? this.userAgentPreset,
         fontScale: fontScale ?? this.fontScale,
+        listFontScale: listFontScale ?? this.listFontScale,
         lineHeight: lineHeight ?? this.lineHeight,
         blockUsers: blockUsers ?? this.blockUsers,
         blockWords: blockWords ?? this.blockWords,
@@ -65,6 +70,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kBaseUrl = 'settings_base_url';
   static const _kUserAgent = 'settings_user_agent';
   static const _kFontScale = 'settings_font_scale';
+  static const _kListFontScale = 'settings_list_font_scale';
   static const _kLineHeight = 'settings_line_height';
   static const _kBlockUsers = 'settings_block_users';
   static const _kBlockWords = 'settings_block_words';
@@ -81,6 +87,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       baseUrlPreset: BaseUrlPreset.fromKey(prefs.getString(_kBaseUrl)),
       userAgentPreset: UserAgentPreset.fromKey(prefs.getString(_kUserAgent)),
       fontScale: prefs.getDouble(_kFontScale) ?? 1.0,
+      listFontScale: prefs.getDouble(_kListFontScale) ?? 1.0,
       lineHeight: prefs.getDouble(_kLineHeight) ?? 1.5,
       blockUsers: prefs.getStringList(_kBlockUsers) ?? const [],
       blockWords: prefs.getStringList(_kBlockWords) ?? const [],
@@ -117,6 +124,15 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     final clamped = value.clamp(0.85, 1.5);
     state = state.copyWith(fontScale: clamped);
     await ref.read(appStorageProvider).prefs.setDouble(_kFontScale, clamped);
+  }
+
+  Future<void> setListFontScale(double value) async {
+    final clamped = value.clamp(0.85, 1.5);
+    state = state.copyWith(listFontScale: clamped);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setDouble(_kListFontScale, clamped);
   }
 
   Future<void> setLineHeight(double value) async {
@@ -273,6 +289,26 @@ class AccountNotifier extends AsyncNotifier<AccountState> {
 
 final accountProvider =
     AsyncNotifierProvider<AccountNotifier, AccountState>(AccountNotifier.new);
+
+final activeUserAvatarProvider = FutureProvider<String?>((ref) async {
+  final active = ref.watch(accountProvider).value?.activeUser;
+  if (active == null) return null;
+  final prefs = ref.watch(appStorageProvider).prefs;
+  final cacheKey = 'user_avatar_${active.uid}';
+  try {
+    final info = await ref.read(userRepositoryProvider).getUserInfoByUid(
+      active.uid,
+    );
+    final raw = info.avatar?.trim() ?? '';
+    if (raw.isNotEmpty) {
+      final normalized = normalizeNgaImageUrl(raw);
+      await prefs.setString(cacheKey, normalized);
+      return normalized;
+    }
+  } catch (_) {}
+  final cached = prefs.getString(cacheKey);
+  return (cached != null && cached.isNotEmpty) ? cached : null;
+});
 
 final forumCategoriesProvider = FutureProvider<List<ForumCategory>>((ref) async {
   final repo = ref.watch(forumRepositoryProvider);

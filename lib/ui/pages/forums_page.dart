@@ -128,64 +128,110 @@ class ForumsPage extends ConsumerWidget {
                   ),
                 ),
               ),
-              data: (categories) => ListView.builder(
-                padding: const EdgeInsets.all(12),
-                itemCount: categories.length,
-                itemBuilder: (context, idx) {
-                  final cat = categories[idx];
-                  return ExpansionTile(
-                    initiallyExpanded: idx == 0,
-                    title: Text(
-                      cat.name,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    children: [
-                      for (final group in cat.groups) ...[
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              group.name,
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(
-                                    color: Theme.of(context).colorScheme.primary,
-                                  ),
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 190,
-                                  mainAxisSpacing: 8,
-                                  crossAxisSpacing: 8,
-                                  childAspectRatio: 2.4,
-                                ),
-                            itemCount: group.forumList.length,
-                            itemBuilder: (context, i) => _ForumGridCard(
-                              forum: group.forumList[i],
-                              onTap: () =>
-                                  _openForum(context, group.forumList[i]),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                    ],
-                  );
-                },
+              data: (categories) => _AllCategoriesSliverView(
+                categories: categories,
+                onOpenForum: (f) => _openForum(context, f),
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AllCategoriesSliverView extends StatefulWidget {
+  const _AllCategoriesSliverView({
+    required this.categories,
+    required this.onOpenForum,
+  });
+
+  final List<ForumCategory> categories;
+  final ValueChanged<Forum> onOpenForum;
+
+  @override
+  State<_AllCategoriesSliverView> createState() =>
+      _AllCategoriesSliverViewState();
+}
+
+class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
+    with AutomaticKeepAliveClientMixin {
+  int _selectedCategoryIdx = 0;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (widget.categories.isEmpty) {
+      return const Center(child: Text('暂无版块分类'));
+    }
+    final safeIdx = _selectedCategoryIdx.clamp(0, widget.categories.length - 1);
+    final activeCategory = widget.categories[safeIdx];
+    final scheme = Theme.of(context).colorScheme;
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            scrollDirection: Axis.horizontal,
+            itemCount: widget.categories.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, idx) {
+              final cat = widget.categories[idx];
+              final selected = idx == safeIdx;
+              return ChoiceChip(
+                label: Text(cat.name),
+                selected: selected,
+                onSelected: (_) => setState(() => _selectedCategoryIdx = idx),
+              );
+            },
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: CustomScrollView(
+            key: ValueKey('cat-${activeCategory.id}'),
+            slivers: [
+              for (final group in activeCategory.groups) ...[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  sliver: SliverToBoxAdapter(
+                    child: Text(
+                      group.name,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  sliver: SliverGrid.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 190,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 2.4,
+                        ),
+                    itemCount: group.forumList.length,
+                    itemBuilder: (context, i) => _ForumGridCard(
+                      forum: group.forumList[i],
+                      onTap: () => widget.onOpenForum(group.forumList[i]),
+                    ),
+                  ),
+                ),
+              ],
+              const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -198,40 +244,51 @@ class _ForumGridCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: CachedNetworkImage(
-                  imageUrl: forum.iconUrl,
-                  width: 34,
-                  height: 34,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, _, _) => Image.asset(
-                    'assets/images/default_forum_icon.png',
+    return RepaintBoundary(
+      child: Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: CachedNetworkImage(
+                    imageUrl: forum.iconUrl,
                     width: 34,
                     height: 34,
+                    memCacheWidth: 96,
+                    memCacheHeight: 96,
+                    fadeInDuration: Duration.zero,
+                    fadeOutDuration: Duration.zero,
+                    fit: BoxFit.cover,
+                    placeholder: (_, _) => Image.asset(
+                      'assets/images/default_forum_icon.png',
+                      width: 34,
+                      height: 34,
+                    ),
+                    errorWidget: (_, _, _) => Image.asset(
+                      'assets/images/default_forum_icon.png',
+                      width: 34,
+                      height: 34,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  forum.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    forum.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
