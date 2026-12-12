@@ -22,10 +22,20 @@ class NgaDioException extends DioException {
     required this.kind,
     super.response,
     super.error,
+    super.message,
     super.type = DioExceptionType.unknown,
   });
 
   final NgaDioErrorKind kind;
+
+  @override
+  String toString() {
+    final text = error ?? message;
+    if (text != null && text.toString().isNotEmpty) {
+      return text.toString();
+    }
+    return super.toString();
+  }
 }
 
 class NgaDioConfigurator {
@@ -124,18 +134,30 @@ class NgaDioConfigurator {
       return;
     }
 
+    final preferUtf8 = _shouldPreferUtf8(response);
+    final raw = response.data;
     response.headers.set('Content-Type', 'application/json; charset=GBK');
-    final body = _formatResponseBody(response);
-    final map = _tryDecodeMap(body);
+
+    var body = _formatResponseBody(response, preferUtf8: preferUtf8);
+    var map = _tryDecodeMap(body);
+    if (map == null && raw is List<int>) {
+      final altBody = _formatResponseBody(response, preferUtf8: !preferUtf8);
+      final altMap = _tryDecodeMap(altBody);
+      if (altMap != null) {
+        body = altBody;
+        map = altMap;
+      }
+    }
     if (map == null) {
       if (_expectsJsonResponse(response.requestOptions, body)) {
         final hasCookie = response.requestOptions.headers['Cookie'] != null;
         final trimmed = body.trim();
         final isTruncated =
             trimmed.startsWith('{') && !trimmed.endsWith('}');
+        final hint = _extractParseFailureHint(response.statusCode, trimmed);
         final message = isTruncated && !hasCookie
             ? '未登录时服务端返回数据不完整，请登录后重试'
-            : '服务端返回数据解析失败，请稍后重试';
+            : '服务端返回数据解析失败$hint，请稍后重试';
         handler.reject(
           NgaDioException(
             requestOptions: response.requestOptions,
@@ -201,25 +223,108 @@ class NgaDioConfigurator {
     return responseBody.trimLeft().startsWith('{');
   }
 
-  Map<String, dynamic>? _tryDecodeMap(String body) {
+  bool _shouldPreferUtf8(Response response) {
+    final contentType =
+        response.headers.value(Headers.contentTypeHeader)?.toLowerCase() ?? '';
+    if (contentType.contains('utf-8') || contentType.contains('utf8')) {
+      return true;
+    }
+    if (contentType.contains('gbk') || contentType.contains('gb2312')) {
+      return false;
+    }
+    final raw = response.data;
+    if (raw is! List<int>) return false;
+    final hasNonAscii = raw.any((b) => b >= 0x80);
+    if (!hasNonAscii) return false;
     try {
-      final decoded = json.decode(body);
+      final decoded = utf8.decode(raw, allowMalformed: false);
+      final lower = decoded.toLowerCase();
+      if (lower.contains('charset=gbk') || lower.contains('charset=gb2312')) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Map<String, dynamic>? _tryDecodeMap(String body) {
+    final candidates = <String>[
+      body,
+      code_utils.stripTrailingJsonCommas(
+        code_utils.sanitizeJsonControlChars(
+          code_utils.extractOuterJsonObject(body),
+        ),
+      ),
+    ];
+    for (final candidate in candidates) {
+      final map = _decodeJsonMap(candidate);
+      if (map != null) return map;
+    }
+    final repaired = code_utils.fixUnquotedJsonKeys(candidates.last);
+    return _decodeJsonMap(repaired);
+  }
+
+  Map<String, dynamic>? _decodeJsonMap(String candidate) {
+    if (candidate.isEmpty) return null;
+    try {
+      final decoded = json.decode(candidate);
       if (decoded is Map<String, dynamic>) return decoded;
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
     } catch (_) {}
     return null;
   }
 
-  String _formatResponseBody(Response response) {
+  String _extractParseFailureHint(int? statusCode, String trimmed) {
+    final statusPrefix = statusCode != null && statusCode != 200
+        ? 'HTTP $statusCode'
+        : '';
+    final titleMatch = RegExp(
+      r'<title[^>]*>(.*?)</title>',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(trimmed);
+    final rawSnippet = (titleMatch?.group(1) ?? trimmed)
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (rawSnippet.isEmpty) {
+      return statusPrefix.isEmpty ? '' : '（$statusPrefix）';
+    }
+    final shortSnippet =
+        rawSnippet.length > 48 ? '${rawSnippet.substring(0, 48)}…' : rawSnippet;
+    if (statusPrefix.isEmpty) return '（$shortSnippet）';
+    return '（$statusPrefix: $shortSnippet）';
+  }
+
+  String _formatResponseBody(Response response, {bool preferUtf8 = false}) {
     final raw = response.data;
-    var body = raw is List<int> ? _gbk.decode(raw) : raw?.toString() ?? '';
+    var body = raw is List<int>
+        ? (preferUtf8 ? utf8.decode(raw, allowMalformed: true) : _gbk.decode(raw))
+        : raw?.toString() ?? '';
+    if (body.startsWith('\uFEFF')) {
+      body = body.substring(1);
+    }
     body = body
         .replaceAll(
-          "<html><head><meta http-equiv='Content-Type' content='text/html; charset=GBK'></head><body><script>",
+          RegExp(
+            r"<html>\s*<head>\s*<meta[^>]*>\s*</head>\s*<body>\s*<script[^>]*>",
+            caseSensitive: false,
+          ),
           '',
         )
-        .replaceAll('</script></body></html>', '')
-        .replaceAll('window.script_muti_get_var_store=', '');
+        .replaceAll(
+          RegExp(r'</script>\s*</body>\s*</html>', caseSensitive: false),
+          '',
+        )
+        .replaceAll(
+          RegExp(r'window\.script_muti_get_var_store\s*=\s*'),
+          '',
+        )
+        .trim();
+    if (body.endsWith(';')) {
+      body = body.substring(0, body.length - 1).trimRight();
+    }
     if (_expectsJsonResponse(response.requestOptions, body)) {
       body = code_utils.sanitizeJsonControlChars(body);
       if (response.requestOptions.path.contains('__lib=noti') &&

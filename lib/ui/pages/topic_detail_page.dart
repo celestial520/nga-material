@@ -16,7 +16,7 @@ import 'forum_detail_page.dart';
 import 'publish_page.dart';
 import 'user_profile_page.dart';
 
-typedef _JumpSnapshot = ({int page, double offset, String label});
+typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
 
 class TopicDetailPage extends ConsumerStatefulWidget {
   const TopicDetailPage({
@@ -75,10 +75,33 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   double get _currentScrollOffset =>
       _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
 
-  void _pushJumpSnapshot() {
+  int? _findCenterVisiblePid() {
+    if (!_scrollCtrl.hasClients) return null;
+    final viewportBox = context.findRenderObject() as RenderBox?;
+    final viewportCenterY = viewportBox != null
+        ? viewportBox.localToGlobal(Offset(0, viewportBox.size.height * 0.5)).dy
+        : 400.0;
+    int? bestPid;
+    var bestDistance = double.infinity;
+    for (final entry in _replyKeys.entries) {
+      final render = entry.value.currentContext?.findRenderObject();
+      if (render is! RenderBox || !render.hasSize) continue;
+      final top = render.localToGlobal(Offset.zero).dy;
+      final itemCenter = top + render.size.height * 0.5;
+      final dist = (itemCenter - viewportCenterY).abs();
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestPid = entry.key;
+      }
+    }
+    return bestPid;
+  }
+
+  void _pushJumpSnapshot({int? sourcePid}) {
     _jumpStack.add((
       page: _currentPage,
       offset: _currentScrollOffset,
+      pid: sourcePid ?? _findCenterVisiblePid(),
       label: '第 $_currentPage 页',
     ));
   }
@@ -117,9 +140,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _maxPage = data.maxPage;
         _loading = false;
       });
-      await repo.insertTopicHistory(data.topic.createHistory());
-      ref.invalidate(historyTopicIdsProvider);
-
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (highlightPid != null) {
@@ -129,6 +149,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           _scrollCtrl.jumpTo(scrollToOffset.clamp(0.0, maxExtent));
         }
       });
+      await repo.insertTopicHistory(data.topic.createHistory());
+      ref.invalidate(historyTopicIdsProvider);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -148,43 +170,65 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   void _scrollToPidOnCurrentPage(int pid) {
     _flashHighlightPid(pid);
+    _scrollToPidStep(pid);
+  }
+
+  void _scrollToPidStep(int pid, {int attempt = 0}) {
+    if (!mounted) return;
     final keyCtx = _replyKeys[pid]?.currentContext;
     if (keyCtx != null) {
       Scrollable.ensureVisible(
         keyCtx,
-        duration: const Duration(milliseconds: 300),
+        duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
-        alignment: 0.12,
+        alignment: 0.5,
       );
       return;
     }
 
+    if (attempt >= 5 || !_scrollCtrl.hasClients) return;
     final replies = _filteredReplies();
     final idx = replies.indexWhere((r) => r.pid == pid);
-    if (idx >= 0 && _scrollCtrl.hasClients) {
-      final maxExt = _scrollCtrl.position.maxScrollExtent;
-      final approx =
-          replies.isEmpty ? 0.0 : (idx / replies.length) * maxExt;
-      _scrollCtrl.jumpTo(approx.clamp(0.0, maxExt));
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = _replyKeys[pid]?.currentContext;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            ctx,
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-            alignment: 0.12,
-          );
+    if (idx < 0) return;
+
+    final pos = _scrollCtrl.position;
+    final maxExt = pos.maxScrollExtent;
+    double targetOffset;
+    if (attempt == 0) {
+      targetOffset = replies.length <= 1
+          ? 0.0
+          : (idx / (replies.length - 1)) * maxExt;
+    } else {
+      var minMounted = replies.length;
+      var maxMounted = -1;
+      for (var i = 0; i < replies.length; i++) {
+        final p = replies[i].pid;
+        if (p != null && _replyKeys[p]?.currentContext != null) {
+          if (i < minMounted) minMounted = i;
+          if (i > maxMounted) maxMounted = i;
         }
-      });
+      }
+      final step = (pos.viewportDimension * 0.75).clamp(240.0, 900.0);
+      if (maxMounted >= 0 && idx > maxMounted) {
+        targetOffset = _scrollCtrl.offset + step;
+      } else if (minMounted < replies.length && idx < minMounted) {
+        targetOffset = _scrollCtrl.offset - step;
+      } else {
+        targetOffset =
+            (idx / (replies.length - 1).clamp(1, replies.length)) * maxExt;
+      }
     }
+    _scrollCtrl.jumpTo(targetOffset.clamp(0.0, maxExt));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToPidStep(pid, attempt: attempt + 1);
+    });
   }
 
-  Future<void> _jumpToTopOfThread() async {
+  Future<void> _jumpToTopOfThread({int? sourcePid}) async {
     if (_loading) return;
     if (_currentPage == 1) {
       if (_currentScrollOffset > 80) {
-        _pushJumpSnapshot();
+        _pushJumpSnapshot(sourcePid: sourcePid);
         setState(() {});
         await _scrollCtrl.animateTo(
           0,
@@ -199,7 +243,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         );
       }
     } else {
-      _pushJumpSnapshot();
+      _pushJumpSnapshot(sourcePid: sourcePid);
       await _loadPage(1, scrollToOffset: 0);
     }
   }
@@ -210,6 +254,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _jumpStack.clear();
     setState(() {});
     if (snap.page == _currentPage) {
+      if (snap.pid != null &&
+          _filteredReplies().any((r) => r.pid == snap.pid)) {
+        _scrollToPidOnCurrentPage(snap.pid!);
+        return;
+      }
       if (_scrollCtrl.hasClients) {
         final target = snap.offset.clamp(
           0.0,
@@ -222,14 +271,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         );
       }
     } else {
-      await _loadPage(snap.page, scrollToOffset: snap.offset);
+      await _loadPage(
+        snap.page,
+        scrollToOffset: snap.offset,
+        highlightPid: snap.pid,
+      );
     }
   }
 
-  Future<void> _jumpToPid(int pid) async {
+  Future<void> _jumpToPid(int pid, {int? sourcePid}) async {
     final currentReplies = _filteredReplies();
     if (currentReplies.any((r) => r.pid == pid)) {
-      _pushJumpSnapshot();
+      _pushJumpSnapshot(sourcePid: sourcePid);
       setState(() {});
       _scrollToPidOnCurrentPage(pid);
       return;
@@ -253,7 +306,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           _onlyAuthorId == null) {
         final perPage = (_data?.replyPageRows ?? 20).clamp(1, 100);
         final targetPage = (reply.lou! ~/ perPage) + 1;
-        _pushJumpSnapshot();
+        _pushJumpSnapshot(sourcePid: sourcePid);
         await _loadPage(targetPage, highlightPid: pid);
         return;
       }
@@ -428,7 +481,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     );
   }
 
-  void _handleLink(String rawUrl) {
+  void _handleLink(String rawUrl, {int? sourcePid}) {
     final uri = Uri.tryParse(rawUrl);
     if (uri == null) return;
     if (isNgaHost(uri.host) || rawUrl.startsWith('/')) {
@@ -438,7 +491,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         final tid = int.tryParse(q['tid'] ?? '');
         final pid = int.tryParse(q['pid'] ?? '');
         if (pid != null) {
-          _jumpToPid(pid);
+          _jumpToPid(pid, sourcePid: sourcePid);
           return;
         }
         if (tid != null) {
@@ -477,16 +530,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  void _handleQuoteTap(String? pidStr, String? tidStr) {
+  void _handleQuoteTap(String? pidStr, String? tidStr, {int? sourcePid}) {
     final pid = int.tryParse(pidStr ?? '');
     if (pid != null) {
-      _jumpToPid(pid);
+      _jumpToPid(pid, sourcePid: sourcePid);
       return;
     }
     final tid = int.tryParse(tidStr ?? '');
     if (tid != null) {
       if (tid == widget.tid) {
-        _jumpToTopOfThread();
+        _jumpToTopOfThread(sourcePid: sourcePid);
       } else {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => TopicDetailPage(tid: tid)),
@@ -740,8 +793,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         onReply: () => _openReplyComposer(quoteReply: reply),
                         onLike: () => _react(reply, true),
                         onDislike: () => _react(reply, false),
-                        onTapLink: _handleLink,
-                        onTapQuote: _handleQuoteTap,
+                        onTapLink: (url) => _handleLink(url, sourcePid: reply.pid),
+                        onTapQuote: (pidStr, tidStr) => _handleQuoteTap(
+                          pidStr,
+                          tidStr,
+                          sourcePid: reply.pid,
+                        ),
                         onViewProfile: reply.authorId != null
                             ? () {
                                 Navigator.of(context).push(

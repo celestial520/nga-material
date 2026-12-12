@@ -1,7 +1,12 @@
-﻿import 'package:dio/dio.dart';
+﻿import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nga_material/core/code_utils.dart' as code_utils;
 import 'package:nga_material/core/layout.dart';
 import 'package:nga_material/core/name_utils.dart';
 import 'package:nga_material/core/nga_crypt.dart';
@@ -19,6 +24,7 @@ import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
 import 'package:nga_material/ui/widgets/nga_html_view.dart';
+import 'package:nga_material/ui/widgets/reply_card.dart';
 import 'package:sembast/sembast_memory.dart';
 
 void main() {
@@ -328,6 +334,152 @@ void main() {
         expect(find.byIcon(Icons.undo), findsNothing);
       },
     );
+
+    testWidgets(
+      'centers both target floor on quote jump and source floor on jump-back',
+      (tester) async {
+        final db = await databaseFactoryMemory.openDatabase('center_jump_test.db');
+        addTearDown(() => db.close());
+
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsProvider.overrideWith(_TestAppSettingsNotifier.new),
+              topicRepositoryProvider.overrideWithValue(
+                _MultiFloorTopicRepository(db),
+              ),
+              historyTopicIdsProvider.overrideWith((ref) async => <int>{}),
+            ],
+            child: MaterialApp(
+              theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+              home: const TopicDetailPage(
+                tid: 456,
+                subject: 'Center Position Thread',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Jump via slider to page 2
+        await tester.tap(find.text('1 / 2'));
+        await tester.pumpAndSettle();
+        final slider = find.byType(Slider);
+        await tester.tapAt(tester.getTopRight(slider) - const Offset(4, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('跳转'));
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 2'), findsOneWidget);
+
+        // Scroll page 2 until floor #30 (pid 210) is visible and tap its quote
+        final quoteFinder = find.text('回复 Alice · 2026-01-01');
+        await tester.scrollUntilVisible(
+          quoteFinder,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(quoteFinder);
+        await tester.pumpAndSettle();
+
+        // Target floor #10 on page 1 should be centered vertically
+        expect(find.text('1 / 2'), findsOneWidget);
+        final targetFloor = find.ancestor(
+          of: find.text('#10'),
+          matching: find.byType(ReplyCard),
+        );
+        expect(targetFloor, findsOneWidget);
+        final targetCenterY = tester.getCenter(targetFloor).dy;
+        expect((targetCenterY - 422).abs(), lessThan(80));
+
+        // Tap undo once -> returns to page 2 and centers source floor #30
+        await tester.tap(find.byType(FloatingActionButton));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(find.byIcon(Icons.add), findsOneWidget);
+        final sourceFloor = find.ancestor(
+          of: find.text('#30'),
+          matching: find.byType(ReplyCard),
+        );
+        expect(sourceFloor, findsOneWidget);
+        final sourceCenterY = tester.getCenter(sourceFloor).dy;
+        expect((sourceCenterY - 422).abs(), lessThan(80));
+      },
+    );
+  });
+
+  group('JSON Resilience & Dio Response Parsing', () {
+    test('sanitizes invalid escapes, trailing commas, and JS wrappers without touching strings', () {
+      const raw = r'''
+window.script_muti_get_var_store={
+  data: {
+    msg: "it\'s a regex \\d+ and \d+ with \x41 and \u12 incomplete and {keep:me}",
+    list: ["a", "b",],
+  },
+};
+''';
+      final outer = code_utils.extractOuterJsonObject(
+        raw.replaceFirst('window.script_muti_get_var_store=', ''),
+      );
+      final cleaned = code_utils.fixUnquotedJsonKeys(
+        code_utils.stripTrailingJsonCommas(
+          code_utils.sanitizeJsonControlChars(outer),
+        ),
+      );
+      final decoded = json.decode(cleaned) as Map<String, dynamic>;
+      final msg = (decoded['data'] as Map<String, dynamic>)['msg'] as String;
+      expect(msg, contains('{keep:me}'));
+      expect(msg, contains(r'\d+'));
+      expect(msg, contains(r'\u12'));
+    });
+
+    test('NgaDioConfigurator decodes GBK JS wrapper and UTF-8 fallback responses', () async {
+      final dio = Dio();
+      final gbkPayload =
+          "<html><head><meta http-equiv='Content-Type' content='text/html; charset=GBK'></head>"
+          '<body><script>window.script_muti_get_var_store={data:{title:"测试\\\'标题 \\d+ \\u12",},};</script></body></html>';
+      final utf8Payload = '{"data":{"title":"你好UTF8帖子"}}';
+
+      var mode = 0;
+      dio.httpClientAdapter = _MemoryDioAdapter((options) async {
+        if (mode == 0) {
+          return ResponseBody.fromBytes(
+            const GbkCodec(allowMalformed: true).encode(gbkPayload),
+            200,
+          );
+        }
+        if (mode == 1) {
+          return ResponseBody.fromBytes(utf8.encode(utf8Payload), 200);
+        }
+        return ResponseBody.fromBytes(
+          utf8.encode('<html><title>访问受限</title><body>Forbidden</body></html>'),
+          200,
+        );
+      });
+      NgaDioConfigurator(() async => null).configure(dio);
+
+      final res0 = await dio.get<Map<String, dynamic>>('https://bbs.nga.cn/read.php?lite=js&tid=1');
+      expect(res0.data?['title'], contains('测试'));
+      expect(res0.data?['title'], contains(r'\d+'));
+
+      mode = 1;
+      final res1 = await dio.get<Map<String, dynamic>>('https://bbs.nga.cn/read.php?__output=8&tid=2');
+      expect(res1.data?['title'], '你好UTF8帖子');
+
+      mode = 2;
+      await expectLater(
+        () => dio.get<Map<String, dynamic>>('https://bbs.nga.cn/read.php?__output=8&tid=3'),
+        throwsA(
+          isA<NgaDioException>().having(
+            (e) => e.toString(),
+            'toString',
+            allOf(contains('访问受限'), isNot(contains('DioException [unknown]: null'))),
+          ),
+        ),
+      );
+    });
   });
 }
 
@@ -429,4 +581,87 @@ class _FakeTopicRepository extends TopicRepository {
       '__R__ROWS_PAGE': 20,
     });
   }
+}
+
+class _MultiFloorTopicRepository extends TopicRepository {
+  _MultiFloorTopicRepository(Database db) : super(db, Dio());
+
+  Map<String, dynamic> _baseUsers() => {
+        '1': {'uid': 1, 'username': 'Alice', 'regdate': 1600000000, 'postnum': 42},
+      };
+
+  @override
+  Future<TopicDetailData> getTopicDetail(
+    int tid,
+    int page, {
+    int? authorId,
+  }) async {
+    final replies = <Map<String, dynamic>>[
+      for (var i = 0; i < 20; i++)
+        {
+          'pid': (page == 1 ? 100 : 200) + i,
+          'tid': tid,
+          'authorid': 1,
+          'lou': (page - 1) * 20 + i,
+          'content': page == 2 && i == 10
+              ? '[quote][pid=110,$tid,1]Reply[/pid] [b]Post by [uid=1]Alice[/uid] (2026-01-01):[/b]\nQuote #10[/quote]Floor 30 source body'
+              : page == 1 && i == 10
+                  ? 'Floor 10 target body'
+                  : 'Filler reply ${(page - 1) * 20 + i}\nLine 2\nLine 3',
+        },
+    ];
+    return TopicDetailData.fromJson({
+      '__T': {
+        'tid': tid,
+        'fid': 7,
+        'subject': 'Center Position Thread',
+        'authorid': 1,
+      },
+      '__U': _baseUsers(),
+      '__R': replies,
+      '__ROWS': 40,
+      '__R__ROWS_PAGE': 20,
+    });
+  }
+
+  @override
+  Future<TopicDetailData> getTopicByPid(int pid) async {
+    return TopicDetailData.fromJson({
+      '__T': {
+        'tid': 456,
+        'fid': 7,
+        'subject': 'Center Position Thread',
+        'authorid': 1,
+      },
+      '__U': _baseUsers(),
+      '__R': [
+        {
+          'pid': 110,
+          'tid': 456,
+          'authorid': 1,
+          'lou': 10,
+          'content': 'Floor 10 target body',
+        },
+      ],
+      '__ROWS': 1,
+      '__R__ROWS_PAGE': 20,
+    });
+  }
+}
+
+class _MemoryDioAdapter implements HttpClientAdapter {
+  _MemoryDioAdapter(this._responder);
+
+  final Future<ResponseBody> Function(RequestOptions options) _responder;
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) =>
+      _responder(options);
 }
