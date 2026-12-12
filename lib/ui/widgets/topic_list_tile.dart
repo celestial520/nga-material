@@ -29,6 +29,11 @@ class TopicListTile extends ConsumerWidget {
     final listScale = ref.watch(
       settingsProvider.select((s) => s.listFontScale),
     );
+    final userNotes = ref.watch(
+      settingsProvider.select((s) => s.userNotes),
+    );
+    final authorUidKey = topic.authorId != null ? '${topic.authorId}' : '';
+    final authorNote = authorUidKey.isNotEmpty ? userNotes[authorUidKey] : null;
 
     final subject = code_utils.unescapeHtml(topic.subject ?? '');
     final authorName = getShowName(topic.author);
@@ -124,7 +129,9 @@ class TopicListTile extends ConsumerWidget {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          authorName,
+                          authorNote != null && authorNote.isNotEmpty
+                              ? '$authorName ($authorNote)'
+                              : authorName,
                           style: textTheme.bodySmall?.copyWith(
                             fontSize: baseMetaSize * listScale.clamp(0.9, 1.25),
                             color: scheme.onSurfaceVariant,

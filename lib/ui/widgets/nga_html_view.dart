@@ -328,7 +328,7 @@ class _NgaWidgetFactory extends WidgetFactory {
   }
 }
 
-class _QuoteCard extends StatelessWidget {
+class _QuoteCard extends StatefulWidget {
   const _QuoteCard({
     required this.attributes,
     this.body,
@@ -340,22 +340,33 @@ class _QuoteCard extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_QuoteCard> createState() => _QuoteCardState();
+}
+
+class _QuoteCardState extends State<_QuoteCard> {
+  static const double _collapsedMaxHeight = 76.0;
+  bool _expanded = false;
+  double? _measuredHeight;
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final rawAuthor = (attributes['author'] ?? '').trim();
+    final rawAuthor = (widget.attributes['author'] ?? '').trim();
     final author = rawAuthor.startsWith('#anony_')
         ? getShowName(rawAuthor)
         : rawAuthor;
-    final floor = attributes['floor'];
-    final date = (attributes['date'] ?? '').trim();
+    final floor = widget.attributes['floor'];
+    final date = (widget.attributes['date'] ?? '').trim();
+    final needsCollapse =
+        _measuredHeight != null && _measuredHeight! > _collapsedMaxHeight + 8;
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(10),
         border: Border(
-          left: BorderSide(color: scheme.primary, width: 3.5),
+          left: BorderSide(color: scheme.primary, width: 3),
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -363,12 +374,12 @@ class _QuoteCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            onTap: onTap,
+            onTap: widget.onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               child: Row(
                 children: [
-                  Icon(Icons.format_quote, size: 16, color: scheme.primary),
+                  Icon(Icons.format_quote, size: 15, color: scheme.primary),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -390,16 +401,131 @@ class _QuoteCard extends StatelessWidget {
               ),
             ),
           ),
-          if (body != null) ...[
+          if (widget.body != null) ...[
             Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.4)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              child: body,
+            InkWell(
+              onTap: widget.onTap,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  8,
+                  12,
+                  needsCollapse ? 4 : 10,
+                ),
+                child: Stack(
+                  children: [
+                    SizedBox(
+                      height: (!_expanded && needsCollapse)
+                          ? _collapsedMaxHeight
+                          : null,
+                      child: SingleChildScrollView(
+                        physics: const NeverScrollableScrollPhysics(),
+                        child: _MeasureHeight(
+                          onHeight: (h) {
+                            if (_measuredHeight != h && mounted) {
+                              setState(() => _measuredHeight = h);
+                            }
+                          },
+                          child: widget.body!,
+                        ),
+                      ),
+                    ),
+                    if (!_expanded && needsCollapse)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: 22,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  scheme.surfaceContainerHigh.withValues(alpha: 0),
+                                  scheme.surfaceContainerHigh.withValues(alpha: 0.92),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
+            if (needsCollapse)
+              InkWell(
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _expanded
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _expanded ? '收起' : '展开',
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
           ],
         ],
       ),
     );
+  }
+}
+
+class _MeasureHeight extends SingleChildRenderObjectWidget {
+  const _MeasureHeight({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMeasureHeight(onHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMeasureHeight renderObject,
+  ) {
+    renderObject.onHeight = onHeight;
+  }
+}
+
+class _RenderMeasureHeight extends RenderProxyBox {
+  _RenderMeasureHeight(this.onHeight);
+
+  ValueChanged<double> onHeight;
+  double? _lastHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final h = child?.size.height ?? size.height;
+    if (_lastHeight != h) {
+      _lastHeight = h;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        onHeight(h);
+      });
+    }
   }
 }
 

@@ -13,6 +13,7 @@ import 'package:nga_material/data/models/topic_detail.dart';
 import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
+import 'package:nga_material/ui/widgets/nga_html_view.dart';
 
 void main() {
   group('NgaDomains & Cookie Security', () {
@@ -189,6 +190,42 @@ void main() {
         DownloadMirror.ghProxy.resolveUrl(raw),
         'https://gh-proxy.com/$raw',
       );
+    });
+  });
+
+  group('Quote Collapse & Expand Behavior', () {
+    testWidgets('expands long quote without triggering floor jump callback', (
+      tester,
+    ) async {
+      var jumped = false;
+      final longQuoteHtml =
+          "<nga_quote author='Tester' date='2026-12-13'>"
+          '第一行内容<br/>第二行内容<br/>第三行内容<br/>第四行内容<br/>第五行内容<br/>第六行内容'
+          '</nga_quote>';
+
+      await tester.binding.setSurfaceSize(const Size(360, 700));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+          home: Scaffold(
+            body: NgaHtml(
+              longQuoteHtml,
+              onTapQuote: (_, _) => jumped = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('展开'), findsOneWidget);
+      await tester.tap(find.text('展开'));
+      await tester.pumpAndSettle();
+      expect(find.text('收起'), findsOneWidget);
+      expect(jumped, isFalse);
+
+      await tester.tap(find.text('回复 Tester · 2026-12-13'));
+      await tester.pumpAndSettle();
+      expect(jumped, isTrue);
     });
   });
 }

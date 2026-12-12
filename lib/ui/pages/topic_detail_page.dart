@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/code_utils.dart' as code_utils;
+import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
 import '../../data/models/topic_detail.dart';
 import '../../parser/content_parser.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/reply_card.dart';
+import '../widgets/send_message_dialog.dart';
 import 'forum_detail_page.dart';
 import 'publish_page.dart';
 import 'user_profile_page.dart';
@@ -161,9 +163,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final idx = replies.indexWhere((r) => r.pid == pid);
     if (idx >= 0 && _scrollCtrl.hasClients) {
       final maxExt = _scrollCtrl.position.maxScrollExtent;
-      final approx = replies.isEmpty
-          ? 0.0
-          : (idx / replies.length) * maxExt;
+      final approx =
+          replies.isEmpty ? 0.0 : (idx / replies.length) * maxExt;
       _scrollCtrl.jumpTo(approx.clamp(0.0, maxExt));
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final ctx = _replyKeys[pid]?.currentContext;
@@ -286,13 +287,45 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
   }
 
-  Future<void> _toggleOnlyOp() async {
-    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
-    if (opId == null) return;
+  Future<void> _toggleOnlyAuthor(int? targetAuthorId) async {
+    if (targetAuthorId == null) return;
     setState(() {
-      _onlyAuthorId = _onlyAuthorId == null ? opId : null;
+      _onlyAuthorId =
+          _onlyAuthorId == targetAuthorId ? null : targetAuthorId;
     });
     await _loadPage(1);
+  }
+
+  Future<void> _editUserNote(String uid, String displayName) async {
+    final existing = ref.read(settingsProvider).userNotes[uid] ?? '';
+    final ctrl = TextEditingController(text: existing);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('为 $displayName 添加备注'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '备注名称（留空则清除备注）',
+            isDense: true,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (result != null && mounted) {
+      await ref.read(settingsProvider.notifier).setUserNote(uid, result);
+    }
   }
 
   Future<void> _openReplyComposer({Reply? quoteReply}) async {
@@ -511,12 +544,32 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     );
   }
 
+  void _handleMenuAction(String action) {
+    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
+    switch (action) {
+      case 'only_op':
+        _toggleOnlyAuthor(opId);
+      case 'fav':
+        _toggleFavourite();
+      case 'top':
+        _jumpToTopOfThread();
+      case 'jump_page':
+        _showPagePicker();
+      case 'browser':
+        final url =
+            '${ref.read(settingsProvider).baseUrlPreset.url}read.php?tid=${widget.tid}&page=$_currentPage';
+        launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final blockMatcher = ref.watch(blockMatcherProvider);
     final subject = code_utils.unescapeHtml(
       _data?.topic.subject ?? widget.subject ?? '帖子详情',
     );
+    final forumName = _data?.topic.parent?.name;
+    final forumFid = _data?.topic.fid ?? widget.fid;
 
     final replies = (_data?.replyList.values.toList() ?? const <Reply>[]).where(
       (r) {
@@ -531,6 +584,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
     final lastJump = _jumpStack.lastOrNull;
     final scheme = Theme.of(context).colorScheme;
+    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
 
     return Scaffold(
       appBar: AppBar(
@@ -543,58 +597,42 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                     )
                   : null)
             : null,
-        title: Tooltip(
-          message: '点击回到第 1 页主楼',
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: _jumpToTopOfThread,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      subject,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.vertical_align_top,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
+        titleSpacing: 0,
+        title: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _jumpToTopOfThread,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+            child: Text(
+              subject,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 16,
+                height: 1.25,
               ),
             ),
           ),
         ),
         actions: [
-          IconButton(
-            tooltip: _onlyAuthorId == null ? '只看楼主' : '查看全部',
-            onPressed: _data == null ? null : _toggleOnlyOp,
-            icon: Icon(
-              _onlyAuthorId == null
-                  ? Icons.filter_alt_outlined
-                  : Icons.filter_alt,
-            ),
-          ),
-          IconButton(
-            tooltip: _isFavourited ? '取消收藏' : '收藏帖子',
-            onPressed: _toggleFavourite,
-            icon: Icon(
-              _isFavourited ? Icons.bookmark : Icons.bookmark_border,
-            ),
-          ),
-          IconButton(
-            tooltip: '在浏览器打开',
-            onPressed: () {
-              final url =
-                  '${ref.read(settingsProvider).baseUrlPreset.url}read.php?tid=${widget.tid}&page=$_currentPage';
-              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-            },
-            icon: const Icon(Icons.open_in_browser_outlined),
+          PopupMenuButton<String>(
+            tooltip: '帖子选项',
+            onSelected: _handleMenuAction,
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'only_op',
+                child: Text(_onlyAuthorId == null ? '只看楼主' : '查看全部楼层'),
+              ),
+              PopupMenuItem(
+                value: 'fav',
+                child: Text(_isFavourited ? '取消收藏' : '收藏帖子'),
+              ),
+              const PopupMenuItem(value: 'top', child: Text('回到第 1 页主楼')),
+              if (_maxPage > 1)
+                const PopupMenuItem(value: 'jump_page', child: Text('跳转页码')),
+              const PopupMenuItem(value: 'browser', child: Text('在浏览器打开')),
+            ],
           ),
         ],
       ),
@@ -609,11 +647,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.error_outline,
-                      size: 42,
-                      color: scheme.error,
-                    ),
+                    Icon(Icons.error_outline, size: 42, color: scheme.error),
                     const SizedBox(height: 12),
                     Text('$_error', textAlign: TextAlign.center),
                     const SizedBox(height: 12),
@@ -630,22 +664,47 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               onRefresh: () => _loadPage(_currentPage),
               child: ListView.builder(
                 controller: _scrollCtrl,
-                padding: const EdgeInsets.only(top: 6, bottom: 96),
+                padding: const EdgeInsets.only(bottom: 100),
                 itemCount: replies.length + 1,
                 itemBuilder: (context, index) {
                   if (index == 0) {
-                    return InkWell(
-                      onTap: _jumpToTopOfThread,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                        child: Text(
-                          subject,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (forumName != null && forumName.isNotEmpty)
+                            ActionChip(
+                              label: Text(forumName),
+                              visualDensity: VisualDensity.compact,
+                              side: BorderSide.none,
+                              backgroundColor: scheme.surfaceContainerHigh,
+                              onPressed: forumFid != null
+                                  ? () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => ForumDetailPage(
+                                            fid: forumFid,
+                                            title: forumName,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  : null,
+                            ),
+                          if (_onlyAuthorId != null)
+                            InputChip(
+                              label: const Text('只看此人中'),
+                              visualDensity: VisualDensity.compact,
+                              onDeleted: () => _toggleOnlyAuthor(_onlyAuthorId),
+                            ),
+                        ],
                       ),
                     );
                   }
+
                   final reply = replies[index - 1];
                   final user = _data?.userList['${reply.authorId}'];
                   final group = user?.groupId != null
@@ -656,19 +715,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                       (_data?.hotReplies.contains(reply.pid) ?? false);
                   final isHighlighted =
                       reply.pid != null && reply.pid == _highlightedPid;
+                  final displayName = getShowName(
+                    user?.username ?? '${reply.authorId ?? ''}',
+                  );
+                  final uidStr =
+                      reply.authorId != null ? '${reply.authorId}' : '';
 
                   return RepaintBoundary(
-                    child: Container(
+                    child: KeyedSubtree(
                       key: reply.pid != null ? _keyForPid(reply.pid!) : null,
-                      decoration: isHighlighted
-                          ? BoxDecoration(
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: scheme.primary,
-                                width: 2,
-                              ),
-                            )
-                          : null,
                       child: ReplyCard(
                         reply: reply,
                         user: user,
@@ -676,22 +731,76 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         topicAuthorId: _data?.topic.authorId,
                         quoteBodyByPid: quoteCache,
                         isHot: isHot,
+                        isHighlighted: isHighlighted,
+                        isFilteringAuthor:
+                            _onlyAuthorId != null &&
+                            _onlyAuthorId == reply.authorId,
                         onReply: () => _openReplyComposer(quoteReply: reply),
                         onLike: () => _react(reply, true),
                         onDislike: () => _react(reply, false),
                         onTapLink: _handleLink,
                         onTapQuote: _handleQuoteTap,
-                        onTapUser: reply.authorId != null
+                        onViewProfile: reply.authorId != null
                             ? () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) => UserProfilePage(
-                                      uid: '${reply.authorId}',
+                                      uid: uidStr,
                                       username: user?.username,
                                     ),
                                   ),
                                 );
                               }
+                            : null,
+                        onOnlyThisAuthor: reply.authorId != null
+                            ? () => _toggleOnlyAuthor(reply.authorId)
+                            : null,
+                        onSendMessage: reply.authorId != null
+                            ? () {
+                                final account =
+                                    ref.read(accountProvider).value?.activeUser;
+                                if (account == null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('请先登录后再发送私信'),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                showDialog<bool>(
+                                  context: context,
+                                  builder: (_) => SendMessageDialog(
+                                    recipientUid: uidStr,
+                                    recipientName: displayName,
+                                  ),
+                                );
+                              }
+                            : null,
+                        onToggleFollow: reply.authorId != null
+                            ? () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final wasFollowed = ref
+                                    .read(settingsProvider)
+                                    .followedUsers
+                                    .containsKey(uidStr);
+                                await ref
+                                    .read(settingsProvider.notifier)
+                                    .toggleFollowUser(uidStr, displayName);
+                                if (mounted) {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        wasFollowed
+                                            ? '已取消关注 $displayName'
+                                            : '已关注 $displayName',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            : null,
+                        onEditNote: reply.authorId != null
+                            ? () => _editUserNote(uidStr, displayName)
                             : null,
                         onBlockUser: user?.username != null
                             ? () async {
@@ -714,52 +823,142 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 },
               ),
             ),
-          if (lastJump != null)
+          if (_data != null)
             Positioned(
-              left: 16,
-              bottom: 12,
-              child: FilledButton.tonalIcon(
-                onPressed: _returnToPreviousLocation,
-                icon: const Icon(Icons.undo, size: 18),
-                label: Text('返回跳转前（${lastJump.label}）'),
+              left: 0,
+              right: 84,
+              bottom: 14,
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  child: Material(
+                    elevation: 3,
+                    color: scheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(28),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: '上一页',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _currentPage > 1 && !_loading
+                                ? () => _loadPage(_currentPage - 1)
+                                : null,
+                            icon: const Icon(Icons.chevron_left, size: 20),
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: _maxPage > 1 ? _showPagePicker : null,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 6,
+                              ),
+                              child: Text(
+                                '$_currentPage / $_maxPage',
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '下一页',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _currentPage < _maxPage && !_loading
+                                ? () => _loadPage(_currentPage + 1)
+                                : null,
+                            icon: const Icon(Icons.chevron_right, size: 20),
+                          ),
+                          IconButton(
+                            tooltip: '刷新当前页',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _loading
+                                ? null
+                                : () => _loadPage(
+                                    _currentPage,
+                                    scrollToOffset: _currentScrollOffset,
+                                  ),
+                            icon: _loading
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.refresh, size: 19),
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: '快捷操作',
+                            padding: EdgeInsets.zero,
+                            icon: const Icon(Icons.more_vert, size: 19),
+                            onSelected: _handleMenuAction,
+                            itemBuilder: (_) => [
+                              if (opId != null)
+                                PopupMenuItem(
+                                  value: 'only_op',
+                                  child: Text(
+                                    _onlyAuthorId == null ? '只看楼主' : '查看全部楼层',
+                                  ),
+                                ),
+                              PopupMenuItem(
+                                value: 'fav',
+                                child: Text(_isFavourited ? '取消收藏' : '收藏帖子'),
+                              ),
+                              const PopupMenuItem(
+                                value: 'top',
+                                child: Text('回到第 1 页主楼'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_data != null)
+            Positioned(
+              right: 16,
+              bottom: 14,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (lastJump != null) ...[
+                      FloatingActionButton.small(
+                        heroTag: 'jump-back-${widget.tid}',
+                        tooltip: '返回跳转前（${lastJump.label}）',
+                        backgroundColor: scheme.secondaryContainer,
+                        foregroundColor: scheme.onSecondaryContainer,
+                        onPressed: _returnToPreviousLocation,
+                        child: const Icon(Icons.undo),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    FloatingActionButton(
+                      heroTag: 'reply-fab-${widget.tid}',
+                      tooltip: '发表回复',
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      onPressed: () => _openReplyComposer(),
+                      child: const Icon(Icons.add),
+                    ),
+                  ],
+                ),
               ),
             ),
         ],
       ),
-      bottomNavigationBar: _data == null
-          ? null
-          : BottomAppBar(
-              height: 60,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: '上一页',
-                    onPressed: _currentPage > 1 && !_loading
-                        ? () => _loadPage(_currentPage - 1)
-                        : null,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  TextButton(
-                    onPressed: _maxPage > 1 ? _showPagePicker : null,
-                    child: Text('$_currentPage / $_maxPage 页'),
-                  ),
-                  IconButton(
-                    tooltip: '下一页',
-                    onPressed: _currentPage < _maxPage && !_loading
-                        ? () => _loadPage(_currentPage + 1)
-                        : null,
-                    icon: const Icon(Icons.chevron_right),
-                  ),
-                  const Spacer(),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openReplyComposer(),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    label: const Text('回复'),
-                  ),
-                ],
-              ),
-            ),
     );
   }
 }

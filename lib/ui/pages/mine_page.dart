@@ -174,6 +174,25 @@ class MinePage extends ConsumerWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.people_outline),
+                  title: const Text('关注与用户备注'),
+                  subtitle: Consumer(
+                    builder: (_, ref, _) {
+                      final s = ref.watch(settingsProvider);
+                      return Text(
+                        '已关注 ${s.followedUsers.length} 人 · 备注 ${s.userNotes.length} 人',
+                      );
+                    },
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const FollowedAndNotesPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.block_outlined),
                   title: const Text('黑名单屏蔽管理'),
                   trailing: const Icon(Icons.chevron_right),
@@ -197,6 +216,81 @@ class MinePage extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class FollowedAndNotesPage extends ConsumerWidget {
+  const FollowedAndNotesPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final notifier = ref.read(settingsProvider.notifier);
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('关注与用户备注'),
+          bottom: TabBar(
+            tabs: [
+              Tab(text: '关注 (${settings.followedUsers.length})'),
+              Tab(text: '备注 (${settings.userNotes.length})'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          children: [
+            settings.followedUsers.isEmpty
+                ? const Center(child: Text('暂无关注用户，在帖子内点击头像即可关注'))
+                : ListView(
+                    children: [
+                      for (final e in settings.followedUsers.entries)
+                        ListTile(
+                          leading: const Icon(Icons.person_outline),
+                          title: Text(e.value),
+                          subtitle: Text('UID: ${e.key}'),
+                          trailing: IconButton(
+                            tooltip: '取消关注',
+                            icon: const Icon(Icons.person_remove_outlined),
+                            onPressed: () =>
+                                notifier.toggleFollowUser(e.key, e.value),
+                          ),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  UserProfilePage(uid: e.key, username: e.value),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+            settings.userNotes.isEmpty
+                ? const Center(child: Text('暂无用户备注，在帖子内点击头像即可添加'))
+                : ListView(
+                    children: [
+                      for (final e in settings.userNotes.entries)
+                        ListTile(
+                          leading: const Icon(Icons.sell_outlined),
+                          title: Text(e.value),
+                          subtitle: Text('UID: ${e.key}'),
+                          trailing: IconButton(
+                            tooltip: '删除备注',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => notifier.setUserNote(e.key, ''),
+                          ),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => UserProfilePage(uid: e.key),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+          ],
+        ),
       ),
     );
   }

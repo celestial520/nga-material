@@ -1,4 +1,6 @@
-﻿import 'package:dio/dio.dart';
+﻿import 'dart:convert';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +13,7 @@ import '../data/models/block.dart';
 import '../data/models/forum.dart';
 import '../data/models/user.dart';
 import '../data/repositories/forum_repository.dart';
+import '../data/repositories/message_repository.dart';
 import '../data/repositories/topic_repository.dart';
 import '../data/repositories/user_repository.dart';
 
@@ -29,6 +32,8 @@ class AppSettingsState {
     required this.lineHeight,
     required this.blockUsers,
     required this.blockWords,
+    required this.followedUsers,
+    required this.userNotes,
   });
 
   final ThemeMode themeMode;
@@ -40,6 +45,8 @@ class AppSettingsState {
   final double lineHeight;
   final List<String> blockUsers;
   final List<String> blockWords;
+  final Map<String, String> followedUsers;
+  final Map<String, String> userNotes;
 
   AppSettingsState copyWith({
     ThemeMode? themeMode,
@@ -51,6 +58,8 @@ class AppSettingsState {
     double? lineHeight,
     List<String>? blockUsers,
     List<String>? blockWords,
+    Map<String, String>? followedUsers,
+    Map<String, String>? userNotes,
   }) => AppSettingsState(
         themeMode: themeMode ?? this.themeMode,
         colorPreset: colorPreset ?? this.colorPreset,
@@ -61,6 +70,8 @@ class AppSettingsState {
         lineHeight: lineHeight ?? this.lineHeight,
         blockUsers: blockUsers ?? this.blockUsers,
         blockWords: blockWords ?? this.blockWords,
+        followedUsers: followedUsers ?? this.followedUsers,
+        userNotes: userNotes ?? this.userNotes,
       );
 }
 
@@ -74,6 +85,21 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kLineHeight = 'settings_line_height';
   static const _kBlockUsers = 'settings_block_users';
   static const _kBlockWords = 'settings_block_words';
+  static const _kFollowedUsers = 'settings_followed_users';
+  static const _kUserNotes = 'settings_user_notes';
+
+  static Map<String, String> _decodeStringMap(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is Map) {
+        return {
+          for (final e in decoded.entries) '${e.key}': '${e.value}',
+        };
+      }
+    } catch (_) {}
+    return const {};
+  }
 
   @override
   AppSettingsState build() {
@@ -91,6 +117,8 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       lineHeight: prefs.getDouble(_kLineHeight) ?? 1.5,
       blockUsers: prefs.getStringList(_kBlockUsers) ?? const [],
       blockWords: prefs.getStringList(_kBlockWords) ?? const [],
+      followedUsers: _decodeStringMap(prefs.getString(_kFollowedUsers)),
+      userNotes: _decodeStringMap(prefs.getString(_kUserNotes)),
     );
   }
 
@@ -178,6 +206,39 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     await prefs.setStringList(_kBlockUsers, users);
     await prefs.setStringList(_kBlockWords, words);
   }
+
+  Future<void> toggleFollowUser(String uid, String username) async {
+    final key = uid.trim();
+    if (key.isEmpty) return;
+    final next = Map<String, String>.from(state.followedUsers);
+    if (next.containsKey(key)) {
+      next.remove(key);
+    } else {
+      next[key] = username;
+    }
+    state = state.copyWith(followedUsers: next);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kFollowedUsers, json.encode(next));
+  }
+
+  Future<void> setUserNote(String uid, String note) async {
+    final key = uid.trim();
+    if (key.isEmpty) return;
+    final trimmed = note.trim();
+    final next = Map<String, String>.from(state.userNotes);
+    if (trimmed.isEmpty) {
+      next.remove(key);
+    } else {
+      next[key] = trimmed;
+    }
+    state = state.copyWith(userNotes: next);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kUserNotes, json.encode(next));
+  }
 }
 
 final settingsProvider =
@@ -225,6 +286,10 @@ final topicRepositoryProvider = Provider<TopicRepository>((ref) {
     ref.watch(appStorageProvider).database,
     ref.watch(dioProvider),
   );
+});
+
+final messageRepositoryProvider = Provider<MessageRepository>((ref) {
+  return MessageRepository(ref.watch(dioProvider));
 });
 
 class AccountState {
