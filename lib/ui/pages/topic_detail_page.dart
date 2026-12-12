@@ -206,7 +206,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   Future<void> _returnToPreviousLocation() async {
     if (_jumpStack.isEmpty) return;
-    final snap = _jumpStack.removeLast();
+    final snap = _jumpStack.last;
+    _jumpStack.clear();
     setState(() {});
     if (snap.page == _currentPage) {
       if (_scrollCtrl.hasClients) {
@@ -234,7 +235,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
       const SnackBar(
         content: Text('正在定位楼层...'),
         duration: Duration(milliseconds: 900),
@@ -243,6 +245,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     try {
       final single = await ref.read(topicRepositoryProvider).getTopicByPid(pid);
       if (!mounted) return;
+      messenger.hideCurrentSnackBar();
       final reply = single.replyList.values.firstOrNull;
       if (reply != null &&
           reply.tid == widget.tid &&
@@ -414,7 +417,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 final page = target.round();
                 Navigator.of(ctx).pop();
                 if (page != _currentPage) {
-                  _pushJumpSnapshot();
                   _loadPage(page);
                 }
               },
@@ -929,31 +931,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               bottom: 14,
               child: SafeArea(
                 top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (lastJump != null) ...[
-                      FloatingActionButton.small(
-                        heroTag: 'jump-back-${widget.tid}',
-                        tooltip: '返回跳转前（${lastJump.label}）',
-                        backgroundColor: scheme.secondaryContainer,
-                        foregroundColor: scheme.onSecondaryContainer,
-                        onPressed: _returnToPreviousLocation,
-                        child: const Icon(Icons.undo),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    FloatingActionButton(
-                      heroTag: 'reply-fab-${widget.tid}',
-                      tooltip: '发表回复',
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      onPressed: () => _openReplyComposer(),
-                      child: const Icon(Icons.add),
-                    ),
-                  ],
+                child: FloatingActionButton(
+                  heroTag: 'reply-fab-${widget.tid}',
+                  tooltip: lastJump != null
+                      ? '返回跳转前（${lastJump.label}）'
+                      : '发表回复',
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  onPressed: lastJump != null
+                      ? _returnToPreviousLocation
+                      : () => _openReplyComposer(),
+                  child: Icon(lastJump != null ? Icons.undo : Icons.add),
                 ),
               ),
             ),

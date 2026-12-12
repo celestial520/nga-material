@@ -1,4 +1,5 @@
 ﻿import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nga_material/core/layout.dart';
@@ -7,13 +8,18 @@ import 'package:nga_material/core/nga_crypt.dart';
 import 'package:nga_material/core/nga_domains.dart';
 import 'package:nga_material/core/theme.dart';
 import 'package:nga_material/data/core/nga_dio_configurator.dart';
+import 'package:nga_material/data/models/base_url_config.dart';
 import 'package:nga_material/data/models/block.dart';
 import 'package:nga_material/data/models/topic.dart';
 import 'package:nga_material/data/models/topic_detail.dart';
+import 'package:nga_material/data/repositories/topic_repository.dart';
 import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
+import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
+import 'package:nga_material/ui/pages/topic_detail_page.dart';
 import 'package:nga_material/ui/widgets/nga_html_view.dart';
+import 'package:sembast/sembast_memory.dart';
 
 void main() {
   group('NgaDomains & Cookie Security', () {
@@ -228,4 +234,199 @@ void main() {
       expect(jumped, isTrue);
     });
   });
+
+  group('TopicDetailPage Jump-Back FAB', () {
+    testWidgets(
+      'replaces reply + FAB in place with undo on quote/top jump, ignores slider, and restores + after one tap',
+      (tester) async {
+        final db = await databaseFactoryMemory.openDatabase('jump_fab_test.db');
+        addTearDown(() => db.close());
+
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsProvider.overrideWith(_TestAppSettingsNotifier.new),
+              topicRepositoryProvider.overrideWithValue(
+                _FakeTopicRepository(db),
+              ),
+              historyTopicIdsProvider.overrideWith((ref) async => <int>{}),
+            ],
+            child: MaterialApp(
+              theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+              home: const TopicDetailPage(
+                tid: 123,
+                subject: 'Test Jump Thread',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final fabFinder = find.byType(FloatingActionButton);
+        expect(fabFinder, findsOneWidget);
+        expect(find.byIcon(Icons.add), findsOneWidget);
+        expect(find.byIcon(Icons.undo), findsNothing);
+        final initialSize = tester.getSize(fabFinder);
+        final initialShape = tester.widget<FloatingActionButton>(fabFinder).shape;
+        expect(
+          initialShape,
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        );
+
+        // Slider jump from page 1 to page 2 must NOT activate undo FAB.
+        await tester.tap(find.text('1 / 2'));
+        await tester.pumpAndSettle();
+        final slider = find.byType(Slider);
+        await tester.tapAt(tester.getTopRight(slider) - const Offset(4, 0));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('跳转'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(fabFinder, findsOneWidget);
+        expect(find.byIcon(Icons.add), findsOneWidget);
+        expect(find.byIcon(Icons.undo), findsNothing);
+
+        // Quote jump from page 2 to page 1 OP swaps + FAB into undo in place.
+        await tester.tap(find.text('回复 Alice · 2026-01-01'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(fabFinder, findsOneWidget);
+        expect(find.byIcon(Icons.undo), findsOneWidget);
+        expect(find.byIcon(Icons.add), findsNothing);
+        expect(tester.getSize(fabFinder), initialSize);
+        expect(
+          tester.widget<FloatingActionButton>(fabFinder).shape,
+          initialShape,
+        );
+
+        // Tapping undo once returns to page 2 and immediately restores + FAB.
+        await tester.tap(fabFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(fabFinder, findsOneWidget);
+        expect(find.byIcon(Icons.add), findsOneWidget);
+        expect(find.byIcon(Icons.undo), findsNothing);
+
+        // Tapping top title on page 2 jumps to page 1 and activates undo FAB.
+        await tester.tap(find.text('Test Jump Thread'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(fabFinder, findsOneWidget);
+        expect(find.byIcon(Icons.undo), findsOneWidget);
+        expect(find.byIcon(Icons.add), findsNothing);
+
+        await tester.tap(fabFinder);
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 / 2'), findsOneWidget);
+        expect(find.byIcon(Icons.add), findsOneWidget);
+        expect(find.byIcon(Icons.undo), findsNothing);
+      },
+    );
+  });
+}
+
+class _TestAppSettingsNotifier extends AppSettingsNotifier {
+  @override
+  AppSettingsState build() => const AppSettingsState(
+        themeMode: ThemeMode.light,
+        colorPreset: AppColorPreset.ngaClassic,
+        baseUrlPreset: BaseUrlPreset.bbsNga,
+        userAgentPreset: UserAgentPreset.android,
+        fontScale: 1.0,
+        listFontScale: 1.0,
+        lineHeight: 1.5,
+        blockUsers: [],
+        blockWords: [],
+        followedUsers: {},
+        userNotes: {},
+      );
+}
+
+class _FakeTopicRepository extends TopicRepository {
+  _FakeTopicRepository(Database db) : super(db, Dio());
+
+  Map<String, dynamic> _baseUsers() => {
+        '1': {'uid': 1, 'username': 'Alice', 'regdate': 1600000000, 'postnum': 42},
+      };
+
+  @override
+  Future<TopicDetailData> getTopicDetail(
+    int tid,
+    int page, {
+    int? authorId,
+  }) async {
+    if (page == 2) {
+      return TopicDetailData.fromJson({
+        '__T': {
+          'tid': tid,
+          'fid': 7,
+          'subject': 'Test Jump Thread',
+          'authorid': 1,
+        },
+        '__U': _baseUsers(),
+        '__R': [
+          {
+            'pid': 200,
+            'tid': tid,
+            'authorid': 1,
+            'lou': 20,
+            'content':
+                '[quote][pid=100,$tid,1]Reply[/pid] [b]Post by [uid=1]Alice[/uid] (2026-01-01):[/b]\nQuote OP[/quote]Page 2 reply',
+          },
+        ],
+        '__ROWS': 40,
+        '__R__ROWS_PAGE': 20,
+      });
+    }
+    return TopicDetailData.fromJson({
+      '__T': {
+        'tid': tid,
+        'fid': 7,
+        'subject': 'Test Jump Thread',
+        'authorid': 1,
+      },
+      '__U': _baseUsers(),
+      '__R': [
+        {
+          'pid': 100,
+          'tid': tid,
+          'authorid': 1,
+          'lou': 0,
+          'content': 'Original Post Body',
+        },
+      ],
+      '__ROWS': 40,
+      '__R__ROWS_PAGE': 20,
+    });
+  }
+
+  @override
+  Future<TopicDetailData> getTopicByPid(int pid) async {
+    return TopicDetailData.fromJson({
+      '__T': {
+        'tid': 123,
+        'fid': 7,
+        'subject': 'Test Jump Thread',
+        'authorid': 1,
+      },
+      '__U': _baseUsers(),
+      '__R': [
+        {
+          'pid': 100,
+          'tid': 123,
+          'authorid': 1,
+          'lou': 0,
+          'content': 'Original Post Body',
+        },
+      ],
+      '__ROWS': 1,
+      '__R__ROWS_PAGE': 20,
+    });
+  }
 }
