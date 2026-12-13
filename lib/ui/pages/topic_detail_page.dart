@@ -150,8 +150,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           _scrollCtrl.jumpTo(scrollToOffset.clamp(0.0, maxExtent));
         }
       });
-      await repo.insertTopicHistory(data.topic.createHistory());
-      ref.invalidate(historyTopicIdsProvider);
+      if (data.topic.tid != null && data.topic.tid! > 0) {
+        await repo.insertTopicHistory(data.topic.createHistory());
+        ref.invalidate(historyTopicIdsProvider);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -713,35 +715,79 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   if (index == 0) {
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (forumName != null && forumName.isNotEmpty)
-                            ActionChip(
-                              label: Text(forumName),
-                              visualDensity: VisualDensity.compact,
-                              side: BorderSide.none,
-                              backgroundColor: scheme.surfaceContainerHigh,
-                              onPressed: forumFid != null
-                                  ? () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => ForumDetailPage(
-                                            fid: forumFid,
-                                            title: forumName,
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (forumName != null && forumName.isNotEmpty)
+                                ActionChip(
+                                  label: Text(forumName),
+                                  visualDensity: VisualDensity.compact,
+                                  side: BorderSide.none,
+                                  backgroundColor: scheme.surfaceContainerHigh,
+                                  onPressed: forumFid != null
+                                      ? () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => ForumDetailPage(
+                                                fid: forumFid,
+                                                title: forumName,
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      : null,
+                                ),
+                              if (_onlyAuthorId != null)
+                                InputChip(
+                                  label: const Text('只看此人中'),
+                                  visualDensity: VisualDensity.compact,
+                                  onDeleted: () =>
+                                      _toggleOnlyAuthor(_onlyAuthorId),
+                                ),
+                            ],
+                          ),
+                          if (_data?.isPartialTruncated == true)
+                            Container(
+                              margin: const EdgeInsets.only(top: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.tertiaryContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 18,
+                                    color: scheme.onTertiaryContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'NGA 服务端仅返回部分数据（可能受账号威望/风控截断），已自动恢复已收到楼层。',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: scheme.onTertiaryContainer,
                                           ),
-                                        ),
-                                      );
-                                    }
-                                  : null,
-                            ),
-                          if (_onlyAuthorId != null)
-                            InputChip(
-                              label: const Text('只看此人中'),
-                              visualDensity: VisualDensity.compact,
-                              onDeleted: () => _toggleOnlyAuthor(_onlyAuthorId),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        _handleMenuAction('browser'),
+                                    child: const Text('浏览器打开'),
+                                  ),
+                                ],
+                              ),
                             ),
                         ],
                       ),

@@ -83,6 +83,7 @@ class TopicDetailData {
     required this.replyPageRows,
     required this.topic,
     required this.hotReplies,
+    this.isPartialTruncated = false,
   });
 
   final Map<String, Reply> replyList;
@@ -94,6 +95,7 @@ class TopicDetailData {
   final int replyPageRows;
   final Topic topic;
   final List<int> hotReplies;
+  final bool isPartialTruncated;
 
   factory TopicDetailData.fromJson(Map<String, dynamic> map) {
     final userMap =
@@ -136,6 +138,7 @@ class TopicDetailData {
       rows: asJsonInt(map['__ROWS']) ?? tempReplyMap.length,
       topic: Topic.fromJson(topicInfoMap),
       hotReplies: hotReplies,
+      isPartialTruncated: map['__nga_partial_truncated'] == true,
     );
   }
 

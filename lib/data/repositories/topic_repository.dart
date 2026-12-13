@@ -17,6 +17,8 @@ enum _TopicFetchStrategy {
   compactJsonWindowsPhoneUa,
   verboseJson,
   legacyJs,
+  desktopBrowserAltHost,
+  guestNoCookie,
 }
 
 class TopicRepository {
@@ -92,25 +94,42 @@ class TopicRepository {
   Future<TopicDetailData> _fetchTopicDetailWithFallback(String baseQuery) async {
     Object? firstError;
     StackTrace? firstStack;
+    final truncatedBodies = <String>[];
 
     for (var i = 0; i < _TopicFetchStrategy.values.length; i++) {
       final strategy = _TopicFetchStrategy.values[i];
       try {
         final path = switch (strategy) {
           _TopicFetchStrategy.compactJsonDefaultUa ||
-          _TopicFetchStrategy.compactJsonWindowsPhoneUa =>
+          _TopicFetchStrategy.compactJsonWindowsPhoneUa ||
+          _TopicFetchStrategy.guestNoCookie =>
             'read.php?__output=8&$baseQuery',
           _TopicFetchStrategy.verboseJson => 'read.php?__output=11&$baseQuery',
           _TopicFetchStrategy.legacyJs => 'read.php?lite=js&$baseQuery',
+          _TopicFetchStrategy.desktopBrowserAltHost =>
+            'https://ngabbs.com/read.php?__output=8&$baseQuery',
         };
         final headers = <String, dynamic>{};
         if (i > 0) headers['Connection'] = 'close';
-        if (strategy != _TopicFetchStrategy.compactJsonDefaultUa) {
-          headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
+        switch (strategy) {
+          case _TopicFetchStrategy.compactJsonDefaultUa:
+          case _TopicFetchStrategy.guestNoCookie:
+            break;
+          case _TopicFetchStrategy.compactJsonWindowsPhoneUa:
+          case _TopicFetchStrategy.verboseJson:
+          case _TopicFetchStrategy.legacyJs:
+            headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
+          case _TopicFetchStrategy.desktopBrowserAltHost:
+            headers['User-Agent'] = UserAgentPreset.desktop.userAgent;
         }
+        final extra = strategy == _TopicFetchStrategy.guestNoCookie
+            ? const {NgaDioConfigurator.skipLoginCookieKey: true}
+            : null;
         final response = await _dio.get<Map<String, dynamic>>(
           path,
-          options: headers.isEmpty ? null : Options(headers: headers),
+          options: (headers.isEmpty && extra == null)
+              ? null
+              : Options(headers: headers.isEmpty ? null : headers, extra: extra),
         );
         final data = response.data;
         if (data == null) throw const FormatException('响应体为空');
@@ -123,7 +142,16 @@ class TopicRepository {
         }
         return parsed;
       } catch (err, st) {
-        if (NgaDioConfigurator.isExplicitServerError(err)) rethrow;
+        if (strategy != _TopicFetchStrategy.guestNoCookie &&
+            NgaDioConfigurator.isExplicitServerError(err)) {
+          rethrow;
+        }
+        if (err is NgaDioException &&
+            err.isTruncated &&
+            err.partialRawBody != null &&
+            err.partialRawBody!.isNotEmpty) {
+          truncatedBodies.add(err.partialRawBody!);
+        }
         firstError ??= err;
         firstStack ??= st;
         AppLogger.instance.warn(
@@ -137,6 +165,40 @@ class TopicRepository {
         }
       }
     }
+
+    TopicDetailData? bestRecovered;
+    var bestScore = -1;
+    for (final raw in truncatedBodies) {
+      final map = code_utils.recoverTruncatedJsonMap(raw);
+      if (map == null) continue;
+      final payloadRaw = map['data'];
+      final payload = payloadRaw is Map
+          ? Map<String, dynamic>.from(payloadRaw)
+          : map;
+      payload['__nga_partial_truncated'] = true;
+      try {
+        final candidate = TopicDetailData.fromJson(payload);
+        if (candidate.replyList.isEmpty) continue;
+        final contentChars = candidate.replyList.values.fold<int>(
+          0,
+          (sum, r) => sum + r.content.length,
+        );
+        final score = candidate.replyList.length * 100000 + contentChars;
+        if (score > bestScore) {
+          bestScore = score;
+          bestRecovered = candidate;
+        }
+      } catch (_) {}
+    }
+
+    if (bestRecovered != null) {
+      AppLogger.instance.warn(
+        'TopicRepo',
+        '服务端截断响应已自动恢复 ${bestRecovered.replyList.length} 条已收楼层 ($baseQuery)',
+      );
+      return bestRecovered;
+    }
+
     AppLogger.instance.error(
       'TopicRepo',
       '帖子详情全部策略均失败 ($baseQuery)',

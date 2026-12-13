@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:html_unescape/html_unescape.dart';
 import 'package:intl/intl.dart';
@@ -300,4 +302,175 @@ String fixUnquotedJsonKeys(String input) {
     i++;
   }
   return out.toString();
+}
+
+class _JsonFrame {
+  _JsonFrame({required this.isObject, required this.safeCutLength})
+    : phase = isObject ? 0 : 2;
+
+  final bool isObject;
+  int phase;
+  int safeCutLength;
+  String? currentKey;
+}
+
+/// Attempt to salvage a complete JSON object prefix when NGA truncates a response mid-stream.
+Map<String, dynamic>? recoverTruncatedJsonMap(String input) {
+  final sanitized = sanitizeJsonControlChars(extractOuterJsonObject(input)).trimRight();
+  if (!sanitized.startsWith('{')) return null;
+
+  final stack = <_JsonFrame>[];
+  var inString = false;
+  var escaped = false;
+  var strStart = -1;
+  var valueHasToken = false;
+
+  void closeRemainingAndAdd(StringBuffer buf, int depthLimit) {
+    for (var idx = depthLimit - 1; idx >= 0; idx--) {
+      buf.write(stack[idx].isObject ? '}' : ']');
+    }
+  }
+
+  for (var i = 0; i < sanitized.length; i++) {
+    final code = sanitized.codeUnitAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (code == 0x5C) {
+        escaped = true;
+      } else if (code == 0x22) {
+        inString = false;
+        if (stack.isNotEmpty) {
+          final top = stack.last;
+          if (top.isObject && top.phase == 0) {
+            top.currentKey = sanitized.substring(strStart + 1, i);
+            top.phase = 1;
+          } else if (top.phase == 2) {
+            top.phase = 3;
+            valueHasToken = true;
+          }
+        }
+      }
+      continue;
+    }
+
+    if (code == 0x20 || code == 0x09 || code == 0x0A || code == 0x0D) {
+      continue;
+    }
+
+    if (code == 0x22) {
+      inString = true;
+      strStart = i;
+      if (stack.isNotEmpty && stack.last.phase == 2) {
+        valueHasToken = true;
+      }
+      continue;
+    }
+
+    if (code == 0x7B) {
+      stack.add(_JsonFrame(isObject: true, safeCutLength: i + 1));
+      valueHasToken = false;
+      continue;
+    }
+
+    if (code == 0x5B) {
+      stack.add(_JsonFrame(isObject: false, safeCutLength: i + 1));
+      valueHasToken = false;
+      continue;
+    }
+
+    if (code == 0x7D || code == 0x5D) {
+      if (stack.isEmpty) return null;
+      stack.removeLast();
+      if (stack.isNotEmpty) {
+        stack.last.phase = 3;
+        valueHasToken = true;
+      }
+      continue;
+    }
+
+    if (stack.isEmpty) continue;
+    final top = stack.last;
+    if (code == 0x3A && top.isObject && top.phase == 1) {
+      top.phase = 2;
+      valueHasToken = false;
+    } else if (code == 0x2C) {
+      top.safeCutLength = i;
+      top.phase = top.isObject ? 0 : 2;
+      if (top.isObject) top.currentKey = null;
+      valueHasToken = false;
+    } else if (top.phase == 2) {
+      valueHasToken = true;
+    }
+  }
+
+  if (stack.isEmpty) return null;
+
+  Map<String, dynamic>? tryDecodeCandidate(String candidate) {
+    try {
+      final decoded = json.decode(candidate);
+      if (decoded is Map<String, dynamic>) {
+        final data = decoded['data'];
+        final hasNgaShape =
+            decoded.containsKey('__R') ||
+            decoded.containsKey('__U') ||
+            (data is Map &&
+                (data.containsKey('__R') || data.containsKey('__U')));
+        if (!hasNgaShape) return null;
+        if (data is Map<String, dynamic>) {
+          data['__nga_partial_truncated'] = true;
+        }
+        decoded['__nga_partial_truncated'] = true;
+        return decoded;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // 1) If cut inside a string value (not an object key), close the string cleanly.
+  if (inString && stack.last.phase == 2) {
+    var prefix = sanitized;
+    while (prefix.endsWith('\uFFFD')) {
+      prefix = prefix.substring(0, prefix.length - 1);
+    }
+    // Strip dangling backslash or incomplete \uXXXX escape at the very tail.
+    prefix = prefix.replaceFirst(RegExp(r'\\(?:u[0-9a-fA-F]{0,3})?$'), '');
+    // Handle odd trailing backslash after stripping \u.
+    var trailingBackslashes = 0;
+    for (var j = prefix.length - 1; j >= 0 && prefix.codeUnitAt(j) == 0x5C; j--) {
+      trailingBackslashes++;
+    }
+    if (trailingBackslashes.isOdd) {
+      prefix = prefix.substring(0, prefix.length - 1);
+    }
+    final buf = StringBuffer(prefix);
+    if (stack.last.currentKey == 'content') {
+      buf.write(r'\n\n[提示：此处后续内容被 NGA 服务端截断]');
+    }
+    buf.write('"');
+    closeRemainingAndAdd(buf, stack.length);
+    final res = tryDecodeCandidate(buf.toString());
+    if (res != null) return res;
+  }
+
+  // 2) If cut right after a complete primitive value, close remaining containers.
+  if (!inString &&
+      (stack.last.phase == 3 ||
+          (stack.last.phase == 2 && valueHasToken))) {
+    final buf = StringBuffer(sanitized);
+    closeRemainingAndAdd(buf, stack.length);
+    final res = tryDecodeCandidate(buf.toString());
+    if (res != null) return res;
+  }
+
+  // 3) Rewind to the last safe comma / container start at each depth until valid.
+  for (var depth = stack.length; depth >= 1; depth--) {
+    final cut = stack[depth - 1].safeCutLength;
+    if (cut <= 0 || cut > sanitized.length) continue;
+    final buf = StringBuffer(sanitized.substring(0, cut));
+    closeRemainingAndAdd(buf, depth);
+    final res = tryDecodeCandidate(buf.toString());
+    if (res != null) return res;
+  }
+  return null;
 }

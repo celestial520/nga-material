@@ -15,6 +15,7 @@ import '../data/models/user.dart';
 import '../data/repositories/forum_repository.dart';
 import '../data/repositories/message_repository.dart';
 import '../data/repositories/topic_repository.dart';
+import '../data/repositories/update_repository.dart';
 import '../data/repositories/user_repository.dart';
 
 final appStorageProvider = Provider<AppStorage>((ref) {
@@ -34,6 +35,7 @@ class AppSettingsState {
     required this.blockWords,
     required this.followedUsers,
     required this.userNotes,
+    this.downloadMirror = DownloadMirror.ghFast,
   });
 
   final ThemeMode themeMode;
@@ -47,6 +49,7 @@ class AppSettingsState {
   final List<String> blockWords;
   final Map<String, String> followedUsers;
   final Map<String, String> userNotes;
+  final DownloadMirror downloadMirror;
 
   AppSettingsState copyWith({
     ThemeMode? themeMode,
@@ -60,6 +63,7 @@ class AppSettingsState {
     List<String>? blockWords,
     Map<String, String>? followedUsers,
     Map<String, String>? userNotes,
+    DownloadMirror? downloadMirror,
   }) => AppSettingsState(
         themeMode: themeMode ?? this.themeMode,
         colorPreset: colorPreset ?? this.colorPreset,
@@ -72,6 +76,7 @@ class AppSettingsState {
         blockWords: blockWords ?? this.blockWords,
         followedUsers: followedUsers ?? this.followedUsers,
         userNotes: userNotes ?? this.userNotes,
+        downloadMirror: downloadMirror ?? this.downloadMirror,
       );
 }
 
@@ -87,6 +92,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kBlockWords = 'settings_block_words';
   static const _kFollowedUsers = 'settings_followed_users';
   static const _kUserNotes = 'settings_user_notes';
+  static const _kDownloadMirror = 'settings_download_mirror';
 
   static Map<String, String> _decodeStringMap(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
@@ -119,6 +125,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       blockWords: prefs.getStringList(_kBlockWords) ?? const [],
       followedUsers: _decodeStringMap(prefs.getString(_kFollowedUsers)),
       userNotes: _decodeStringMap(prefs.getString(_kUserNotes)),
+      downloadMirror: DownloadMirror.fromName(prefs.getString(_kDownloadMirror)),
     );
   }
 
@@ -238,6 +245,15 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         .read(appStorageProvider)
         .prefs
         .setString(_kUserNotes, json.encode(next));
+  }
+
+  /// Persist the user's preferred APK download mirror route.
+  Future<void> setDownloadMirror(DownloadMirror mirror) async {
+    state = state.copyWith(downloadMirror: mirror);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kDownloadMirror, mirror.name);
   }
 }
 

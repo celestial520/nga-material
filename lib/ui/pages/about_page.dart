@@ -1,10 +1,12 @@
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../data/repositories/update_repository.dart';
+import '../../providers/app_providers.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
@@ -73,7 +75,7 @@ class _AboutPageState extends State<AboutPage> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _InAppUpdateDialog(
+      builder: (_) => InAppUpdateDialog(
         currentVersion: _version,
         release: release,
       ),
@@ -217,8 +219,10 @@ class _AboutPageState extends State<AboutPage> {
 
 enum _UpdatePhase { ready, downloading, permissionNeeded, readyToInstall, failed }
 
-class _InAppUpdateDialog extends StatefulWidget {
-  const _InAppUpdateDialog({
+/// Update prompt dialog with remembered mirror selection and in-app APK downloader.
+class InAppUpdateDialog extends ConsumerStatefulWidget {
+  const InAppUpdateDialog({
+    super.key,
     required this.currentVersion,
     required this.release,
   });
@@ -227,12 +231,12 @@ class _InAppUpdateDialog extends StatefulWidget {
   final AppReleaseInfo release;
 
   @override
-  State<_InAppUpdateDialog> createState() => _InAppUpdateDialogState();
+  ConsumerState<InAppUpdateDialog> createState() => _InAppUpdateDialogState();
 }
 
-class _InAppUpdateDialogState extends State<_InAppUpdateDialog> {
+class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
   final _repo = UpdateRepository();
-  DownloadMirror _mirror = DownloadMirror.direct;
+  late DownloadMirror _mirror;
   _UpdatePhase _phase = _UpdatePhase.ready;
   CancelToken? _cancelToken;
   int _received = 0;
@@ -243,6 +247,7 @@ class _InAppUpdateDialogState extends State<_InAppUpdateDialog> {
   @override
   void initState() {
     super.initState();
+    _mirror = ref.read(settingsProvider).downloadMirror;
     _total = widget.release.apkSize ?? 0;
   }
 
@@ -394,6 +399,7 @@ class _InAppUpdateDialogState extends State<_InAppUpdateDialog> {
               if (_phase == _UpdatePhase.ready || _phase == _UpdatePhase.failed)
                 DropdownButtonFormField<DownloadMirror>(
                   initialValue: _mirror,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: '下载线路（直连慢可切换镜像加速）',
                     isDense: true,
@@ -403,7 +409,9 @@ class _InAppUpdateDialogState extends State<_InAppUpdateDialog> {
                       DropdownMenuItem(value: m, child: Text(m.label)),
                   ],
                   onChanged: (m) {
-                    if (m != null) setState(() => _mirror = m);
+                    if (m == null) return;
+                    setState(() => _mirror = m);
+                    ref.read(settingsProvider.notifier).setDownloadMirror(m);
                   },
                 ),
               if (_phase == _UpdatePhase.downloading) ...[

@@ -22,6 +22,14 @@ enum DownloadMirror {
   final String label;
   final String prefix;
 
+  /// Parse a persisted [DownloadMirror] name, defaulting to [ghFast].
+  static DownloadMirror fromName(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return DownloadMirror.ghFast;
+  }
+
   String resolveUrl(String rawUrl) {
     if (prefix.isEmpty || !rawUrl.startsWith('https://github.com/')) {
       return rawUrl;

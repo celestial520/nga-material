@@ -18,10 +18,12 @@ import 'package:nga_material/data/models/base_url_config.dart';
 import 'package:nga_material/data/models/block.dart';
 import 'package:nga_material/data/models/topic.dart';
 import 'package:nga_material/data/models/topic_detail.dart';
+import 'package:nga_material/data/models/user.dart';
 import 'package:nga_material/data/repositories/topic_repository.dart';
 import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
 import 'package:nga_material/providers/app_providers.dart';
+import 'package:nga_material/ui/pages/about_page.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
 import 'package:nga_material/ui/pages/logs_page.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
@@ -572,6 +574,162 @@ window.script_muti_get_var_store={
       expect(find.text('Sample failure'), findsNothing);
     });
   });
+
+  group('Update Mirror Persistence', () {
+    test('DownloadMirror.fromName defaults to ghFast and parses saved routes', () {
+      expect(DownloadMirror.fromName(null), DownloadMirror.ghFast);
+      expect(DownloadMirror.fromName('unknown'), DownloadMirror.ghFast);
+      expect(DownloadMirror.fromName('direct'), DownloadMirror.direct);
+      expect(DownloadMirror.fromName('ghProxy'), DownloadMirror.ghProxy);
+    });
+
+    testWidgets('InAppUpdateDialog defaults to ghFast and remembers user mirror selection', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(430, 844));
+      const release = AppReleaseInfo(
+        tagName: 'v1.1.4',
+        name: 'v1.1.4',
+        body: 'Test update',
+        htmlUrl: 'https://github.com/celestial520/nga-material/releases/tag/v1.1.4',
+        apkDownloadUrl:
+            'https://github.com/celestial520/nga-material/releases/download/v1.1.4/nga-material-v1.1.4-release.apk',
+        apkSize: 1024,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith(_TestAppSettingsNotifier.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+            home: const Scaffold(
+              body: InAppUpdateDialog(currentVersion: '1.1.3', release: release),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('镜像加速 1 (ghfast.top)'), findsOneWidget);
+
+      await tester.tap(find.byType(DropdownButtonFormField<DownloadMirror>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('镜像加速 2 (gh-proxy.com)').last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(settingsProvider).downloadMirror, DownloadMirror.ghProxy);
+
+      // Reopen dialog with the same persisted state and confirm it stays ghProxy.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+            home: const Scaffold(
+              body: InAppUpdateDialog(currentVersion: '1.1.3', release: release),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('镜像加速 2 (gh-proxy.com)'), findsOneWidget);
+    });
+  });
+
+  group('NGA 2/3 Truncation Recovery', () {
+    test('recoverTruncatedJsonMap salvages cut strings, keys, and arrays', () {
+      // 1) Cut mid-string value with trailing U+FFFD
+      const cutInString =
+          '{"data":{"__U":{"1":{"uid":1,"username":"A"}},"__R":{"0":{"pid":10,"authorid":1,"lou":0,"content":"话梅、葡萄等\uFFFD';
+      final r1 = code_utils.recoverTruncatedJsonMap(cutInString);
+      expect(r1, isNotNull);
+      final d1 = TopicDetailData.fromJson(r1!['data'] as Map<String, dynamic>);
+      expect(d1.isPartialTruncated, isTrue);
+      expect(d1.replyList['0']?.content, contains('话梅、葡萄等'));
+
+      // 2) Cut mid-object-key (,"recommend)
+      const cutInKey =
+          '{"data":{"__U":{"1":{"uid":1,"username":"A"}},"__R":{"0":{"pid":10,"authorid":1,"lou":0,"content":"ok"},"1":{"pid":11,"authorid":1,"score_2":0,"recommend';
+      final r2 = code_utils.recoverTruncatedJsonMap(cutInKey);
+      expect(r2, isNotNull);
+      final d2 = TopicDetailData.fromJson(r2!['data'] as Map<String, dynamic>);
+      expect(d2.replyList.length, 2);
+
+      // 3) Cut in __output=11 array right after numeric field
+      const cutInArray =
+          '{"data":{"__U":{"1":{"uid":1,"username":"A"}},"__R":[{"pid":10,"authorid":1,"lou":0,"content":"first"},{"pid":11,"authorid":60';
+      final r3 = code_utils.recoverTruncatedJsonMap(cutInArray);
+      expect(r3, isNotNull);
+      final d3 = TopicDetailData.fromJson(r3!['data'] as Map<String, dynamic>);
+      expect(d3.replyList.length, 2);
+    });
+
+    test('TopicRepository recovers via guest fallback or partial JSON when NGA truncates 2/3', () async {
+      final db = await databaseFactoryMemory.openDatabase('trunc_repo_test.db');
+      addTearDown(() => db.close());
+
+      var allowGuestSuccess = true;
+      final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
+      dio.httpClientAdapter = _MemoryDioAdapter((options) async {
+        final hasCookie = options.headers['Cookie'] != null;
+        if (!hasCookie) {
+          if (!allowGuestSuccess) {
+            return ResponseBody.fromBytes(
+              utf8.encode('{"error":{"0":"你需要登录"}}'),
+              200,
+            );
+          }
+          return ResponseBody.fromBytes(
+            const GbkCodec(allowMalformed: true).encode(
+              '{"data":{"__U":{"1":{"uid":1,"username":"Alice"}},"__R":{"0":{"pid":1,"authorid":1,"lou":0,"content":"完整内容"},"1":{"pid":2,"authorid":1,"lou":1,"content":"二楼"}},"__T":{"tid":47375453,"subject":"Complete"}}}',
+            ),
+            200,
+          );
+        }
+        // Authenticated requests suffer NGA 2/3 truncation; __output=11 has more replies
+        if (options.path.contains('__output=11')) {
+          return ResponseBody.fromBytes(
+            utf8.encode(
+              '{"data":{"__U":{"1":{"uid":1,"username":"Alice"}},"__R":[{"pid":1,"authorid":1,"lou":0,"content":"一楼"},{"pid":2,"authorid":1,"lou":1,"content":"二楼"},{"pid":3,"authorid":1,"lou":2,"content":"三楼截断',
+            ),
+            200,
+          );
+        }
+        return ResponseBody.fromBytes(
+          const GbkCodec(allowMalformed: true).encode(
+            '{"data":{"__U":{"1":{"uid":1,"username":"Alice"}},"__R":{"0":{"pid":1,"authorid":1,"lou":0,"content":"截断了',
+          ),
+          200,
+        );
+      });
+      NgaDioConfigurator(
+        () async => const CacheUser('39729454', 'abc', 'Test', true),
+      ).configure(dio);
+
+      final repo = TopicRepository(db, dio);
+
+      // Case A: public thread succeeds completely via guestNoCookie
+      final full = await repo.getTopicDetail(47375453, 1);
+      expect(full.isPartialTruncated, isFalse);
+      expect(full.replyList.length, 2);
+      expect(full.topic.subject, 'Complete');
+
+      // Case B: login-only thread falls back to partial JSON recovery using longest candidate
+      allowGuestSuccess = false;
+      final partial = await repo.getTopicDetail(48093704, 1);
+      expect(partial.isPartialTruncated, isTrue);
+      expect(partial.replyList.length, 3);
+    });
+  });
 }
 
 class _TestAppSettingsNotifier extends AppSettingsNotifier {
@@ -588,7 +746,13 @@ class _TestAppSettingsNotifier extends AppSettingsNotifier {
         blockWords: [],
         followedUsers: {},
         userNotes: {},
+        downloadMirror: DownloadMirror.ghFast,
       );
+
+  @override
+  Future<void> setDownloadMirror(DownloadMirror mirror) async {
+    state = state.copyWith(downloadMirror: mirror);
+  }
 }
 
 class _FakeTopicRepository extends TopicRepository {

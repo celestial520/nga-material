@@ -25,9 +25,13 @@ class NgaDioException extends DioException {
     super.error,
     super.message,
     super.type = DioExceptionType.unknown,
+    this.isTruncated = false,
+    this.partialRawBody,
   });
 
   final NgaDioErrorKind kind;
+  final bool isTruncated;
+  final String? partialRawBody;
 
   @override
   String toString() {
@@ -44,6 +48,7 @@ class NgaDioConfigurator {
 
   static const String rawResponseKey = 'nga_raw_response';
   static const String textResponseKey = 'nga_text_response';
+  static const String skipLoginCookieKey = 'nga_skip_login_cookie';
 
   static bool isParseFailure(Object error) =>
       error is NgaDioException && error.kind == NgaDioErrorKind.parseFailure;
@@ -82,8 +87,9 @@ class NgaDioConfigurator {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    final skipCookie = options.extra[skipLoginCookieKey] == true;
     if (shouldAttachLoginCookie(options)) {
-      if (options.headers['Cookie'] == null) {
+      if (!skipCookie && options.headers['Cookie'] == null) {
         final user = await _loadDefaultUser();
         if (user != null) {
           options.headers['Cookie'] =
@@ -98,9 +104,9 @@ class NgaDioConfigurator {
           options.headers['Referer'] = referer;
         }
       }
-      if (options.headers['X-User-Agent'] == null) {
+      if (!skipCookie && options.headers['X-User-Agent'] == null) {
         final ua = options.headers['User-Agent']?.toString();
-        if (ua != null && ua.isNotEmpty) {
+        if (ua != null && ua.isNotEmpty && !ua.startsWith('Mozilla/')) {
           options.headers['X-User-Agent'] = ua;
         }
       }
@@ -161,6 +167,8 @@ class NgaDioConfigurator {
         final hint = _extractParseFailureHint(response.statusCode, trimmed);
         final message = isTruncated && !hasCookie
             ? '未登录时服务端返回数据不完整，请登录后重试'
+            : isTruncated
+            ? 'NGA 服务端返回被截断的残缺数据，请稍后重试'
             : '服务端返回数据解析失败$hint，请稍后重试';
         AppLogger.instance.error(
           'Dio',
@@ -180,7 +188,10 @@ class NgaDioConfigurator {
             requestOptions: response.requestOptions,
             response: response,
             error: message,
+            message: message,
             kind: NgaDioErrorKind.parseFailure,
+            isTruncated: isTruncated,
+            partialRawBody: isTruncated ? trimmed : null,
           ),
         );
         return;
