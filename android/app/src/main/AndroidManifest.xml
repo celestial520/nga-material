@@ -46,8 +46,20 @@
               />
         </activity>
         <activity-alias
-            android:name=".AliasIcon67"
+            android:name=".AliasIcon03"
             android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_03"
+            android:label="NGA Material"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AliasIcon67"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_67"
             android:label="NGA Material"

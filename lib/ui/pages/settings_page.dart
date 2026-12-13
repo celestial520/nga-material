@@ -392,7 +392,7 @@ class _AppIconSelector extends StatelessWidget {
                   children: [
                     Text('桌面图标样式', style: tt.bodyLarge),
                     Text(
-                      '默认 67 · 点击下方图标切换（桌面约数秒后刷新）',
+                      '默认 03 · 点击下方图标切换（桌面约数秒后刷新）',
                       style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
@@ -404,7 +404,7 @@ class _AppIconSelector extends StatelessWidget {
           Row(
             children: [
               for (var i = 0; i < AppIconStyle.values.length; i++) ...[
-                if (i > 0) const SizedBox(width: 10),
+                if (i > 0) const SizedBox(width: 8),
                 Expanded(
                   child: _AppIconOptionCard(
                     style: AppIconStyle.values[i],
@@ -444,7 +444,7 @@ class _AppIconOptionCard extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             color: selected
@@ -464,8 +464,8 @@ class _AppIconOptionCard extends StatelessWidget {
                 children: [
                   Image.asset(
                     style.assetPath,
-                    width: 64,
-                    height: 64,
+                    width: 54,
+                    height: 54,
                     fit: BoxFit.contain,
                   ),
                   if (selected)
@@ -479,7 +479,7 @@ class _AppIconOptionCard extends StatelessWidget {
                         ),
                         child: Icon(
                           Icons.check_circle_rounded,
-                          size: 20,
+                          size: 18,
                           color: cs.primary,
                         ),
                       ),
@@ -489,19 +489,25 @@ class _AppIconOptionCard extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 style.title,
-                maxLines: 1,
+                maxLines: 2,
+                textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
-                style: tt.labelLarge?.copyWith(
+                style: tt.labelMedium?.copyWith(
+                  height: 1.2,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: selected ? cs.primary : cs.onSurface,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
-                style.isDefault ? '默认 · 掌机卡带' : '等距 3D 游戏桌',
+                style.subtitle,
                 maxLines: 1,
+                textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
-                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                style: tt.labelSmall?.copyWith(
+                  fontSize: 10,
+                  color: cs.onSurfaceVariant,
+                ),
               ),
             ],
           ),

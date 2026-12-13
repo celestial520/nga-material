@@ -1,18 +1,25 @@
 import 'package:flutter/services.dart';
 
-/// Switchable launcher icons (67 is default).
+/// Switchable launcher icons (03 is default).
 enum AppIconStyle {
+  icon03(
+    id: 'icon_03',
+    title: '03 极简红蓝掌机',
+    subtitle: '默认 · 极简红蓝',
+    assetPath: 'assets/images/icon_03_preview.png',
+    isDefault: true,
+  ),
   icon67(
     id: 'icon_67',
     title: '67 游戏卡带与掌机',
-    subtitle: '默认 · 炭棕质感掌机与卡带',
+    subtitle: '炭棕掌机卡带',
     assetPath: 'assets/images/icon_67_preview.png',
-    isDefault: true,
+    isDefault: false,
   ),
   icon69(
     id: 'icon_69',
     title: '69 微缩3D游戏桌面',
-    subtitle: '赤陶桌面 · 等距 3D 掌机与骰子',
+    subtitle: '等距 3D 游戏桌',
     assetPath: 'assets/images/icon_69_preview.png',
     isDefault: false,
   );
@@ -35,7 +42,7 @@ enum AppIconStyle {
     for (final style in AppIconStyle.values) {
       if (style.id == id) return style;
     }
-    return AppIconStyle.icon67;
+    return AppIconStyle.icon03;
   }
 }
 
@@ -47,13 +54,13 @@ class AppIconService {
     'com.nga.material/app_icon',
   );
 
-  /// Queries the currently active Android launcher alias (`icon_67` / `icon_69`).
+  /// Queries the currently active Android launcher alias (`icon_03` / `icon_67` / `icon_69`).
   static Future<AppIconStyle> getAppIcon() async {
     try {
       final id = await _channel.invokeMethod<String>('getAppIcon');
       return AppIconStyle.fromId(id);
     } on MissingPluginException {
-      return AppIconStyle.icon67;
+      return AppIconStyle.icon03;
     }
   }
 

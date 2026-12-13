@@ -37,7 +37,7 @@ class AppSettingsState {
     required this.followedUsers,
     required this.userNotes,
     this.downloadMirror = DownloadMirror.ghFast,
-    this.appIconStyle = AppIconStyle.icon67,
+    this.appIconStyle = AppIconStyle.icon03,
   });
 
   final ThemeMode themeMode;

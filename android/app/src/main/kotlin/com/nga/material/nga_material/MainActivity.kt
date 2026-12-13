@@ -16,35 +16,64 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.nga.material/installer"
         private const val ICON_CHANNEL = "com.nga.material/app_icon"
-        private const val ALIAS_SUFFIX_67 = ".AliasIcon67"
-        private const val ALIAS_SUFFIX_69 = ".AliasIcon69"
+        private val ICON_ALIASES = linkedMapOf(
+            "icon_03" to ".AliasIcon03",
+            "icon_67" to ".AliasIcon67",
+            "icon_69" to ".AliasIcon69",
+        )
     }
 
-    private fun setAppIconAlias(enableSuffix: String, disableSuffix: String) {
-        val enableComponent = ComponentName(this, "$packageName$enableSuffix")
-        val disableComponent = ComponentName(this, "$packageName$disableSuffix")
-        if (packageManager.getComponentEnabledSetting(enableComponent) !=
+    private fun setAppIconById(iconId: String): Boolean {
+        val targetSuffix = ICON_ALIASES[iconId] ?: return false
+        val targetComponent = ComponentName(this, "$packageName$targetSuffix")
+        if (packageManager.getComponentEnabledSetting(targetComponent) !=
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         ) {
             packageManager.setComponentEnabledSetting(
-                enableComponent,
+                targetComponent,
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP
             )
         }
-        if (packageManager.getComponentEnabledSetting(disableComponent) !=
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        ) {
-            packageManager.setComponentEnabledSetting(
-                disableComponent,
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP
-            )
+        for ((id, suffix) in ICON_ALIASES) {
+            if (id == iconId) continue
+            val otherComponent = ComponentName(this, "$packageName$suffix")
+            if (packageManager.getComponentEnabledSetting(otherComponent) !=
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            ) {
+                packageManager.setComponentEnabledSetting(
+                    otherComponent,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+        }
+        return true
+    }
+
+    private fun reconcileAliasOnUpgrade() {
+        val comp03 = ComponentName(this, "$packageName.AliasIcon03")
+        val state03 = packageManager.getComponentEnabledSetting(comp03)
+        if (state03 != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return
+
+        val state69 = packageManager.getComponentEnabledSetting(
+            ComponentName(this, "$packageName.AliasIcon69")
+        )
+        if (state69 == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            setAppIconById("icon_69")
+            return
+        }
+        val state67 = packageManager.getComponentEnabledSetting(
+            ComponentName(this, "$packageName.AliasIcon67")
+        )
+        if (state67 == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            setAppIconById("icon_67")
         }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        reconcileAliasOnUpgrade()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "canRequestPackageInstalls" -> {
@@ -105,22 +134,19 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ICON_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getAppIcon" -> {
-                    val alias69 = ComponentName(this, "$packageName$ALIAS_SUFFIX_69")
-                    val is69 = packageManager.getComponentEnabledSetting(alias69) ==
-                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                    result.success(if (is69) "icon_69" else "icon_67")
+                    val active = ICON_ALIASES.entries.firstOrNull { (_, suffix) ->
+                        packageManager.getComponentEnabledSetting(
+                            ComponentName(this, "$packageName$suffix")
+                        ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    }?.key ?: "icon_03"
+                    result.success(active)
                 }
                 "setAppIcon" -> {
-                    when (call.argument<String>("iconId")) {
-                        "icon_67" -> {
-                            setAppIconAlias(ALIAS_SUFFIX_67, ALIAS_SUFFIX_69)
-                            result.success(true)
-                        }
-                        "icon_69" -> {
-                            setAppIconAlias(ALIAS_SUFFIX_69, ALIAS_SUFFIX_67)
-                            result.success(true)
-                        }
-                        else -> result.error("INVALID_ICON", "不支持的图标标识", null)
+                    val iconId = call.argument<String>("iconId")
+                    if (iconId != null && setAppIconById(iconId)) {
+                        result.success(true)
+                    } else {
+                        result.error("INVALID_ICON", "不支持的图标标识", null)
                     }
                 }
                 else -> result.notImplemented()

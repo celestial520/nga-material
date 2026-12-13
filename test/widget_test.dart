@@ -911,17 +911,19 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       expect(find.text('完成'), findsNothing);
     });
 
-    test('AppIconStyle defaults to icon67 and parses icon69 safely', () {
-      expect(AppIconStyle.fromId(null), AppIconStyle.icon67);
-      expect(AppIconStyle.fromId('unknown'), AppIconStyle.icon67);
+    test('AppIconStyle defaults to icon03 and parses icon67/icon69 safely', () {
+      expect(AppIconStyle.fromId(null), AppIconStyle.icon03);
+      expect(AppIconStyle.fromId('unknown'), AppIconStyle.icon03);
+      expect(AppIconStyle.fromId('icon_03'), AppIconStyle.icon03);
       expect(AppIconStyle.fromId('icon_67'), AppIconStyle.icon67);
       expect(AppIconStyle.fromId('icon_69'), AppIconStyle.icon69);
-      expect(AppIconStyle.values.length, 2);
-      expect(AppIconStyle.icon67.isDefault, isTrue);
+      expect(AppIconStyle.values.length, 3);
+      expect(AppIconStyle.icon03.isDefault, isTrue);
+      expect(AppIconStyle.icon67.isDefault, isFalse);
       expect(AppIconStyle.icon69.isDefault, isFalse);
     });
 
-    testWidgets('SettingsPage shows 67/69 icons and switches native launcher alias via MethodChannel', (
+    testWidgets('SettingsPage shows 03/67/69 icons and switches native launcher alias via MethodChannel', (
       tester,
     ) async {
       final calls = <MethodCall>[];
@@ -958,9 +960,10 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       await tester.pumpAndSettle();
 
       expect(find.text('桌面图标样式'), findsOneWidget);
+      expect(find.text('03 极简红蓝掌机'), findsOneWidget);
       expect(find.text('67 游戏卡带与掌机'), findsOneWidget);
       expect(find.text('69 微缩3D游戏桌面'), findsOneWidget);
-      expect(container.read(settingsProvider).appIconStyle, AppIconStyle.icon67);
+      expect(container.read(settingsProvider).appIconStyle, AppIconStyle.icon03);
 
       await tester.tap(find.byKey(const ValueKey('app_icon_option_icon_69')));
       await tester.pumpAndSettle();
@@ -970,6 +973,14 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       expect(calls.first.arguments, {'iconId': 'icon_69'});
       expect(container.read(settingsProvider).appIconStyle, AppIconStyle.icon69);
       expect(find.text('已切换为「69 微缩3D游戏桌面」，桌面图标约数秒内刷新'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('app_icon_option_icon_03')));
+      await tester.pumpAndSettle();
+
+      expect(calls.length, 2);
+      expect(calls.last.method, 'setAppIcon');
+      expect(calls.last.arguments, {'iconId': 'icon_03'});
+      expect(container.read(settingsProvider).appIconStyle, AppIconStyle.icon03);
     });
   });
 }
