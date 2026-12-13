@@ -160,22 +160,36 @@ class ForumRepository {
     final data = response.data;
     final rawForums = data is Map ? data['0'] : null;
     if (rawForums is! Map) return getFavouriteList();
-    final forums = <Forum>[];
+    final remoteForums = <Forum>[];
     for (final v in rawForums.values) {
       if (v is Map) {
         try {
-          forums.add(Forum.fromJson(v));
+          remoteForums.add(Forum.fromJson(v));
         } catch (_) {}
       }
     }
-    final store = _favouriteStore(user.uid);
+    final existing = await getFavouriteList();
+    final remoteById = {for (final f in remoteForums) f.identity: f};
+    final ordered = <Forum>[];
+    for (final local in existing) {
+      final match = remoteById.remove(local.identity);
+      if (match != null) ordered.add(match);
+    }
+    ordered.addAll(remoteById.values);
+    await saveFavouriteOrder(ordered);
+    return ordered;
+  }
+
+  /// Persist the user's custom favourite board ordering locally.
+  Future<void> saveFavouriteOrder(List<Forum> ordered) async {
+    final user = await _loadDefaultUser();
+    final store = _favouriteStore(user?.uid);
     await database.transaction((tx) async {
       await store.delete(tx);
-      for (final f in forums) {
+      for (final f in ordered) {
         await store.add(tx, f.toJson());
       }
     });
-    return forums;
   }
 
   Future<Response<dynamic>> _postFavourite(

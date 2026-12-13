@@ -1,4 +1,5 @@
 ﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,8 +7,18 @@ import '../../data/models/forum.dart';
 import '../../providers/app_providers.dart';
 import 'forum_detail_page.dart';
 
-class ForumsPage extends ConsumerWidget {
-  const ForumsPage({super.key});
+class ForumsPage extends ConsumerStatefulWidget {
+  const ForumsPage({super.key, this.enableNetworkIcons = true});
+
+  final bool enableNetworkIcons;
+
+  @override
+  ConsumerState<ForumsPage> createState() => _ForumsPageState();
+}
+
+class _ForumsPageState extends ConsumerState<ForumsPage> {
+  bool _editingFavs = false;
+  List<Forum>? _draftFavs;
 
   void _openForum(BuildContext context, Forum forum) {
     Navigator.of(context).push(
@@ -19,6 +30,51 @@ class ForumsPage extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  void _enterEditMode(List<Forum> forums) {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _editingFavs = true;
+      _draftFavs = List<Forum>.of(forums);
+    });
+  }
+
+  Future<void> _finishEditMode() async {
+    final ordered = _draftFavs;
+    setState(() {
+      _editingFavs = false;
+      _draftFavs = null;
+    });
+    if (ordered != null) {
+      await ref.read(favouriteForumsProvider.notifier).reorder(ordered);
+    }
+  }
+
+  void _moveDraftItem(int fromIndex, int toIndex) {
+    final list = _draftFavs;
+    if (list == null ||
+        fromIndex == toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= list.length ||
+        toIndex >= list.length) {
+      return;
+    }
+    setState(() {
+      final item = list.removeAt(fromIndex);
+      list.insert(toIndex, item);
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  Future<void> _removeDraftItem(int index) async {
+    final list = _draftFavs;
+    if (list == null || index < 0 || index >= list.length) return;
+    final removed = list[index];
+    setState(() => list.removeAt(index));
+    await ref.read(favouriteForumsProvider.notifier).reorder(list);
+    await ref.read(favouriteForumsProvider.notifier).toggle(removed);
   }
 
   void _showJumpFidDialog(BuildContext context) {
@@ -54,10 +110,11 @@ class ForumsPage extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final favAsync = ref.watch(favouriteForumsProvider);
     final catAsync = ref.watch(forumCategoriesProvider);
     final user = ref.watch(accountProvider).value?.activeUser;
+    final scheme = Theme.of(context).colorScheme;
 
     return DefaultTabController(
       length: 2,
@@ -91,22 +148,117 @@ class ForumsPage extends ConsumerWidget {
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(child: Text('加载收藏版块失败: $e')),
               data: (forums) {
-                if (forums.isEmpty) {
+                final activeForums = _editingFavs ? (_draftFavs ?? forums) : forums;
+                if (activeForums.isEmpty && !_editingFavs) {
                   return const Center(child: Text('暂无收藏版块，去全部版块挑几个吧'));
                 }
-                return GridView.builder(
-                  padding: const EdgeInsets.all(14),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 190,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 2.35,
-                  ),
-                  itemCount: forums.length,
-                  itemBuilder: (context, index) => _ForumGridCard(
-                    forum: forums[index],
-                    onTap: () => _openForum(context, forums[index]),
-                  ),
+                return Column(
+                  children: [
+                    if (_editingFavs)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                        color: scheme.secondaryContainer.withValues(alpha: 0.65),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.drag_indicator,
+                              size: 18,
+                              color: scheme.onSecondaryContainer,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '拖动版块调整排序 · 点 × 移除收藏',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: scheme.onSecondaryContainer,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
+                            FilledButton.tonal(
+                              onPressed: _finishEditMode,
+                              child: const Text('完成'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Expanded(
+                      child: activeForums.isEmpty
+                          ? const Center(child: Text('暂无收藏版块，点右上角完成'))
+                          : GridView.builder(
+                              padding: const EdgeInsets.all(14),
+                              gridDelegate:
+                                  const SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: 190,
+                                    mainAxisSpacing: 10,
+                                    crossAxisSpacing: 10,
+                                    childAspectRatio: 2.35,
+                                  ),
+                              itemCount: activeForums.length,
+                              itemBuilder: (context, index) {
+                                final forum = activeForums[index];
+                                if (!_editingFavs) {
+                                  return _ForumGridCard(
+                                    forum: forum,
+                                    enableNetworkIcons:
+                                        widget.enableNetworkIcons,
+                                    onTap: () => _openForum(context, forum),
+                                    onLongPress: () => _enterEditMode(forums),
+                                  );
+                                }
+                                return DragTarget<int>(
+                                  key: ValueKey('fav-drag-${forum.identity}'),
+                                  onWillAcceptWithDetails: (details) {
+                                    if (details.data != index) {
+                                      _moveDraftItem(details.data, index);
+                                      return true;
+                                    }
+                                    return false;
+                                  },
+                                  builder: (context, _, _) => Draggable<int>(
+                                    data: index,
+                                    feedback: Material(
+                                      elevation: 6,
+                                      borderRadius: BorderRadius.circular(16),
+                                      color: Colors.transparent,
+                                      child: SizedBox(
+                                        width: 170,
+                                        height: 70,
+                                        child: _ForumGridCard(
+                                          forum: forum,
+                                          enableNetworkIcons:
+                                              widget.enableNetworkIcons,
+                                          editing: true,
+                                          onTap: () {},
+                                        ),
+                                      ),
+                                    ),
+                                    childWhenDragging: Opacity(
+                                      opacity: 0.3,
+                                      child: _ForumGridCard(
+                                        forum: forum,
+                                        enableNetworkIcons:
+                                            widget.enableNetworkIcons,
+                                        editing: true,
+                                        onTap: () {},
+                                      ),
+                                    ),
+                                    child: _ForumGridCard(
+                                      forum: forum,
+                                      enableNetworkIcons:
+                                          widget.enableNetworkIcons,
+                                      editing: true,
+                                      onTap: () {},
+                                      onRemove: () => _removeDraftItem(index),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
                 );
               },
             ),
@@ -237,60 +389,116 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
 }
 
 class _ForumGridCard extends StatelessWidget {
-  const _ForumGridCard({required this.forum, required this.onTap});
+  const _ForumGridCard({
+    required this.forum,
+    required this.onTap,
+    this.onLongPress,
+    this.onRemove,
+    this.editing = false,
+    this.enableNetworkIcons = true,
+  });
 
   final Forum forum;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback? onRemove;
+  final bool editing;
+  final bool enableNetworkIcons;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return RepaintBoundary(
-      child: Card(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: CachedNetworkImage(
-                    imageUrl: forum.iconUrl,
-                    width: 34,
-                    height: 34,
-                    memCacheWidth: 96,
-                    memCacheHeight: 96,
-                    fadeInDuration: Duration.zero,
-                    fadeOutDuration: Duration.zero,
-                    fit: BoxFit.cover,
-                    placeholder: (_, _) => Image.asset(
-                      'assets/images/default_forum_icon.png',
-                      width: 34,
-                      height: 34,
-                    ),
-                    errorWidget: (_, _, _) => Image.asset(
-                      'assets/images/default_forum_icon.png',
-                      width: 34,
-                      height: 34,
-                    ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: Card(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: editing ? null : onTap,
+                onLongPress: editing ? null : onLongPress,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: enableNetworkIcons
+                            ? CachedNetworkImage(
+                                imageUrl: forum.iconUrl,
+                                width: 34,
+                                height: 34,
+                                memCacheWidth: 96,
+                                memCacheHeight: 96,
+                                fadeInDuration: Duration.zero,
+                                fadeOutDuration: Duration.zero,
+                                fit: BoxFit.cover,
+                                placeholder: (_, _) => Image.asset(
+                                  'assets/images/default_forum_icon.png',
+                                  width: 34,
+                                  height: 34,
+                                ),
+                                errorWidget: (_, _, _) => Image.asset(
+                                  'assets/images/default_forum_icon.png',
+                                  width: 34,
+                                  height: 34,
+                                ),
+                              )
+                            : Image.asset(
+                                'assets/images/default_forum_icon.png',
+                                width: 34,
+                                height: 34,
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          forum.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (editing)
+                        Icon(
+                          Icons.drag_handle,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    forum.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
+          if (editing && onRemove != null)
+            Positioned(
+              right: -4,
+              top: -4,
+              child: InkWell(
+                onTap: onRemove,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: scheme.error,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.close,
+                    size: 14,
+                    color: scheme.onError,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

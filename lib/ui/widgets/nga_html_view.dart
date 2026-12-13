@@ -247,6 +247,9 @@ class _NgaWidgetFactory extends WidgetFactory {
                 for (final e in tree.element.attributes.entries)
                   '${e.key}': e.value,
               },
+              previewText: _extractQuotePreviewText(tree.element),
+              hasMedia:
+                  tree.element.querySelector('img, nga_emoticon') != null,
               body: placeholder.isEmpty ? null : placeholder,
               onTap: () => onTapQuote?.call(
                 tree.element.attributes['pid'],
@@ -328,14 +331,60 @@ class _NgaWidgetFactory extends WidgetFactory {
   }
 }
 
+String _extractQuotePreviewText(dom.Element element) {
+  final buf = StringBuffer();
+  void walk(dom.Node node) {
+    if (node is dom.Text) {
+      buf.write(node.text);
+      return;
+    }
+    if (node is dom.Element) {
+      switch (node.localName) {
+        case 'br':
+          buf.write('\n');
+          return;
+        case 'nga_emoticon':
+          buf.write('[表情]');
+          return;
+        case 'img':
+          buf.write('[图片]');
+          return;
+        case 'p':
+        case 'div':
+        case 'li':
+          if (buf.isNotEmpty && !buf.toString().endsWith('\n')) {
+            buf.write('\n');
+          }
+          for (final c in node.nodes) {
+            walk(c);
+          }
+          if (!buf.toString().endsWith('\n')) buf.write('\n');
+          return;
+      }
+      for (final c in node.nodes) {
+        walk(c);
+      }
+    }
+  }
+
+  for (final child in element.nodes) {
+    walk(child);
+  }
+  return buf.toString().replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+}
+
 class _QuoteCard extends StatefulWidget {
   const _QuoteCard({
     required this.attributes,
+    required this.previewText,
+    required this.hasMedia,
     this.body,
     required this.onTap,
   });
 
   final Map<String, String> attributes;
+  final String previewText;
+  final bool hasMedia;
   final Widget? body;
   final VoidCallback onTap;
 
@@ -344,9 +393,24 @@ class _QuoteCard extends StatefulWidget {
 }
 
 class _QuoteCardState extends State<_QuoteCard> {
-  static const double _collapsedMaxHeight = 76.0;
+  static const int _collapsedMaxLines = 3;
   bool _expanded = false;
-  double? _measuredHeight;
+
+  bool _exceedsCollapsedLines(
+    String text,
+    TextStyle style,
+    double maxWidth,
+    TextScaler textScaler,
+  ) {
+    if (text.isEmpty || maxWidth <= 0) return false;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: _collapsedMaxLines,
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+    )..layout(maxWidth: maxWidth);
+    return painter.didExceedMaxLines;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -357,175 +421,126 @@ class _QuoteCardState extends State<_QuoteCard> {
         : rawAuthor;
     final floor = widget.attributes['floor'];
     final date = (widget.attributes['date'] ?? '').trim();
-    final needsCollapse =
-        _measuredHeight != null && _measuredHeight! > _collapsedMaxHeight + 8;
+    final baseBodyStyle =
+        Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+          height: 1.45,
+        ) ??
+        TextStyle(color: scheme.onSurfaceVariant, fontSize: 14, height: 1.45);
+    final headerText =
+        '回复 ${author.isEmpty ? '' : author}${floor != null ? '($floor)' : ''}${date.isNotEmpty ? ' · $date' : ''}';
 
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(10),
-        border: Border(
-          left: BorderSide(color: scheme.primary, width: 3),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: widget.onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              child: Row(
-                children: [
-                  Icon(Icons.format_quote, size: 15, color: scheme.primary),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '回复 ${author.isEmpty ? '' : author}${floor != null ? '($floor)' : ''}${date.isNotEmpty ? ' · $date' : ''}',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
-              ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final contentWidth =
+            (constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0) - 27;
+        final needsCollapse =
+            widget.body != null &&
+            _exceedsCollapsedLines(
+              widget.previewText,
+              baseBodyStyle,
+              contentWidth,
+              MediaQuery.textScalerOf(context),
+            );
+
+        return Container(
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(10),
+            border: Border(
+              left: BorderSide(color: scheme.primary, width: 3),
             ),
           ),
-          if (widget.body != null) ...[
-            Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.4)),
-            InkWell(
-              onTap: widget.onTap,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  12,
-                  8,
-                  12,
-                  needsCollapse ? 4 : 10,
-                ),
-                child: Stack(
-                  children: [
-                    SizedBox(
-                      height: (!_expanded && needsCollapse)
-                          ? _collapsedMaxHeight
-                          : null,
-                      child: SingleChildScrollView(
-                        physics: const NeverScrollableScrollPhysics(),
-                        child: _MeasureHeight(
-                          onHeight: (h) {
-                            if (_measuredHeight != h && mounted) {
-                              setState(() => _measuredHeight = h);
-                            }
-                          },
-                          child: widget.body!,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: widget.onTap,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.format_quote,
+                              size: 15,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                headerText,
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    if (!_expanded && needsCollapse)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        height: 22,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  scheme.surfaceContainerHigh.withValues(alpha: 0),
-                                  scheme.surfaceContainerHigh.withValues(alpha: 0.92),
-                                ],
+                  ),
+                  if (needsCollapse)
+                    InkWell(
+                      onTap: () => setState(() => _expanded = !_expanded),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Text(
+                          _expanded ? '收起' : '展开',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w600,
                               ),
-                            ),
-                          ),
                         ),
                       ),
-                  ],
-                ),
-              ),
-            ),
-            if (needsCollapse)
-              InkWell(
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        _expanded
-                            ? Icons.keyboard_arrow_up
-                            : Icons.keyboard_arrow_down,
-                        size: 16,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _expanded ? '收起' : '展开',
-                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w600,
+                    )
+                  else
+                    InkWell(
+                      onTap: widget.onTap,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 7, 10, 7),
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
+                    ),
+                ],
+              ),
+              if (widget.body != null)
+                InkWell(
+                  onTap: widget.onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                    child: (!_expanded && needsCollapse)
+                        ? Text(
+                            widget.previewText,
+                            maxLines: _collapsedMaxLines,
+                            overflow: TextOverflow.ellipsis,
+                            style: baseBodyStyle,
+                          )
+                        : widget.body!,
                   ),
                 ),
-              ),
-          ],
-        ],
-      ),
+            ],
+          ),
+        );
+      },
     );
-  }
-}
-
-class _MeasureHeight extends SingleChildRenderObjectWidget {
-  const _MeasureHeight({required this.onHeight, required super.child});
-
-  final ValueChanged<double> onHeight;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderMeasureHeight(onHeight);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderMeasureHeight renderObject,
-  ) {
-    renderObject.onHeight = onHeight;
-  }
-}
-
-class _RenderMeasureHeight extends RenderProxyBox {
-  _RenderMeasureHeight(this.onHeight);
-
-  ValueChanged<double> onHeight;
-  double? _lastHeight;
-
-  @override
-  void performLayout() {
-    super.performLayout();
-    final h = child?.size.height ?? size.height;
-    if (_lastHeight != h) {
-      _lastHeight = h;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        onHeight(h);
-      });
-    }
   }
 }
 

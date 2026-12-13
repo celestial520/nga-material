@@ -421,6 +421,13 @@ class FavouriteForumsNotifier extends AsyncNotifier<List<Forum>> {
     state = AsyncValue.data(await repo.getFavouriteList());
   }
 
+  /// Persist reordered favourite boards immediately without reload flicker.
+  Future<void> reorder(List<Forum> ordered) async {
+    final snapshot = List<Forum>.unmodifiable(ordered);
+    state = AsyncValue.data(snapshot);
+    await ref.read(forumRepositoryProvider).saveFavouriteOrder(snapshot);
+  }
+
   Future<void> syncRemote() async {
     final repo = ref.read(forumRepositoryProvider);
     state = const AsyncValue.loading();

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:html_unescape/html_unescape.dart';
 import 'package:intl/intl.dart';
-import 'package:timeago/timeago.dart' as time_ago;
 
 final _htmlUnescape = HtmlUnescape();
 final _dateTimeFormat = DateFormat('yyyy-MM-dd HH:mm:ss');
@@ -31,10 +30,20 @@ String formatDate(DateTime dateTime) => _dateTimeFormat.format(dateTime);
 String formatPostDate(int millis) {
   if (millis <= 0) return '';
   final date = DateTime.fromMillisecondsSinceEpoch(millis);
-  if (DateTime.now().difference(date).inDays > 2) {
+  final diff = DateTime.now().difference(date);
+  if (diff.inDays > 2) {
     return _postDateFormat.format(date);
   }
-  return time_ago.format(date, locale: 'zh');
+  if (diff.isNegative || diff.inMinutes < 1) {
+    return '刚刚';
+  }
+  if (diff.inHours < 1) {
+    return '${diff.inMinutes}分钟前';
+  }
+  if (diff.inDays < 1) {
+    return '${diff.inHours}小时前';
+  }
+  return '${diff.inDays}天前';
 }
 
 String stripLow(String str, [bool keepNewLines = false]) {

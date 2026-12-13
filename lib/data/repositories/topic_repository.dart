@@ -7,6 +7,7 @@ import '../../core/app_logger.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/json_cast.dart';
 import '../core/nga_dio_configurator.dart';
+import '../core/nga_html_topic_parser.dart';
 import '../models/base_url_config.dart';
 import '../models/topic.dart';
 import '../models/topic_detail.dart';
@@ -19,6 +20,7 @@ enum _TopicFetchStrategy {
   legacyJs,
   desktopBrowserAltHost,
   guestNoCookie,
+  desktopHtml,
 }
 
 class TopicRepository {
@@ -84,14 +86,18 @@ class TopicRepository {
     int? authorId,
   }) async {
     final query = 'tid=$tid&page=$page${authorId == null ? '' : '&authorid=$authorId'}';
-    return _fetchTopicDetailWithFallback(query);
+    return _fetchTopicDetailWithFallback(query, tid: tid, page: page);
   }
 
   Future<TopicDetailData> getTopicByPid(int pid) async {
-    return _fetchTopicDetailWithFallback('pid=$pid');
+    return _fetchTopicDetailWithFallback('pid=$pid', page: 1);
   }
 
-  Future<TopicDetailData> _fetchTopicDetailWithFallback(String baseQuery) async {
+  Future<TopicDetailData> _fetchTopicDetailWithFallback(
+    String baseQuery, {
+    int? tid,
+    required int page,
+  }) async {
     Object? firstError;
     StackTrace? firstStack;
     final truncatedBodies = <String>[];
@@ -99,6 +105,32 @@ class TopicRepository {
     for (var i = 0; i < _TopicFetchStrategy.values.length; i++) {
       final strategy = _TopicFetchStrategy.values[i];
       try {
+        if (strategy == _TopicFetchStrategy.desktopHtml) {
+          final htmlResp = await _dio.get<String>(
+            'read.php?$baseQuery',
+            options: Options(
+              headers: {
+                'Connection': 'close',
+                'User-Agent': UserAgentPreset.desktop.userAgent,
+              },
+              extra: const {NgaDioConfigurator.textResponseKey: true},
+            ),
+          );
+          final parsedHtml = NgaHtmlTopicParser.parseTopicHtml(
+            htmlResp.data ?? '',
+            tid: tid,
+            page: page,
+          );
+          if (parsedHtml == null) {
+            throw const FormatException('HTML 网页解析未提取到有效楼层');
+          }
+          AppLogger.instance.info(
+            'TopicRepo',
+            '帖子详情通过桌面网页 HTML 兜底加载成功 ($baseQuery)',
+          );
+          return parsedHtml;
+        }
+
         final path = switch (strategy) {
           _TopicFetchStrategy.compactJsonDefaultUa ||
           _TopicFetchStrategy.compactJsonWindowsPhoneUa ||
@@ -108,6 +140,7 @@ class TopicRepository {
           _TopicFetchStrategy.legacyJs => 'read.php?lite=js&$baseQuery',
           _TopicFetchStrategy.desktopBrowserAltHost =>
             'https://ngabbs.com/read.php?__output=8&$baseQuery',
+          _TopicFetchStrategy.desktopHtml => 'read.php?$baseQuery',
         };
         final headers = <String, dynamic>{};
         if (i > 0) headers['Connection'] = 'close';
@@ -120,6 +153,7 @@ class TopicRepository {
           case _TopicFetchStrategy.legacyJs:
             headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
           case _TopicFetchStrategy.desktopBrowserAltHost:
+          case _TopicFetchStrategy.desktopHtml:
             headers['User-Agent'] = UserAgentPreset.desktop.userAgent;
         }
         final extra = strategy == _TopicFetchStrategy.guestNoCookie
@@ -143,6 +177,7 @@ class TopicRepository {
         return parsed;
       } catch (err, st) {
         if (strategy != _TopicFetchStrategy.guestNoCookie &&
+            strategy != _TopicFetchStrategy.desktopHtml &&
             NgaDioConfigurator.isExplicitServerError(err)) {
           rethrow;
         }

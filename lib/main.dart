@@ -12,7 +12,8 @@ import 'ui/pages/home_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  time_ago.setLocaleMessages('zh', time_ago.ZhMessages());
+  time_ago.setLocaleMessages('zh', time_ago.ZhCnMessages());
+  time_ago.setLocaleMessages('zh_cn', time_ago.ZhCnMessages());
   final storage = await AppStorage.ensureInitialized();
   runApp(
     ProviderScope(

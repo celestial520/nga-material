@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,7 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
 import '../../data/models/topic_detail.dart';
+import '../../data/models/user.dart';
 import '../../parser/content_parser.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
@@ -43,16 +45,30 @@ class TopicDetailPage extends ConsumerStatefulWidget {
 
 class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int _currentPage = 1;
+  int _loadedStartPage = 1;
+  int _loadedEndPage = 1;
   int _maxPage = 1;
   int? _onlyAuthorId;
   bool _loading = true;
+  bool _loadingMore = false;
   Object? _error;
+  Object? _loadMoreError;
   TopicDetailData? _data;
   bool _isFavourited = false;
+  bool _programmaticJumping = false;
+  int _loadGeneration = 0;
 
   final ScrollController _scrollCtrl = ScrollController();
   final List<_JumpSnapshot> _jumpStack = [];
   final Map<int, GlobalKey> _replyKeys = {};
+  final Map<int, TopicDetailData> _pagesData = {};
+  final Map<int, int> _pidPageMap = {};
+  List<Reply> _mergedReplies = const [];
+  Map<String, User> _mergedUsers = const {};
+  Map<String, Group> _mergedGroups = const {};
+  Set<int> _mergedHotReplies = const {};
+  bool _anyPartialTruncated = false;
+
   int? _highlightedPid;
   Timer? _highlightTimer;
 
@@ -60,11 +76,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   void initState() {
     super.initState();
     _onlyAuthorId = widget.authorId;
+    _scrollCtrl.addListener(_onScroll);
     _loadPage(1);
   }
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
     _highlightTimer?.cancel();
     _scrollCtrl.dispose();
     super.dispose();
@@ -75,6 +93,66 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   double get _currentScrollOffset =>
       _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+
+  void _onScroll() {
+    if (!mounted || !_scrollCtrl.hasClients || _data == null) return;
+    if (_programmaticJumping) return;
+
+    final pos = _scrollCtrl.position;
+    if (pos.pixels <= 24) {
+      if (_currentPage != _loadedStartPage) {
+        setState(() => _currentPage = _loadedStartPage);
+      }
+    } else {
+      final centerPid = _findCenterVisiblePid();
+      final visiblePage = centerPid != null ? _pidPageMap[centerPid] : null;
+      if (visiblePage != null && visiblePage != _currentPage) {
+        setState(() => _currentPage = visiblePage);
+      }
+    }
+
+    if (!_loading &&
+        !_loadingMore &&
+        _loadMoreError == null &&
+        _loadedEndPage < _maxPage &&
+        pos.pixels > 40 &&
+        pos.extentAfter < 450) {
+      _loadNextPage();
+    }
+  }
+
+  void _rebuildMergedCaches() {
+    final sortedPages = _pagesData.keys.toList()..sort();
+    final users = <String, User>{};
+    final groups = <String, Group>{};
+    final hot = <int>{};
+    final replies = <Reply>[];
+    final seenPids = <int>{};
+    var partial = false;
+    _pidPageMap.clear();
+
+    for (final page in sortedPages) {
+      final d = _pagesData[page]!;
+      users.addAll(d.userList);
+      groups.addAll(d.groupList);
+      hot.addAll(d.hotReplies);
+      if (d.isPartialTruncated) partial = true;
+      for (final r in d.replyList.values) {
+        final pid = r.pid;
+        if (pid != null) {
+          if (!seenPids.add(pid)) continue;
+          _pidPageMap[pid] = page;
+        }
+        replies.add(r);
+      }
+    }
+
+    _mergedUsers = users;
+    _mergedGroups = groups;
+    _mergedHotReplies = hot;
+    _mergedReplies = replies;
+    _anyPartialTruncated = partial;
+  }
 
   int? _findCenterVisiblePid() {
     if (!_scrollCtrl.hasClients) return null;
@@ -99,11 +177,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   }
 
   void _pushJumpSnapshot({int? sourcePid}) {
+    final pid = sourcePid ?? _findCenterVisiblePid();
+    final page = (pid != null ? _pidPageMap[pid] : null) ?? _currentPage;
     _jumpStack.add((
-      page: _currentPage,
+      page: page,
       offset: _currentScrollOffset,
-      pid: sourcePid ?? _findCenterVisiblePid(),
-      label: '第 $_currentPage 页',
+      pid: pid,
+      label: '第 $page 页',
     ));
   }
 
@@ -122,9 +202,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     double scrollToOffset = 0,
     int? highlightPid,
   }) async {
+    final gen = ++_loadGeneration;
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
+      _loadMoreError = null;
       _currentPage = page;
     });
     try {
@@ -134,15 +217,22 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         page,
         authorId: _onlyAuthorId,
       );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       _replyKeys.clear();
+      _pagesData
+        ..clear()
+        ..[page] = data;
+      _rebuildMergedCaches();
       setState(() {
         _data = data;
+        _loadedStartPage = page;
+        _loadedEndPage = page;
+        _currentPage = page;
         _maxPage = data.maxPage;
         _loading = false;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || gen != _loadGeneration) return;
         if (highlightPid != null) {
           _scrollToPidOnCurrentPage(highlightPid);
         } else if (_scrollCtrl.hasClients) {
@@ -155,7 +245,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         ref.invalidate(historyTopicIdsProvider);
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -163,10 +253,68 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
   }
 
+  Future<void> _loadNextPage() async {
+    if (_loading || _loadingMore || _loadedEndPage >= _maxPage) return;
+    final nextPage = _loadedEndPage + 1;
+    final gen = _loadGeneration;
+    setState(() {
+      _loadingMore = true;
+      _loadMoreError = null;
+    });
+    try {
+      final repo = ref.read(topicRepositoryProvider);
+      final data = await repo.getTopicDetail(
+        widget.tid,
+        nextPage,
+        authorId: _onlyAuthorId,
+      );
+      if (!mounted || gen != _loadGeneration) return;
+      _pagesData[nextPage] = data;
+      _rebuildMergedCaches();
+      setState(() {
+        _loadedEndPage = nextPage;
+        _maxPage = math.max(_maxPage, data.maxPage);
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted || gen != _loadGeneration) return;
+      setState(() {
+        _loadMoreError = e;
+        _loadingMore = false;
+      });
+    }
+  }
+
+  Future<void> _goToPage(int page) async {
+    if (page >= _loadedStartPage && page <= _loadedEndPage) {
+      if (page == _loadedStartPage) {
+        setState(() => _currentPage = page);
+        if (_scrollCtrl.hasClients) {
+          await _scrollCtrl.animateTo(
+            0,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          );
+        }
+        return;
+      }
+      final firstReplyOnPage = _filteredReplies().firstWhere(
+        (r) => r.pid != null && _pidPageMap[r.pid] == page,
+        orElse: () => Reply(content: '', commentList: const [], attachmentList: const []),
+      );
+      if (firstReplyOnPage.pid != null) {
+        setState(() => _currentPage = page);
+        _scrollToPidStep(firstReplyOnPage.pid!, alignment: 0.1);
+        return;
+      }
+    }
+    await _loadPage(page);
+  }
+
   List<Reply> _filteredReplies() {
     final blockMatcher = ref.read(blockMatcherProvider);
-    return (_data?.replyList.values.toList() ?? const <Reply>[]).where((r) {
-      final user = _data?.userList['${r.authorId}'];
+    return _mergedReplies.where((r) {
+      final user = _mergedUsers['${r.authorId}'];
       return !blockMatcher.matchesReply(r, username: user?.username);
     }).toList();
   }
@@ -176,24 +324,36 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _scrollToPidStep(pid);
   }
 
-  void _scrollToPidStep(int pid, {int attempt = 0}) {
+  void _scrollToPidStep(
+    int pid, {
+    int attempt = 0,
+    double alignment = 0.5,
+  }) {
     if (!mounted) return;
     final keyCtx = _replyKeys[pid]?.currentContext;
     if (keyCtx != null) {
+      _programmaticJumping = false;
       Scrollable.ensureVisible(
         keyCtx,
         duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
-        alignment: 0.5,
+        alignment: alignment,
       );
       return;
     }
 
-    if (attempt >= 5 || !_scrollCtrl.hasClients) return;
+    if (attempt >= 5 || !_scrollCtrl.hasClients) {
+      _programmaticJumping = false;
+      return;
+    }
     final replies = _filteredReplies();
     final idx = replies.indexWhere((r) => r.pid == pid);
-    if (idx < 0) return;
+    if (idx < 0) {
+      _programmaticJumping = false;
+      return;
+    }
 
+    _programmaticJumping = true;
     final pos = _scrollCtrl.position;
     final maxExt = pos.maxScrollExtent;
     double targetOffset;
@@ -223,16 +383,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
     _scrollCtrl.jumpTo(targetOffset.clamp(0.0, maxExt));
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToPidStep(pid, attempt: attempt + 1);
+      _scrollToPidStep(pid, attempt: attempt + 1, alignment: alignment);
     });
   }
 
   Future<void> _jumpToTopOfThread({int? sourcePid}) async {
     if (_loading) return;
-    if (_currentPage == 1) {
-      if (_currentScrollOffset > 80) {
+    if (_loadedStartPage == 1) {
+      if (_currentScrollOffset > 80 || _currentPage > 1) {
         _pushJumpSnapshot(sourcePid: sourcePid);
-        setState(() {});
+        setState(() => _currentPage = 1);
         await _scrollCtrl.animateTo(
           0,
           duration: const Duration(milliseconds: 320),
@@ -256,12 +416,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final snap = _jumpStack.last;
     _jumpStack.clear();
     setState(() {});
-    if (snap.page == _currentPage) {
-      if (snap.pid != null &&
-          _filteredReplies().any((r) => r.pid == snap.pid)) {
-        _scrollToPidOnCurrentPage(snap.pid!);
-        return;
-      }
+    if (snap.pid != null &&
+        _filteredReplies().any((r) => r.pid == snap.pid)) {
+      _scrollToPidOnCurrentPage(snap.pid!);
+      return;
+    }
+    if (snap.page >= _loadedStartPage && snap.page <= _loadedEndPage) {
       if (_scrollCtrl.hasClients) {
         final target = snap.offset.clamp(
           0.0,
@@ -473,7 +633,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 final page = target.round();
                 Navigator.of(ctx).pop();
                 if (page != _currentPage) {
-                  _loadPage(page);
+                  _goToPage(page);
                 }
               },
               child: const Text('跳转'),
@@ -629,12 +789,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final forumName = _data?.topic.parent?.name;
     final forumFid = _data?.topic.fid ?? widget.fid;
 
-    final replies = (_data?.replyList.values.toList() ?? const <Reply>[]).where(
-      (r) {
-        final user = _data?.userList['${r.authorId}'];
-        return !blockMatcher.matchesReply(r, username: user?.username);
-      },
-    ).toList();
+    final replies = _mergedReplies.where((r) {
+      final user = _mergedUsers['${r.authorId}'];
+      return !blockMatcher.matchesReply(r, username: user?.username);
+    }).toList();
 
     final quoteCache = NgaContentParser.buildQuoteBodyCache([
       for (final r in replies) (pid: r.pid, content: r.content),
@@ -710,7 +868,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               child: ListView.builder(
                 controller: _scrollCtrl,
                 padding: const EdgeInsets.only(bottom: 100),
-                itemCount: replies.length + 1,
+                itemCount: replies.length + 2,
                 itemBuilder: (context, index) {
                   if (index == 0) {
                     return Padding(
@@ -751,7 +909,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                 ),
                             ],
                           ),
-                          if (_data?.isPartialTruncated == true)
+                          if (_anyPartialTruncated)
                             Container(
                               margin: const EdgeInsets.only(top: 6),
                               padding: const EdgeInsets.symmetric(
@@ -794,14 +952,76 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                     );
                   }
 
+                  if (index == replies.length + 1) {
+                    if (_loadingMore) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              SizedBox(width: 10),
+                              Text('正在加载下一页...'),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    if (_loadMoreError != null) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 16,
+                        ),
+                        child: Center(
+                          child: OutlinedButton.icon(
+                            onPressed: _loadNextPage,
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: Text('第 ${_loadedEndPage + 1} 页加载失败，点击重试'),
+                          ),
+                        ),
+                      );
+                    }
+                    if (_loadedEndPage < _maxPage) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Center(
+                          child: TextButton(
+                            onPressed: _loadNextPage,
+                            child: Text(
+                              '继续加载第 ${_loadedEndPage + 1} / $_maxPage 页',
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          '— 已加载全部 $_maxPage 页 —',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+
                   final reply = replies[index - 1];
-                  final user = _data?.userList['${reply.authorId}'];
+                  final user = _mergedUsers['${reply.authorId}'];
                   final group = user?.groupId != null
-                      ? _data?.groupList['${user!.groupId}']?.name
+                      ? _mergedGroups['${user!.groupId}']?.name
                       : null;
                   final isHot =
-                      reply.pid != null &&
-                      (_data?.hotReplies.contains(reply.pid) ?? false);
+                      reply.pid != null && _mergedHotReplies.contains(reply.pid);
                   final isHighlighted =
                       reply.pid != null && reply.pid == _highlightedPid;
                   final displayName = getShowName(
@@ -940,7 +1160,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                             tooltip: '上一页',
                             visualDensity: VisualDensity.compact,
                             onPressed: _currentPage > 1 && !_loading
-                                ? () => _loadPage(_currentPage - 1)
+                                ? () => _goToPage(_currentPage - 1)
                                 : null,
                             icon: const Icon(Icons.chevron_left, size: 20),
                           ),
@@ -963,7 +1183,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                             tooltip: '下一页',
                             visualDensity: VisualDensity.compact,
                             onPressed: _currentPage < _maxPage && !_loading
-                                ? () => _loadPage(_currentPage + 1)
+                                ? () => _goToPage(_currentPage + 1)
                                 : null,
                             icon: const Icon(Icons.chevron_right, size: 20),
                           ),

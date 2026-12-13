@@ -133,7 +133,9 @@ class NgaDioConfigurator {
     if (response.requestOptions.extra[textResponseKey] == true) {
       final data = response.data;
       if (data is List<int>) {
-        response.data = _gbk.decode(data);
+        response.data = _shouldPreferUtf8(response)
+            ? utf8.decode(data, allowMalformed: true)
+            : _gbk.decode(data);
       } else if (data != null && data is! String) {
         response.data = data.toString();
       }

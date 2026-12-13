@@ -14,16 +14,20 @@ import 'package:nga_material/core/nga_crypt.dart';
 import 'package:nga_material/core/nga_domains.dart';
 import 'package:nga_material/core/theme.dart';
 import 'package:nga_material/data/core/nga_dio_configurator.dart';
+import 'package:nga_material/data/core/nga_html_topic_parser.dart';
 import 'package:nga_material/data/models/base_url_config.dart';
 import 'package:nga_material/data/models/block.dart';
+import 'package:nga_material/data/models/forum.dart';
 import 'package:nga_material/data/models/topic.dart';
 import 'package:nga_material/data/models/topic_detail.dart';
 import 'package:nga_material/data/models/user.dart';
+import 'package:nga_material/data/repositories/forum_repository.dart';
 import 'package:nga_material/data/repositories/topic_repository.dart';
 import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
 import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/about_page.dart';
+import 'package:nga_material/ui/pages/forums_page.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
 import 'package:nga_material/ui/pages/logs_page.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
@@ -730,6 +734,201 @@ window.script_muti_get_var_store={
       expect(partial.replyList.length, 3);
     });
   });
+
+  group('Simplified Chinese Dates, Infinite Scroll, Board Reorder & HTML Fallback', () {
+    test('formatPostDate outputs clean Simplified Chinese without spaces', () {
+      final now = DateTime.now();
+      expect(
+        code_utils.formatPostDate(now.subtract(const Duration(seconds: 20)).millisecondsSinceEpoch),
+        '刚刚',
+      );
+      expect(
+        code_utils.formatPostDate(now.subtract(const Duration(minutes: 15)).millisecondsSinceEpoch),
+        '15分钟前',
+      );
+      final twoHours = code_utils.formatPostDate(
+        now.subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+      );
+      expect(twoHours, '2小时前');
+      expect(twoHours, isNot(contains('約')));
+      expect(twoHours, isNot(contains('時')));
+      expect(
+        code_utils.formatPostDate(now.subtract(const Duration(days: 1)).millisecondsSinceEpoch),
+        '1天前',
+      );
+    });
+
+    test('NgaHtmlTopicParser parses NGA desktop HTML and TopicRepository prefers desktopHtml over partial cut', () async {
+      const sampleHtml = '''
+<html><head><title>测试帖子</title></head><body>
+<script>
+var __CURRENT_FID=parseInt('-7');
+var __CURRENT_TID=parseInt('48099999');
+var __PAGE = {0:'/read.php?tid=48099999',1:3,2:1,3:20};
+commonui.userInfo.setAll({"100":{"uid":100,"username":"Tester","regdate":1600000000,"postnum":50}});
+</script>
+<a class='nav_link'>网事杂谈</a>
+<a class='nav_link'>HTML测试主题</a>
+<h3 id='postsubject0'>HTML测试主题</h3>
+<p id='postcontent0' class='postcontent ubbcode'>一楼正文[b]加粗[/b]</p>
+<script>
+commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0'),null,null,null,null,null,null,0,0,null,'100',1797086600,'5,1,0','10','','','0 /','',null,0);
+</script>
+<span id='postcontent1' class='postcontent ubbcode'>二楼完整回复</span>
+<script>
+commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1'),null,null,null,null,null,null,9001,0,null,'100',1797086700,'2,0,0','10','','','0 /','',null,0);
+</script>
+</body></html>
+''';
+      final parsed = NgaHtmlTopicParser.parseTopicHtml(sampleHtml, tid: 48099999, page: 1);
+      expect(parsed, isNotNull);
+      expect(parsed!.maxPage, 3);
+      expect(parsed.topic.subject, 'HTML测试主题');
+      expect(parsed.topic.parent?.name, '网事杂谈');
+      expect(parsed.replyList.length, 2);
+      expect(parsed.replyList['1']?.pid, 9001);
+
+      final db = await databaseFactoryMemory.openDatabase('html_fallback_test.db');
+      addTearDown(() => db.close());
+      final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
+      dio.httpClientAdapter = _MemoryDioAdapter((options) async {
+        if (!options.path.contains('__output=') && !options.path.contains('lite=js')) {
+          return ResponseBody.fromBytes(
+            const GbkCodec(allowMalformed: true).encode(sampleHtml),
+            200,
+          );
+        }
+        if (options.headers['Cookie'] == null) {
+          return ResponseBody.fromBytes(utf8.encode('{"error":{"0":"你需要登录"}}'), 200);
+        }
+        return ResponseBody.fromBytes(
+          utf8.encode('{"data":{"__U":{"1":{"uid":1,"username":"A"}},"__R":{"0":{"pid":1,"lou":0,"content":"truncated'),
+          200,
+        );
+      });
+      NgaDioConfigurator(() async => const CacheUser('39729454', 'abc', 'Test', true)).configure(dio);
+
+      final repo = TopicRepository(db, dio);
+      final data = await repo.getTopicDetail(48099999, 1);
+      expect(data.isPartialTruncated, isFalse);
+      expect(data.replyList.length, 2);
+      expect(data.maxPage, 3);
+    });
+
+    testWidgets('TopicDetailPage continuously loads next page when scrolling near bottom', (
+      tester,
+    ) async {
+      final db = await databaseFactoryMemory.openDatabase('infinite_scroll_test.db');
+      addTearDown(() => db.close());
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsProvider.overrideWith(_TestAppSettingsNotifier.new),
+            topicRepositoryProvider.overrideWithValue(
+              _MultiFloorTopicRepository(db),
+            ),
+            historyTopicIdsProvider.overrideWith((ref) async => <int>{}),
+          ],
+          child: MaterialApp(
+            theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+            home: const TopicDetailPage(tid: 456, subject: 'Infinite Scroll Test'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('#30'),
+        500,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 / 2'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('— 已加载全部 2 页 —'),
+        500,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('— 已加载全部 2 页 —'), findsOneWidget);
+    });
+
+    test('ForumRepository persists custom favourite board ordering', () async {
+      final db = await databaseFactoryMemory.openDatabase('forums_reorder_test.db');
+      addTearDown(() => db.close());
+
+      final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
+      final repo = ForumRepository(db, dio, () async => null);
+      const b1 = Forum(7, '议事厅');
+      const b2 = Forum(436, '消费电子');
+      await repo.saveFavouriteOrder([b1, b2]);
+      expect((await repo.getFavouriteList()).map((e) => e.fid).toList(), [7, 436]);
+
+      await repo.saveFavouriteOrder([b2, b1]);
+      expect((await repo.getFavouriteList()).map((e) => e.fid).toList(), [436, 7]);
+    });
+
+    testWidgets('ForumsPage enters reorder edit mode on long press and saves custom order', (
+      tester,
+    ) async {
+      const b1 = Forum(7, '议事厅');
+      const b2 = Forum(436, '消费电子');
+      final notifier = _TestFavouriteForumsNotifier([b1, b2]);
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            favouriteForumsProvider.overrideWith(() => notifier),
+            forumCategoriesProvider.overrideWith((ref) async => const []),
+            accountProvider.overrideWith(_EmptyAccountNotifier.new),
+          ],
+          child: MaterialApp(
+            theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+            home: const ForumsPage(enableNetworkIcons: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('议事厅'), findsOneWidget);
+      expect(find.text('消费电子'), findsOneWidget);
+
+      await tester.longPress(find.text('议事厅'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('完成'), findsOneWidget);
+      expect(find.text('拖动版块调整排序 · 点 × 移除收藏'), findsOneWidget);
+
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      expect(find.text('完成'), findsNothing);
+    });
+  });
+}
+
+class _EmptyAccountNotifier extends AccountNotifier {
+  @override
+  Future<AccountState> build() async => const AccountState();
+}
+
+class _TestFavouriteForumsNotifier extends FavouriteForumsNotifier {
+  _TestFavouriteForumsNotifier(this._items);
+
+  List<Forum> _items;
+
+  @override
+  Future<List<Forum>> build() async => _items;
+
+  @override
+  Future<void> reorder(List<Forum> ordered) async {
+    _items = List<Forum>.unmodifiable(ordered);
+    state = AsyncValue.data(_items);
+  }
 }
 
 class _TestAppSettingsNotifier extends AppSettingsNotifier {
