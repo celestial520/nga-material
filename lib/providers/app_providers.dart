@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_icon_service.dart';
 import '../core/nga_domains.dart';
 import '../core/theme.dart';
 import '../data/core/app_database.dart';
@@ -36,6 +37,7 @@ class AppSettingsState {
     required this.followedUsers,
     required this.userNotes,
     this.downloadMirror = DownloadMirror.ghFast,
+    this.appIconStyle = AppIconStyle.icon67,
   });
 
   final ThemeMode themeMode;
@@ -50,6 +52,7 @@ class AppSettingsState {
   final Map<String, String> followedUsers;
   final Map<String, String> userNotes;
   final DownloadMirror downloadMirror;
+  final AppIconStyle appIconStyle;
 
   AppSettingsState copyWith({
     ThemeMode? themeMode,
@@ -64,6 +67,7 @@ class AppSettingsState {
     Map<String, String>? followedUsers,
     Map<String, String>? userNotes,
     DownloadMirror? downloadMirror,
+    AppIconStyle? appIconStyle,
   }) => AppSettingsState(
         themeMode: themeMode ?? this.themeMode,
         colorPreset: colorPreset ?? this.colorPreset,
@@ -77,6 +81,7 @@ class AppSettingsState {
         followedUsers: followedUsers ?? this.followedUsers,
         userNotes: userNotes ?? this.userNotes,
         downloadMirror: downloadMirror ?? this.downloadMirror,
+        appIconStyle: appIconStyle ?? this.appIconStyle,
       );
 }
 
@@ -93,6 +98,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kFollowedUsers = 'settings_followed_users';
   static const _kUserNotes = 'settings_user_notes';
   static const _kDownloadMirror = 'settings_download_mirror';
+  static const _kAppIconStyle = 'settings_app_icon_style';
 
   static Map<String, String> _decodeStringMap(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
@@ -126,6 +132,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       followedUsers: _decodeStringMap(prefs.getString(_kFollowedUsers)),
       userNotes: _decodeStringMap(prefs.getString(_kUserNotes)),
       downloadMirror: DownloadMirror.fromName(prefs.getString(_kDownloadMirror)),
+      appIconStyle: AppIconStyle.fromId(prefs.getString(_kAppIconStyle)),
     );
   }
 
@@ -254,6 +261,18 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         .read(appStorageProvider)
         .prefs
         .setString(_kDownloadMirror, mirror.name);
+  }
+
+  /// Switch launcher icon via Android activity-alias and persist preference.
+  Future<bool> setAppIconStyle(AppIconStyle style) async {
+    final ok = await AppIconService.setAppIcon(style);
+    if (!ok) return false;
+    state = state.copyWith(appIconStyle: style);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kAppIconStyle, style.id);
+    return true;
   }
 }
 

@@ -1,6 +1,7 @@
 ﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_icon_service.dart';
 import '../../core/theme.dart';
 import '../../data/models/base_url_config.dart';
 import '../../data/models/block.dart';
@@ -64,6 +65,25 @@ class SettingsPage extends ConsumerWidget {
                         DropdownMenuItem(value: p, child: Text(p.label)),
                     ],
                   ),
+                ),
+                const Divider(height: 1),
+                _AppIconSelector(
+                  current: settings.appIconStyle,
+                  onSelect: (style) async {
+                    final ok = await notifier.setAppIconStyle(style);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            ok
+                                ? '已切换为「${style.title}」，桌面图标约数秒内刷新'
+                                : '切换桌面图标失败，请稍后重试',
+                          ),
+                        ),
+                      );
+                  },
                 ),
                 const Divider(height: 1),
                 Padding(
@@ -339,6 +359,153 @@ class BlocklistSettingsPage extends ConsumerWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AppIconSelector extends StatelessWidget {
+  const _AppIconSelector({
+    required this.current,
+    required this.onSelect,
+  });
+
+  final AppIconStyle current;
+  final Future<void> Function(AppIconStyle style) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.apps_rounded, size: 22, color: cs.onSurfaceVariant),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('桌面图标样式', style: tt.bodyLarge),
+                    Text(
+                      '默认 67 · 点击下方图标切换（桌面约数秒后刷新）',
+                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 0; i < AppIconStyle.values.length; i++) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: _AppIconOptionCard(
+                    style: AppIconStyle.values[i],
+                    selected: current == AppIconStyle.values[i],
+                    onTap: () => onSelect(AppIconStyle.values[i]),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppIconOptionCard extends StatelessWidget {
+  const _AppIconOptionCard({
+    required this.style,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppIconStyle style;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey('app_icon_option_${style.id}'),
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: selected
+                ? cs.primaryContainer.withValues(alpha: 0.45)
+                : cs.surfaceContainerLow,
+            border: Border.all(
+              color: selected
+                  ? cs.primary
+                  : cs.outlineVariant.withValues(alpha: 0.55),
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Image.asset(
+                    style.assetPath,
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.contain,
+                  ),
+                  if (selected)
+                    Positioned(
+                      right: -4,
+                      top: -4,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: cs.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.check_circle_rounded,
+                          size: 20,
+                          color: cs.primary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                style.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tt.labelLarge?.copyWith(
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? cs.primary : cs.onSurface,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                style.isDefault ? '默认 · 掌机卡带' : '等距 3D 游戏桌',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

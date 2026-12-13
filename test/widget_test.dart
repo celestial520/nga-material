@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nga_material/core/app_icon_service.dart';
 import 'package:nga_material/core/app_logger.dart';
 import 'package:nga_material/core/code_utils.dart' as code_utils;
 import 'package:nga_material/core/layout.dart';
@@ -30,6 +31,7 @@ import 'package:nga_material/ui/pages/about_page.dart';
 import 'package:nga_material/ui/pages/forums_page.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
 import 'package:nga_material/ui/pages/logs_page.dart';
+import 'package:nga_material/ui/pages/settings_page.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
 import 'package:nga_material/ui/widgets/error_retry_view.dart';
 import 'package:nga_material/ui/widgets/nga_html_view.dart';
@@ -908,6 +910,67 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       await tester.pumpAndSettle();
       expect(find.text('完成'), findsNothing);
     });
+
+    test('AppIconStyle defaults to icon67 and parses icon69 safely', () {
+      expect(AppIconStyle.fromId(null), AppIconStyle.icon67);
+      expect(AppIconStyle.fromId('unknown'), AppIconStyle.icon67);
+      expect(AppIconStyle.fromId('icon_67'), AppIconStyle.icon67);
+      expect(AppIconStyle.fromId('icon_69'), AppIconStyle.icon69);
+      expect(AppIconStyle.values.length, 2);
+      expect(AppIconStyle.icon67.isDefault, isTrue);
+      expect(AppIconStyle.icon69.isDefault, isFalse);
+    });
+
+    testWidgets('SettingsPage shows 67/69 icons and switches native launcher alias via MethodChannel', (
+      tester,
+    ) async {
+      final calls = <MethodCall>[];
+      const channel = MethodChannel('com.nga.material/app_icon');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          calls.add(call);
+          return true;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith(_TestAppSettingsNotifier.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('桌面图标样式'), findsOneWidget);
+      expect(find.text('67 游戏卡带与掌机'), findsOneWidget);
+      expect(find.text('69 微缩3D游戏桌面'), findsOneWidget);
+      expect(container.read(settingsProvider).appIconStyle, AppIconStyle.icon67);
+
+      await tester.tap(find.byKey(const ValueKey('app_icon_option_icon_69')));
+      await tester.pumpAndSettle();
+
+      expect(calls.length, 1);
+      expect(calls.first.method, 'setAppIcon');
+      expect(calls.first.arguments, {'iconId': 'icon_69'});
+      expect(container.read(settingsProvider).appIconStyle, AppIconStyle.icon69);
+      expect(find.text('已切换为「69 微缩3D游戏桌面」，桌面图标约数秒内刷新'), findsOneWidget);
+    });
   });
 }
 
@@ -951,6 +1014,14 @@ class _TestAppSettingsNotifier extends AppSettingsNotifier {
   @override
   Future<void> setDownloadMirror(DownloadMirror mirror) async {
     state = state.copyWith(downloadMirror: mirror);
+  }
+
+  @override
+  Future<bool> setAppIconStyle(AppIconStyle style) async {
+    final ok = await AppIconService.setAppIcon(style);
+    if (!ok) return false;
+    state = state.copyWith(appIconStyle: style);
+    return true;
   }
 }
 

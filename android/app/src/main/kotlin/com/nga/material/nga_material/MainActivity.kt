@@ -1,6 +1,8 @@
 package com.nga.material.nga_material
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -13,6 +15,32 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.nga.material/installer"
+        private const val ICON_CHANNEL = "com.nga.material/app_icon"
+        private const val ALIAS_SUFFIX_67 = ".AliasIcon67"
+        private const val ALIAS_SUFFIX_69 = ".AliasIcon69"
+    }
+
+    private fun setAppIconAlias(enableSuffix: String, disableSuffix: String) {
+        val enableComponent = ComponentName(this, "$packageName$enableSuffix")
+        val disableComponent = ComponentName(this, "$packageName$disableSuffix")
+        if (packageManager.getComponentEnabledSetting(enableComponent) !=
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        ) {
+            packageManager.setComponentEnabledSetting(
+                enableComponent,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+        if (packageManager.getComponentEnabledSetting(disableComponent) !=
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        ) {
+            packageManager.setComponentEnabledSetting(
+                disableComponent,
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -68,6 +96,31 @@ class MainActivity : FlutterActivity() {
                         result.success("OK")
                     } catch (e: Exception) {
                         result.error("INSTALL_FAILED", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ICON_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getAppIcon" -> {
+                    val alias69 = ComponentName(this, "$packageName$ALIAS_SUFFIX_69")
+                    val is69 = packageManager.getComponentEnabledSetting(alias69) ==
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    result.success(if (is69) "icon_69" else "icon_67")
+                }
+                "setAppIcon" -> {
+                    when (call.argument<String>("iconId")) {
+                        "icon_67" -> {
+                            setAppIconAlias(ALIAS_SUFFIX_67, ALIAS_SUFFIX_69)
+                            result.success(true)
+                        }
+                        "icon_69" -> {
+                            setAppIconAlias(ALIAS_SUFFIX_69, ALIAS_SUFFIX_67)
+                            result.success(true)
+                        }
+                        else -> result.error("INVALID_ICON", "不支持的图标标识", null)
                     }
                 }
                 else -> result.notImplemented()
