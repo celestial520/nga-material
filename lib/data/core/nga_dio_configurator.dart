@@ -6,6 +6,7 @@ import 'package:dio/io.dart';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/app_logger.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/nga_domains.dart';
 import '../models/user.dart';
@@ -134,15 +135,18 @@ class NgaDioConfigurator {
       return;
     }
 
+    final rawContentType =
+        response.headers.value(Headers.contentTypeHeader) ?? '';
     final preferUtf8 = _shouldPreferUtf8(response);
     final raw = response.data;
     response.headers.set('Content-Type', 'application/json; charset=GBK');
 
+    String? decodeErr;
     var body = _formatResponseBody(response, preferUtf8: preferUtf8);
-    var map = _tryDecodeMap(body);
+    var map = _tryDecodeMap(body, onFailure: (e) => decodeErr = e);
     if (map == null && raw is List<int>) {
       final altBody = _formatResponseBody(response, preferUtf8: !preferUtf8);
-      final altMap = _tryDecodeMap(altBody);
+      final altMap = _tryDecodeMap(altBody, onFailure: (e) => decodeErr ??= e);
       if (altMap != null) {
         body = altBody;
         map = altMap;
@@ -158,6 +162,19 @@ class NgaDioConfigurator {
         final message = isTruncated && !hasCookie
             ? '未登录时服务端返回数据不完整，请登录后重试'
             : '服务端返回数据解析失败$hint，请稍后重试';
+        AppLogger.instance.error(
+          'Dio',
+          'JSON解析失败: ${response.requestOptions.uri}',
+          detail: _buildParseLogDetail(
+            statusCode: response.statusCode,
+            contentType: rawContentType,
+            preferUtf8: preferUtf8,
+            hasCookie: hasCookie,
+            rawByteLength: raw is List<int> ? raw.length : body.length,
+            trimmedBody: trimmed,
+            decodeError: decodeErr,
+          ),
+        );
         handler.reject(
           NgaDioException(
             requestOptions: response.requestOptions,
@@ -175,6 +192,11 @@ class NgaDioConfigurator {
 
     final serverError = _preHandleServerError(response, map);
     if (serverError != null) {
+      AppLogger.instance.warn(
+        'Dio',
+        '服务端返回业务错误: ${response.requestOptions.uri}',
+        detail: '${serverError.error}',
+      );
       handler.reject(serverError);
       return;
     }
@@ -188,6 +210,11 @@ class NgaDioConfigurator {
   ) async {
     debugPrint('[dio] $e');
     if (e.error is IOException) {
+      AppLogger.instance.error(
+        'Dio',
+        '网络IO异常: ${e.requestOptions.uri}',
+        detail: '${e.error}',
+      );
       handler.next(
         DioException(
           requestOptions: e.requestOptions,
@@ -200,16 +227,34 @@ class NgaDioConfigurator {
     if (e.requestOptions.extra[rawResponseKey] == true ||
         e.requestOptions.extra[textResponseKey] == true ||
         e.response?.data == null) {
+      AppLogger.instance.error(
+        'Dio',
+        '请求失败(${e.type.name}): ${e.requestOptions.uri}',
+        detail: '${e.message ?? e.error ?? e}',
+      );
       handler.next(e);
       return;
     }
     final body = _formatResponseBody(e.response!);
     final map = _tryDecodeMap(body);
     if (map == null) {
+      AppLogger.instance.error(
+        'Dio',
+        'HTTP ${e.response?.statusCode ?? e.type.name}: ${e.requestOptions.uri}',
+        detail: body.length > 800 ? body.substring(0, 800) : body,
+      );
       handler.next(e);
       return;
     }
-    handler.next(_preHandleServerError(e.response, map) ?? e);
+    final serverErr = _preHandleServerError(e.response, map);
+    if (serverErr != null) {
+      AppLogger.instance.warn(
+        'Dio',
+        'HTTP ${e.response?.statusCode} 服务端错误: ${e.requestOptions.uri}',
+        detail: '${serverErr.error}',
+      );
+    }
+    handler.next(serverErr ?? e);
   }
 
   bool _expectsJsonResponse(RequestOptions options, String responseBody) {
@@ -248,7 +293,10 @@ class NgaDioConfigurator {
     }
   }
 
-  Map<String, dynamic>? _tryDecodeMap(String body) {
+  Map<String, dynamic>? _tryDecodeMap(
+    String body, {
+    void Function(String error)? onFailure,
+  }) {
     final candidates = <String>[
       body,
       code_utils.stripTrailingJsonCommas(
@@ -257,42 +305,94 @@ class NgaDioConfigurator {
         ),
       ),
     ];
+    String? lastError;
     for (final candidate in candidates) {
-      final map = _decodeJsonMap(candidate);
+      final map = _decodeJsonMap(candidate, onError: (e) => lastError = e);
       if (map != null) return map;
     }
     final repaired = code_utils.fixUnquotedJsonKeys(candidates.last);
-    return _decodeJsonMap(repaired);
+    final repairedMap = _decodeJsonMap(repaired, onError: (e) => lastError = e);
+    if (repairedMap == null && lastError != null) {
+      onFailure?.call(lastError!);
+    }
+    return repairedMap;
   }
 
-  Map<String, dynamic>? _decodeJsonMap(String candidate) {
+  Map<String, dynamic>? _decodeJsonMap(
+    String candidate, {
+    void Function(String error)? onError,
+  }) {
     if (candidate.isEmpty) return null;
     try {
       final decoded = json.decode(candidate);
       if (decoded is Map<String, dynamic>) return decoded;
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
-    } catch (_) {}
+    } catch (e) {
+      if (e is FormatException && e.offset != null) {
+        final pos = e.offset!.clamp(0, candidate.length);
+        final start = (pos - 40).clamp(0, candidate.length);
+        final end = (pos + 60).clamp(0, candidate.length);
+        final snippet = candidate
+            .substring(start, end)
+            .replaceAll('\n', r'\n')
+            .replaceAll('\r', r'\r');
+        onError?.call('${e.message} @offset=$pos near "$snippet"');
+      } else {
+        onError?.call('$e');
+      }
+    }
     return null;
+  }
+
+  String _buildParseLogDetail({
+    required int? statusCode,
+    required String contentType,
+    required bool preferUtf8,
+    required bool hasCookie,
+    required int rawByteLength,
+    required String trimmedBody,
+    String? decodeError,
+  }) {
+    final head = trimmedBody.length > 800
+        ? trimmedBody.substring(0, 800)
+        : trimmedBody;
+    final tail = trimmedBody.length > 1050
+        ? trimmedBody.substring(trimmedBody.length - 250)
+        : '';
+    return [
+      'status=$statusCode contentType="$contentType" preferUtf8=$preferUtf8 hasCookie=$hasCookie bytes=$rawByteLength len=${trimmedBody.length}',
+      if (decodeError != null) 'decodeError: $decodeError',
+      'bodyHead: $head',
+      if (tail.isNotEmpty) 'bodyTail: $tail',
+    ].join('\n');
   }
 
   String _extractParseFailureHint(int? statusCode, String trimmed) {
     final statusPrefix = statusCode != null && statusCode != 200
         ? 'HTTP $statusCode'
         : '';
+    final alertMatch = RegExp(
+      r'''alert\s*\(\s*['"]([^'"]+)['"]\s*\)''',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
     final titleMatch = RegExp(
       r'<title[^>]*>(.*?)</title>',
       caseSensitive: false,
       dotAll: true,
     ).firstMatch(trimmed);
-    final rawSnippet = (titleMatch?.group(1) ?? trimmed)
+    final rawSnippet = (alertMatch?.group(1) ?? titleMatch?.group(1) ?? trimmed)
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (rawSnippet.isEmpty) {
       return statusPrefix.isEmpty ? '' : '（$statusPrefix）';
     }
+    final lower = rawSnippet.toLowerCase();
+    if (lower.contains('cloudflare') || lower.contains('just a moment')) {
+      return '（触发站方安全验证/Cloudflare，请稍后或在浏览器访问后再试）';
+    }
     final shortSnippet =
-        rawSnippet.length > 48 ? '${rawSnippet.substring(0, 48)}…' : rawSnippet;
+        rawSnippet.length > 64 ? '${rawSnippet.substring(0, 64)}…' : rawSnippet;
     if (statusPrefix.isEmpty) return '（$shortSnippet）';
     return '（$statusPrefix: $shortSnippet）';
   }

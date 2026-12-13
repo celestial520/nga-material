@@ -10,6 +10,7 @@ import '../../core/nga_domains.dart';
 import '../../data/models/topic_detail.dart';
 import '../../parser/content_parser.dart';
 import '../../providers/app_providers.dart';
+import '../widgets/error_retry_view.dart';
 import '../widgets/reply_card.dart';
 import '../widgets/send_message_dialog.dart';
 import 'forum_detail_page.dart';
@@ -696,23 +697,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           if (_loading && _data == null)
             const Center(child: CircularProgressIndicator())
           else if (_error != null && _data == null)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.error_outline, size: 42, color: scheme.error),
-                    const SizedBox(height: 12),
-                    Text('$_error', textAlign: TextAlign.center),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => _loadPage(_currentPage),
-                      child: const Text('重试'),
-                    ),
-                  ],
-                ),
-              ),
+            ErrorRetryView(
+              error: _error!,
+              contextLabel: '帖子 tid=${widget.tid} page=$_currentPage',
+              onRetry: () => _loadPage(_currentPage),
             )
           else
             RefreshIndicator(

@@ -2,10 +2,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_logger.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/import_cookies_dialog.dart';
 import 'about_page.dart';
 import 'login_page.dart';
+import 'logs_page.dart';
 import 'settings_page.dart';
 import 'user_profile_page.dart';
 
@@ -200,6 +202,21 @@ class MinePage extends ConsumerWidget {
                     MaterialPageRoute(
                       builder: (_) => const BlocklistSettingsPage(),
                     ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.bug_report_outlined),
+                  title: const Text('诊断日志'),
+                  subtitle: ListenableBuilder(
+                    listenable: AppLogger.instance,
+                    builder: (_, _) => Text(
+                      '当前内存保留 ${AppLogger.instance.length}/${AppLogger.instance.maxEntries} 条，可一键复制排查',
+                    ),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const LogsPage()),
                   ),
                 ),
                 const Divider(height: 1),

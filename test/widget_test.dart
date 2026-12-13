@@ -1,11 +1,12 @@
 ﻿import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:fast_gbk/fast_gbk.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nga_material/core/app_logger.dart';
 import 'package:nga_material/core/code_utils.dart' as code_utils;
 import 'package:nga_material/core/layout.dart';
 import 'package:nga_material/core/name_utils.dart';
@@ -22,7 +23,9 @@ import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
 import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/home_shell.dart';
+import 'package:nga_material/ui/pages/logs_page.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
+import 'package:nga_material/ui/widgets/error_retry_view.dart';
 import 'package:nga_material/ui/widgets/nga_html_view.dart';
 import 'package:nga_material/ui/widgets/reply_card.dart';
 import 'package:sembast/sembast_memory.dart';
@@ -469,6 +472,7 @@ window.script_muti_get_var_store={
       expect(res1.data?['title'], '你好UTF8帖子');
 
       mode = 2;
+      AppLogger.instance.clear();
       await expectLater(
         () => dio.get<Map<String, dynamic>>('https://bbs.nga.cn/read.php?__output=8&tid=3'),
         throwsA(
@@ -479,6 +483,93 @@ window.script_muti_get_var_store={
           ),
         ),
       );
+      expect(AppLogger.instance.length, greaterThanOrEqualTo(1));
+      expect(
+        AppLogger.instance.formatAll(),
+        allOf(contains('JSON解析失败'), contains('bodyHead:')),
+      );
+    });
+  });
+
+  group('Bounded Diagnostic Logger & UI', () {
+    test('evicts oldest entries, truncates details, and masks cookies', () {
+      final logger = AppLogger.forTest(
+        maxEntries: 3,
+        maxDetailLength: 10,
+        maxTotalChars: 500,
+      );
+      for (var i = 0; i < 5; i++) {
+        logger.error(
+          'Test',
+          'msg $i ngaPassportCid=secret123&ngaPassportUid=999',
+          detail: '0123456789ABCDEF',
+        );
+      }
+      expect(logger.length, 3);
+      final dump = logger.formatAll();
+      expect(dump, contains('msg 4'));
+      expect(dump, contains('msg 2'));
+      expect(dump, isNot(contains('msg 1')));
+      expect(dump, isNot(contains('secret123')));
+      expect(dump, contains('ngaPassportCid=***'));
+      expect(dump, contains('…[truncated'));
+      logger.clear();
+      expect(logger.length, 0);
+    });
+
+    testWidgets('ErrorRetryView copies diagnostics and LogsPage displays and clears them', (
+      tester,
+    ) async {
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      AppLogger.instance.clear();
+      AppLogger.instance.error('Dio', 'Sample failure', detail: 'status=200');
+      var retried = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+          home: Scaffold(
+            body: ErrorRetryView(
+              error: '测试错误提示',
+              contextLabel: '帖子 tid=123',
+              onRetry: () => retried = true,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('复制日志'));
+      await tester.pumpAndSettle();
+      expect(copiedText, contains('帖子 tid=123'));
+      expect(copiedText, contains('Sample failure'));
+
+      await tester.tap(find.text('重试'));
+      expect(retried, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+          home: const LogsPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sample failure'), findsOneWidget);
+      await tester.tap(find.byTooltip('清空日志'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sample failure'), findsNothing);
     });
   });
 }

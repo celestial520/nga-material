@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sembast/sembast.dart';
 
+import '../../core/app_logger.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/json_cast.dart';
 import '../core/nga_dio_configurator.dart';
@@ -113,17 +114,34 @@ class TopicRepository {
         );
         final data = response.data;
         if (data == null) throw const FormatException('响应体为空');
-        return TopicDetailData.fromJson(data);
+        final parsed = TopicDetailData.fromJson(data);
+        if (i > 0) {
+          AppLogger.instance.info(
+            'TopicRepo',
+            '帖子详情通过备用策略 ${strategy.name} 加载成功 ($baseQuery)',
+          );
+        }
+        return parsed;
       } catch (err, st) {
         if (NgaDioConfigurator.isExplicitServerError(err)) rethrow;
         firstError ??= err;
         firstStack ??= st;
+        AppLogger.instance.warn(
+          'TopicRepo',
+          '策略 ${strategy.name} 获取失败 ($baseQuery)',
+          detail: '$err',
+        );
         debugPrint('TopicDetail fallback ${strategy.name} failed: $err');
         if (i + 1 < _TopicFetchStrategy.values.length) {
           NgaDioConfigurator.resetConnectionPool(_dio);
         }
       }
     }
+    AppLogger.instance.error(
+      'TopicRepo',
+      '帖子详情全部策略均失败 ($baseQuery)',
+      detail: '$firstError',
+    );
     Error.throwWithStackTrace(firstError!, firstStack!);
   }
 

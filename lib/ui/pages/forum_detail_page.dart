@@ -5,6 +5,7 @@ import '../../core/layout.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
 import '../../providers/app_providers.dart';
+import '../widgets/error_retry_view.dart';
 import '../widgets/topic_list_tile.dart';
 import 'publish_page.dart';
 import 'search_page.dart';
@@ -187,21 +188,10 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
               child: _loading && visibleTopics.isEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null && visibleTopics.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text('$_error', textAlign: TextAlign.center),
-                            const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: () => _load(refresh: true),
-                              child: const Text('重试'),
-                            ),
-                          ],
-                        ),
-                      ),
+                  ? ErrorRetryView(
+                      error: _error!,
+                      contextLabel: '版块 ${widget.title} (fid=${widget.fid})',
+                      onRetry: () => _load(refresh: true),
                     )
                   : RefreshIndicator(
                       onRefresh: () => _load(refresh: true),
