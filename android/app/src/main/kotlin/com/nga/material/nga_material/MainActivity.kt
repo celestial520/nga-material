@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.nga.material/installer"
         private const val ICON_CHANNEL = "com.nga.material/app_icon"
         private val ICON_ALIASES = linkedMapOf(
+            "icon_n02" to ".AliasIconN02",
             "icon_03" to ".AliasIcon03",
             "icon_67" to ".AliasIcon67",
             "icon_69" to ".AliasIcon69",
@@ -52,22 +53,19 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun reconcileAliasOnUpgrade() {
-        val comp03 = ComponentName(this, "$packageName.AliasIcon03")
-        val state03 = packageManager.getComponentEnabledSetting(comp03)
-        if (state03 != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return
+        val compN02 = ComponentName(this, "$packageName.AliasIconN02")
+        val stateN02 = packageManager.getComponentEnabledSetting(compN02)
+        if (stateN02 != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return
 
-        val state69 = packageManager.getComponentEnabledSetting(
-            ComponentName(this, "$packageName.AliasIcon69")
-        )
-        if (state69 == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-            setAppIconById("icon_69")
-            return
-        }
-        val state67 = packageManager.getComponentEnabledSetting(
-            ComponentName(this, "$packageName.AliasIcon67")
-        )
-        if (state67 == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-            setAppIconById("icon_67")
+        for (id in listOf("icon_03", "icon_67", "icon_69")) {
+            val suffix = ICON_ALIASES[id] ?: continue
+            val state = packageManager.getComponentEnabledSetting(
+                ComponentName(this, "$packageName$suffix")
+            )
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                setAppIconById(id)
+                return
+            }
         }
     }
 
@@ -138,7 +136,7 @@ class MainActivity : FlutterActivity() {
                         packageManager.getComponentEnabledSetting(
                             ComponentName(this, "$packageName$suffix")
                         ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                    }?.key ?: "icon_03"
+                    }?.key ?: "icon_n02"
                     result.success(active)
                 }
                 "setAppIcon" -> {

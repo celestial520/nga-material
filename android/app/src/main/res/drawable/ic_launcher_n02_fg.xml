@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist rounded forum speech bubble (slate) -->
+    <path
+        android:pathData="M41.89,34.80L66.11,34.80Q75.03,34.80 75.03,43.71L75.03,58.11Q75.03,67.03 66.11,67.03L46.00,67.03L35.49,73.89L38.23,64.97Q32.97,62.46 32.97,56.74L32.97,43.71Q32.97,34.80 41.89,34.80Z"
+        android:strokeWidth="5.26"
+        android:strokeColor="#FF26303C"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Bold geometric crimson-red 'N' centered inside bubble -->
+    <path
+        android:pathData="M46.00,58.80L46.00,43.03L62.00,58.80L62.00,43.03"
+        android:strokeWidth="5.49"
+        android:strokeColor="#FFEB342E"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

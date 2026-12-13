@@ -1,7 +1,7 @@
 name: nga_material
 description: "A modern Material Design 3 third-party client for NGA forums (Phone & Tablet adaptive)."
 publish_to: 'none'
-version: 1.1.7+11
+version: 1.1.8+12
 
 environment:
   sdk: ^3.14.3
@@ -47,6 +47,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/default_forum_icon.png
+    - assets/images/icon_n02_preview.png
     - assets/images/icon_03_preview.png
     - assets/images/icon_67_preview.png
     - assets/images/icon_69_preview.png

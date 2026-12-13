@@ -392,7 +392,7 @@ class _AppIconSelector extends StatelessWidget {
                   children: [
                     Text('桌面图标样式', style: tt.bodyLarge),
                     Text(
-                      '默认 03 · 点击下方图标切换（桌面约数秒后刷新）',
+                      '默认 N02 · 点击下方图标切换（桌面约数秒后刷新）',
                       style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
@@ -401,20 +401,26 @@ class _AppIconSelector extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              for (var i = 0; i < AppIconStyle.values.length; i++) ...[
-                if (i > 0) const SizedBox(width: 8),
-                Expanded(
-                  child: _AppIconOptionCard(
-                    style: AppIconStyle.values[i],
-                    selected: current == AppIconStyle.values[i],
-                    onTap: () => onSelect(AppIconStyle.values[i]),
-                  ),
-                ),
+          for (var rowStart = 0; rowStart < AppIconStyle.values.length; rowStart += 2) ...[
+            if (rowStart > 0) const SizedBox(height: 10),
+            Row(
+              children: [
+                for (var col = 0; col < 2; col++) ...[
+                  if (col > 0) const SizedBox(width: 10),
+                  if (rowStart + col < AppIconStyle.values.length)
+                    Expanded(
+                      child: _AppIconOptionCard(
+                        style: AppIconStyle.values[rowStart + col],
+                        selected: current == AppIconStyle.values[rowStart + col],
+                        onTap: () => onSelect(AppIconStyle.values[rowStart + col]),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                ],
               ],
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
