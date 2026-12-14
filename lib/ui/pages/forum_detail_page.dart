@@ -13,6 +13,7 @@ import '../widgets/topic_list_tile.dart';
 import 'publish_page.dart';
 import 'search_page.dart';
 import 'topic_detail_page.dart';
+import 'topic_route_helper.dart';
 
 class ForumDetailPage extends ConsumerStatefulWidget {
   const ForumDetailPage({
@@ -269,7 +270,10 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                               } else {
                                 Navigator.of(context).push(
                                   MaterialPageRoute(
-                                    builder: (_) => TopicDetailPage(
+                                    builder: (_) => buildTopicPage(
+                                      mode: ref
+                                          .read(settingsProvider)
+                                          .threadReadMode,
                                       tid: topic.tid!,
                                       fid: topic.fid ?? widget.fid,
                                       subject: topic.subject,

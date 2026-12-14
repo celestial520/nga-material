@@ -14,6 +14,7 @@ import '../widgets/topic_action_sheet.dart';
 import '../widgets/topic_action_mixin.dart';
 import '../widgets/topic_list_tile.dart';
 import 'topic_detail_page.dart';
+import 'topic_route_helper.dart';
 
 class FavouritesHistoryPage extends ConsumerStatefulWidget {
   const FavouritesHistoryPage({super.key});
@@ -35,7 +36,12 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
     } else {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => TopicDetailPage(tid: tid, fid: fid, subject: subject),
+          builder: (_) => buildTopicPage(
+            mode: ref.read(settingsProvider).threadReadMode,
+            tid: tid,
+            fid: fid,
+            subject: subject,
+          ),
         ),
       );
     }
@@ -50,7 +56,8 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
     } else {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => TopicDetailPage(
+          builder: (_) => buildTopicPage(
+            mode: ref.read(settingsProvider).threadReadMode,
             tid: record.tid,
             fid: record.fid,
             subject: record.subject,
@@ -185,9 +192,15 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
     if (_scrollCtrl.position.extentAfter < 300) _loadMore();
   }
 
-  void _loadFolders() async {
-    final uid = ref.read(accountProvider).value?.activeUser?.uid ?? '';
-    if (uid.isEmpty) return;
+  Future<void> _loadFolders() async {
+    String uid = '';
+    try {
+      final account = await ref.read(accountProvider.future);
+      uid = account.activeUser?.uid ?? '';
+    } catch (_) {
+      uid = ref.read(accountProvider).value?.activeUser?.uid ?? '';
+    }
+    if (!mounted || uid.isEmpty) return;
     try {
       final folders = await ref
           .read(topicRepositoryProvider)

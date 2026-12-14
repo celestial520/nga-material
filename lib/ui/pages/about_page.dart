@@ -178,6 +178,27 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.route_outlined),
+                  title: const Text('更新下载线路'),
+                  subtitle: const Text('直连慢时可切换国内镜像加速'),
+                  trailing: DropdownButton<DownloadMirror>(
+                    value: ref.watch(
+                      settingsProvider.select((s) => s.downloadMirror),
+                    ),
+                    underline: const SizedBox.shrink(),
+                    onChanged: (mirror) {
+                      if (mirror != null) {
+                        ref.read(settingsProvider.notifier).setDownloadMirror(mirror);
+                      }
+                    },
+                    items: [
+                      for (final m in DownloadMirror.values)
+                        DropdownMenuItem(value: m, child: Text(m.label)),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.code_outlined),
                   title: const Text('GitHub 开源仓库'),
                   subtitle: const Text(kGithubRepoUrl),

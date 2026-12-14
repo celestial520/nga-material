@@ -55,12 +55,22 @@ class _PollCardState extends ConsumerState<PollCard> {
         .setBool(_prefKey(uid, tid), true);
   }
 
-  bool get _canVote =>
+  @override
+  void didUpdateWidget(covariant PollCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.vote != widget.vote || oldWidget.reply.tid != widget.reply.tid) {
+      _vote = widget.vote;
+      final user = ref.read(accountProvider).value?.activeUser;
+      _voted = _hasVoted(user?.uid ?? '', widget.reply.tid ?? 0);
+    }
+  }
+
+  bool _canVote(bool loggedIn) =>
       !_voted &&
       !_vote.done &&
       !_vote.isClosed &&
       _vote.type == 0 &&
-      ref.read(accountProvider).value?.activeUser != null;
+      loggedIn;
 
   void _toggleOption(VoteOption option) {
     if (_submitting) return;
@@ -100,10 +110,14 @@ class _PollCardState extends ConsumerState<PollCard> {
       final user = ref.read(accountProvider).value?.activeUser;
       await _markVoted(user?.uid ?? '', tid);
       if (!mounted) return;
-      // 乐观把所选选项票数各 +1。
+      // 乐观把所选选项票数各 +1，参与人数 +1。
+      final nextVoters = _vote.totalVoters + 1;
       final updated = [
         for (final o in _vote.options)
-          o.copyWith(votes: o.votes + (_selected.contains(o.id) ? 1 : 0)),
+          o.copyWith(
+            votes: o.votes + (_selected.contains(o.id) ? 1 : 0),
+            voterCount: nextVoters,
+          ),
       ];
       setState(() {
         _vote = VoteData(
@@ -131,7 +145,8 @@ class _PollCardState extends ConsumerState<PollCard> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final showControls = _canVote;
+    final loggedIn = ref.watch(accountProvider).value?.activeUser != null;
+    final showControls = _canVote(loggedIn);
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),

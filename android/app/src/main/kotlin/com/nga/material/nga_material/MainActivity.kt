@@ -252,7 +252,11 @@ class MainActivity : FlutterActivity() {
                             putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        startActivity(Intent.createChooser(intent, title))
+                        val chooser = Intent.createChooser(intent, title).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(chooser)
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("SHARE_FAILED", e.message, null)

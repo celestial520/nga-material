@@ -51,20 +51,6 @@ class _PublishPageState extends ConsumerState<PublishPage> {
     super.dispose();
   }
 
-  void _insertText(String snippet, {int? cursorBack}) {
-    final text = _contentCtrl.text;
-    final sel = _contentCtrl.selection;
-    final start = sel.start >= 0 ? sel.start : text.length;
-    final end = sel.end >= 0 ? sel.end : text.length;
-    final nextText = text.replaceRange(start, end, snippet);
-    final nextOffset =
-        start + snippet.length - (cursorBack ?? 0).clamp(0, snippet.length);
-    _contentCtrl.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: nextOffset),
-    );
-  }
-
   void _wrapTag(String openTag, String closeTag, {String placeholder = ''}) {
     _contentCtrl.value = wrapSelectionWithTag(
       _contentCtrl.value,
@@ -95,7 +81,10 @@ class _PublishPageState extends ConsumerState<PublishPage> {
         _attachmentsCheck.add(attCheck);
       }
       if (url != null && url.isNotEmpty) {
-        _insertText('\n[img]./$url[/img]\n');
+        _contentCtrl.value = insertSnippetAtCursor(
+          _contentCtrl.value,
+          '\n[img]./$url[/img]\n',
+        );
       }
       if (mounted) {
         ScaffoldMessenger.of(
@@ -118,39 +107,23 @@ class _PublishPageState extends ConsumerState<PublishPage> {
       context: context,
       builder: (ctx) => EmoticonPickerSheet(
         onSelected: (code) {
-          _insertText(code);
+          _contentCtrl.value = insertSnippetAtCursor(
+            _contentCtrl.value,
+            code,
+          );
           Navigator.of(ctx).pop();
         },
       ),
     );
   }
 
-  void _openCollapseDialog() {
-    final ctrl = TextEditingController();
-    showDialog<void>(
+  Future<void> _openCollapseDialog() async {
+    final title = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('插入折叠块'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '折叠块标题（留空则无标题）'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _wrapTag(buildCollapseOpenTag(ctrl.text), '[/collapse]');
-            },
-            child: const Text('确定'),
-          ),
-        ],
-      ),
-    ).whenComplete(ctrl.dispose);
+      builder: (_) => const _CollapseInputDialog(),
+    );
+    if (title == null || !mounted) return;
+    _wrapTag(buildCollapseOpenTag(title), '[/collapse]');
   }
 
   void _openColorPicker() {
@@ -195,59 +168,13 @@ class _PublishPageState extends ConsumerState<PublishPage> {
     );
   }
 
-  void _openLinkDialog() {
-    final urlCtrl = TextEditingController();
-    final labelCtrl = TextEditingController();
-    showDialog<void>(
+  Future<void> _openLinkDialog() async {
+    final snippet = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('插入超链接'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: urlCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: '链接地址 https://...'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: labelCtrl,
-              decoration: const InputDecoration(hintText: '显示文字（可选）'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final snippet = buildLinkBbCode(
-                urlCtrl.text,
-                label: labelCtrl.text,
-              );
-              if (snippet.isEmpty) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('请输入链接地址')),
-                );
-                return;
-              }
-              Navigator.of(ctx).pop();
-              _contentCtrl.value = insertSnippetAtCursor(
-                _contentCtrl.value,
-                snippet,
-              );
-            },
-            child: const Text('插入'),
-          ),
-        ],
-      ),
-    ).whenComplete(() {
-      urlCtrl.dispose();
-      labelCtrl.dispose();
-    });
+      builder: (_) => const _LinkInputDialog(),
+    );
+    if (snippet == null || !mounted) return;
+    _contentCtrl.value = insertSnippetAtCursor(_contentCtrl.value, snippet);
   }
 
   Future<void> _submit() async {
@@ -535,6 +462,110 @@ class _PublishPageState extends ConsumerState<PublishPage> {
                 _buildToolbar(),
               ],
             ),
+    );
+  }
+}
+
+/// 折叠块标题输入对话框：控制器随对话框生命周期释放。
+class _CollapseInputDialog extends StatefulWidget {
+  const _CollapseInputDialog();
+
+  @override
+  State<_CollapseInputDialog> createState() => _CollapseInputDialogState();
+}
+
+class _CollapseInputDialogState extends State<_CollapseInputDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('插入折叠块'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: const InputDecoration(hintText: '折叠块标题（留空则无标题）'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('确定'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 超链接输入对话框：校验地址非空后返回构造好的 UBB。
+class _LinkInputDialog extends StatefulWidget {
+  const _LinkInputDialog();
+
+  @override
+  State<_LinkInputDialog> createState() => _LinkInputDialogState();
+}
+
+class _LinkInputDialogState extends State<_LinkInputDialog> {
+  final _urlCtrl = TextEditingController();
+  final _labelCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    _labelCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('插入超链接'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _urlCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '链接地址 https://...'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _labelCtrl,
+            decoration: const InputDecoration(hintText: '显示文字（可选）'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final snippet = buildLinkBbCode(
+              _urlCtrl.text,
+              label: _labelCtrl.text,
+            );
+            if (snippet.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('请输入链接地址')),
+              );
+              return;
+            }
+            Navigator.of(context).pop(snippet);
+          },
+          child: const Text('插入'),
+        ),
+      ],
     );
   }
 }

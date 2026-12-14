@@ -69,7 +69,7 @@ String buildLinkBbCode(String url, {String label = ''}) {
 
 /// 构造折叠块开标签；标题为空时输出无标题折叠标签。
 String buildCollapseOpenTag(String title) {
-  final trimmed = title.trim();
-  if (trimmed.isEmpty) return '[collapse]';
-  return '[collapse=$trimmed]';
+  final sanitized = title.replaceAll(']', '').trim();
+  if (sanitized.isEmpty) return '[collapse]';
+  return '[collapse=$sanitized]';
 }

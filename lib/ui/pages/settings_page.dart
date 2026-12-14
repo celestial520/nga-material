@@ -264,23 +264,9 @@ class BlocklistSettingsPage extends ConsumerWidget {
     String title,
     Future<void> Function(String value) onAdd,
   ) async {
-    final ctrl = TextEditingController();
     final value = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(controller: ctrl, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('添加'),
-          ),
-        ],
-      ),
+      builder: (_) => _BlockItemInputDialog(title: title),
     );
     if (value != null && value.isNotEmpty) {
       await onAdd(value);
@@ -602,6 +588,44 @@ class _AppIconOptionCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 黑名单输入对话框：控制器随对话框生命周期释放。
+class _BlockItemInputDialog extends StatefulWidget {
+  const _BlockItemInputDialog({required this.title});
+
+  final String title;
+
+  @override
+  State<_BlockItemInputDialog> createState() => _BlockItemInputDialogState();
+}
+
+class _BlockItemInputDialogState extends State<_BlockItemInputDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(controller: _ctrl, autofocus: true),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('添加'),
+        ),
+      ],
     );
   }
 }

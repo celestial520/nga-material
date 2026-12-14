@@ -181,18 +181,31 @@ class VoteParser {
     if (data == null) return raw;
     final parts = raw.split('~');
     final voted = votedIds.toSet();
+    final updatedIds = <String>{};
     for (var i = 0; i + 1 < parts.length; i += 2) {
       final key = parts[i].trim();
       final statMatch = _statKeyRegex.firstMatch(key);
       if (statMatch == null || !voted.contains(statMatch.group(1))) continue;
+      final id = statMatch.group(1)!;
+      updatedIds.add(id);
       final nums = parts[i + 1].split(',');
       final votes = (int.tryParse(nums.isNotEmpty ? nums[0].trim() : '') ?? 0) + 1;
       if (nums.isEmpty) {
         parts[i + 1] = '$votes';
       } else {
         nums[0] = '$votes';
+        // 第三段为总参与人数，投票后同步 +1。
+        if (nums.length > 2) {
+          nums[2] = '${data.totalVoters + 1}';
+        }
         parts[i + 1] = nums.join(',');
       }
+    }
+    // 原本 0 票、没有 _<id> 统计段的选项：补一段票数与参与人数。
+    for (final id in voted) {
+      if (updatedIds.contains(id)) continue;
+      parts.add('_$id');
+      parts.add('1,0,${data.totalVoters + 1}');
     }
     return parts.join('~');
   }

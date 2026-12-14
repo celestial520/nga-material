@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/check_in.dart';
 import '../../core/layout.dart';
+import '../../data/models/user.dart';
 import '../../data/repositories/update_repository.dart';
 import '../../providers/app_providers.dart';
 import 'about_page.dart';
@@ -46,19 +47,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Future<void> _runStartupTasks() async {
     // 读取时先记录当前值，后续异步不得再用 context（可能已 dispose）。
     final settings = ref.read(settingsProvider);
-    final user = ref.read(accountProvider).value?.activeUser;
-
-    // 1) 已登录：刷新通知未读角标 + 自动签到，二者互不阻塞。
+    if (settings.autoCheckUpdate) {
+      _silentCheckUpdate();
+    }
+    CacheUser? user;
+    try {
+      final account = await ref.read(accountProvider.future);
+      user = account.activeUser;
+    } catch (_) {
+      user = ref.read(accountProvider).value?.activeUser;
+    }
+    if (!mounted) return;
     if (user != null) {
       _refreshUnread();
       if (settings.autoCheckIn) {
         _autoCheckIn(user.uid);
       }
-    }
-
-    // 2) 冷启动静默检查更新（网络异常 / 无新版本全部静默）。
-    if (settings.autoCheckUpdate) {
-      _silentCheckUpdate();
     }
   }
 
@@ -102,38 +106,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       if (!mounted) return;
       final result = await UpdateRepository().checkForUpdate(info.version);
       if (!mounted || !result.hasUpdate) return;
-      final release = result.latestRelease;
-      final confirmed = await showDialog<bool>(
+      await showDialog<void>(
         context: context,
-        builder: (_) => AlertDialog(
-          title: Text('发现新版本 ${release.tagName}'),
-          content: SingleChildScrollView(
-            child: Text(
-              [
-                '当前版本 v${result.currentVersion}，新版本 ${release.tagName}。',
-                if (release.body.trim().isNotEmpty) '',
-                release.body.trim(),
-              ].join('\n'),
-              maxLines: null,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('稍后再说'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('前往更新'),
-            ),
-          ],
+        barrierDismissible: false,
+        builder: (_) => InAppUpdateDialog(
+          currentVersion: result.currentVersion,
+          release: result.latestRelease,
         ),
       );
-      if (confirmed == true && mounted) {
-        await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const AboutPage()),
-        );
-      }
     } catch (_) {
       // 网络异常或检查失败：完全静默。
     }
@@ -147,7 +127,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     return IgnorePointer(
       ignoring: !active,
       child: AnimatedOpacity(
-        opacity: active ? 1.0 : 0.0,
+        opacity: active ? 1.0 : 0.92,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         child: AnimatedScale(

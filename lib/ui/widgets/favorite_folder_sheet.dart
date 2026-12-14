@@ -144,25 +144,25 @@ class _ManageFavoritesSheetState extends ConsumerState<_ManageFavoritesSheet> {
     widget.onChanged();
   }
 
-  Future<String?> _prompt(String title, {String initial = ''}) async {
-    final ctrl = TextEditingController(text: initial);
+  Future<String?> _prompt(String title, {String initial = ''}) {
     return showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(controller: ctrl, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('确定'),
-          ),
-        ],
-      ),
+      builder: (_) => _FolderNameDialog(title: title, initial: initial),
     );
+  }
+
+  /// 统一执行收藏夹写操作：失败时给出提示，成功时刷新列表并通知外部。
+  Future<void> _runFolderAction(Future<void> Function() action) async {
+    try {
+      await action();
+      if (mounted) await _refresh();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('操作失败：$e')),
+        );
+      }
+    }
   }
 
   @override
@@ -193,8 +193,9 @@ class _ManageFavoritesSheetState extends ConsumerState<_ManageFavoritesSheet> {
                     onPressed: () async {
                       final name = await _prompt('新建收藏夹名称');
                       if (name == null || name.isEmpty) return;
-                      await repo.createFavoriteFolder(name);
-                      if (mounted) await _refresh();
+                      await _runFolderAction(() async {
+                        await repo.createFavoriteFolder(name);
+                      });
                     },
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('新建'),
@@ -233,14 +234,13 @@ class _ManageFavoritesSheetState extends ConsumerState<_ManageFavoritesSheet> {
                             if (!folder.isDefault)
                               IconButton(
                                 tooltip: '设为默认',
-                                onPressed: () async {
+                                onPressed: () => _runFolderAction(() async {
                                   await repo.renameFavoriteFolder(
                                     folder.id,
                                     folder.name,
                                     isDefault: true,
                                   );
-                                  if (mounted) await _refresh();
-                                },
+                                }),
                                 icon: const Icon(Icons.star_border, size: 20),
                               ),
                             IconButton(
@@ -251,24 +251,51 @@ class _ManageFavoritesSheetState extends ConsumerState<_ManageFavoritesSheet> {
                                   initial: folder.name,
                                 );
                                 if (name == null || name.isEmpty) return;
-                                await repo.renameFavoriteFolder(
-                                  folder.id,
-                                  name,
-                                  isDefault: folder.isDefault,
-                                );
-                                if (mounted) await _refresh();
+                                await _runFolderAction(() async {
+                                  await repo.renameFavoriteFolder(
+                                    folder.id,
+                                    name,
+                                    isDefault: folder.isDefault,
+                                  );
+                                });
                               },
                               icon: const Icon(Icons.edit_outlined, size: 20),
                             ),
-                            IconButton(
-                              tooltip: '删除',
-                              onPressed: () async {
-                                if (folder.isDefault) return;
-                                await repo.deleteFavoriteFolder(folder.id);
-                                if (mounted) await _refresh();
-                              },
-                              icon: const Icon(Icons.delete_outline, size: 20),
-                            ),
+                            if (!folder.isDefault)
+                              IconButton(
+                                tooltip: '删除',
+                                onPressed: () async {
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('删除收藏夹'),
+                                      content: Text(
+                                        '确认删除「${folder.name}」吗？',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(false),
+                                          child: const Text('取消'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: () =>
+                                              Navigator.of(ctx).pop(true),
+                                          child: const Text('删除'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed != true) return;
+                                  await _runFolderAction(() async {
+                                    await repo.deleteFavoriteFolder(folder.id);
+                                  });
+                                },
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 20,
+                                ),
+                              ),
                           ],
                         ),
                       );
@@ -280,6 +307,51 @@ class _ManageFavoritesSheetState extends ConsumerState<_ManageFavoritesSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 收藏夹名称输入对话框：控制器随对话框生命周期释放。
+class _FolderNameDialog extends StatefulWidget {
+  const _FolderNameDialog({required this.title, this.initial = ''});
+
+  final String title;
+  final String initial;
+
+  @override
+  State<_FolderNameDialog> createState() => _FolderNameDialogState();
+}
+
+class _FolderNameDialogState extends State<_FolderNameDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(controller: _ctrl, autofocus: true),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: const Text('确定'),
+        ),
+      ],
     );
   }
 }

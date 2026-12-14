@@ -11,7 +11,7 @@ import '../widgets/error_retry_view.dart';
 import '../widgets/nga_html_view.dart';
 import '../widgets/topic_list_tile.dart';
 import 'photo_preview_page.dart';
-import 'topic_detail_page.dart';
+import 'topic_route_helper.dart';
 
 class UserProfilePage extends ConsumerStatefulWidget {
   const UserProfilePage({super.key, this.uid, this.username});
@@ -406,7 +406,8 @@ class _ProfileTopicListState extends ConsumerState<_ProfileTopicList>
               if (topic.tid == null) return;
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => TopicDetailPage(
+                  builder: (_) => buildTopicPage(
+                    mode: ref.read(settingsProvider).threadReadMode,
                     tid: topic.tid!,
                     fid: topic.fid,
                     subject: topic.subject,

@@ -40,7 +40,8 @@ class ThreadTreePage extends ConsumerStatefulWidget {
 class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
   final ScrollController _scrollCtrl = ScrollController();
   final Map<int, GlobalKey> _pidKeys = {};
-  final Map<int, Set<int>> _expandedRoots = {};
+  final Set<int> _expandedRoots = <int>{};
+  List<_TreeEntry> _entries = const [];
 
   bool _loading = true;
   bool _canceled = false;
@@ -165,6 +166,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
       ]);
       _loading = false;
       _built = true;
+      _rebuildEntries();
     });
   }
 
@@ -208,19 +210,16 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
     _flashHighlight(pid);
   }
 
-  void _toggleExpand(int rootPid) {
+  void _toggleExpand(int rootKey) {
     setState(() {
-      final set = _expandedRoots.putIfAbsent(rootPid, () => <int>{});
-      if (set.contains(rootPid)) {
-        set.remove(rootPid);
-      } else {
-        set.add(rootPid);
+      if (!_expandedRoots.remove(rootKey)) {
+        _expandedRoots.add(rootKey);
       }
+      _rebuildEntries();
     });
   }
 
-  bool _isExpanded(int rootPid) =>
-      _expandedRoots[rootPid]?.contains(rootPid) ?? false;
+  bool _isExpanded(int rootKey) => _expandedRoots.contains(rootKey);
 
   void _switchToList() {
     Navigator.of(context).pushReplacement(
@@ -265,7 +264,10 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
           IconButton(
             tooltip: _onlyAuthor ? '查看全部楼层' : '只看楼主',
             onPressed: _built
-                ? () => setState(() => _onlyAuthor = !_onlyAuthor)
+                ? () => setState(() {
+                      _onlyAuthor = !_onlyAuthor;
+                      _rebuildEntries();
+                    })
                 : null,
             icon: Icon(
               _onlyAuthor ? Icons.people_outline : Icons.person_outline,
@@ -294,9 +296,9 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
               child: ListView.builder(
                 controller: _scrollCtrl,
                 padding: const EdgeInsets.only(bottom: 80),
-                itemCount: _buildEntries().length,
+                itemCount: _entries.length,
                 itemBuilder: (context, index) =>
-                    _buildEntry(context, _buildEntries()[index], scheme),
+                    _buildEntry(context, _entries[index], scheme),
               ),
             ),
         ],
@@ -331,6 +333,10 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
     );
   }
 
+  void _rebuildEntries() {
+    _entries = _buildEntries();
+  }
+
   List<_TreeEntry> _buildEntries() {
     if (!_built) return const [];
     final tree = _tree;
@@ -360,6 +366,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
             kind: _EntryKind.more,
             reply: root.reply,
             hiddenCount: root.hiddenCount,
+            rootKey: rootKey,
           ),
         );
       }
@@ -380,11 +387,11 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
           scheme,
         );
       case _EntryKind.more:
-        final pid = entry.reply?.pid;
+        final key = entry.rootKey;
         return Padding(
           padding: const EdgeInsets.fromLTRB(28, 4, 16, 12),
           child: OutlinedButton.icon(
-            onPressed: pid != null ? () => _toggleExpand(pid) : null,
+            onPressed: key != null ? () => _toggleExpand(key) : null,
             icon: const Icon(Icons.expand_more, size: 18),
             label: Text('共 ${entry.hiddenCount} 条回复，点击展开'),
           ),
@@ -548,6 +555,7 @@ class _TreeEntry {
     this.parentPid,
     this.parentAuthor,
     this.hiddenCount = 0,
+    this.rootKey,
   });
 
   final _EntryKind kind;
@@ -555,4 +563,5 @@ class _TreeEntry {
   final int? parentPid;
   final int? parentAuthor;
   final int hiddenCount;
+  final int? rootKey;
 }

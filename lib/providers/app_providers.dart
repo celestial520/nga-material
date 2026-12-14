@@ -137,6 +137,14 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kLastCheckInByUid = 'settings_last_check_in_by_uid';
   static const _kThreadReadMode = 'settings_thread_read_mode';
 
+  /// 与 settings_page.dart 的 Slider 完全一致的缩放上下限。
+  static const double minFontScale = 0.85;
+  static const double maxFontScale = 1.45;
+  static const double minListFontScale = 0.85;
+  static const double maxListFontScale = 1.45;
+  static const double minLineHeight = 1.2;
+  static const double maxLineHeight = 1.9;
+
   static Map<String, String> _decodeStringMap(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
     try {
@@ -161,9 +169,18 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
           .values[presetIdx.clamp(0, AppColorPreset.values.length - 1)],
       baseUrlPreset: BaseUrlPreset.fromKey(prefs.getString(_kBaseUrl)),
       userAgentPreset: UserAgentPreset.fromKey(prefs.getString(_kUserAgent)),
-      fontScale: prefs.getDouble(_kFontScale) ?? 1.0,
-      listFontScale: prefs.getDouble(_kListFontScale) ?? 1.0,
-      lineHeight: prefs.getDouble(_kLineHeight) ?? 1.5,
+      fontScale: (prefs.getDouble(_kFontScale) ?? 1.0).clamp(
+        minFontScale,
+        maxFontScale,
+      ).toDouble(),
+      listFontScale: (prefs.getDouble(_kListFontScale) ?? 1.0).clamp(
+        minListFontScale,
+        maxListFontScale,
+      ).toDouble(),
+      lineHeight: (prefs.getDouble(_kLineHeight) ?? 1.5).clamp(
+        minLineHeight,
+        maxLineHeight,
+      ).toDouble(),
       blockUsers: prefs.getStringList(_kBlockUsers) ?? const [],
       blockWords: prefs.getStringList(_kBlockWords) ?? const [],
       followedUsers: _decodeStringMap(prefs.getString(_kFollowedUsers)),
@@ -238,13 +255,13 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   Future<void> setFontScale(double value) async {
-    final clamped = value.clamp(0.85, 1.5);
+    final clamped = value.clamp(minFontScale, maxFontScale);
     state = state.copyWith(fontScale: clamped);
     await ref.read(appStorageProvider).prefs.setDouble(_kFontScale, clamped);
   }
 
   Future<void> setListFontScale(double value) async {
-    final clamped = value.clamp(0.85, 1.5);
+    final clamped = value.clamp(minListFontScale, maxListFontScale);
     state = state.copyWith(listFontScale: clamped);
     await ref
         .read(appStorageProvider)
@@ -253,7 +270,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   Future<void> setLineHeight(double value) async {
-    final clamped = value.clamp(1.2, 2.0);
+    final clamped = value.clamp(minLineHeight, maxLineHeight);
     state = state.copyWith(lineHeight: clamped);
     await ref.read(appStorageProvider).prefs.setDouble(_kLineHeight, clamped);
   }
@@ -443,21 +460,23 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     var fontScale = state.fontScale;
     final fontScaleRaw = map['fontScale'];
     if (fontScaleRaw is num) {
-      fontScale = fontScaleRaw.toDouble().clamp(0.8, 1.8);
+      fontScale = fontScaleRaw.toDouble().clamp(minFontScale, maxFontScale);
       await prefs.setDouble(_kFontScale, fontScale);
     }
 
     var listFontScale = state.listFontScale;
     final listFontScaleRaw = map['listFontScale'];
     if (listFontScaleRaw is num) {
-      listFontScale = listFontScaleRaw.toDouble().clamp(0.8, 1.6);
+      listFontScale = listFontScaleRaw
+          .toDouble()
+          .clamp(minListFontScale, maxListFontScale);
       await prefs.setDouble(_kListFontScale, listFontScale);
     }
 
     var lineHeight = state.lineHeight;
     final lineHeightRaw = map['lineHeight'];
     if (lineHeightRaw is num) {
-      lineHeight = lineHeightRaw.toDouble().clamp(1.1, 2.2);
+      lineHeight = lineHeightRaw.toDouble().clamp(minLineHeight, maxLineHeight);
       await prefs.setDouble(_kLineHeight, lineHeight);
     }
 
@@ -473,6 +492,13 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     if (appIconStyleRaw is String) {
       appIconStyle = AppIconStyle.fromId(appIconStyleRaw);
       await prefs.setString(_kAppIconStyle, appIconStyle.id);
+      if (appIconStyle != state.appIconStyle) {
+        try {
+          await AppIconService.setAppIcon(appIconStyle);
+        } catch (_) {
+          // 单测环境无原生通道时静默跳过
+        }
+      }
     }
 
     var autoCheckIn = state.autoCheckIn;
@@ -522,25 +548,25 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     }
 
     var blockUsers = state.blockUsers;
-    if (map.containsKey('blockUsers')) {
+    if (map['blockUsers'] is List) {
       blockUsers = readStringList(map['blockUsers']);
       await prefs.setStringList(_kBlockUsers, blockUsers);
     }
 
     var blockWords = state.blockWords;
-    if (map.containsKey('blockWords')) {
+    if (map['blockWords'] is List) {
       blockWords = readStringList(map['blockWords']);
       await prefs.setStringList(_kBlockWords, blockWords);
     }
 
     var followedUsers = state.followedUsers;
-    if (map.containsKey('followedUsers')) {
+    if (map['followedUsers'] is Map) {
       followedUsers = readStringMap(map['followedUsers']);
       await prefs.setString(_kFollowedUsers, json.encode(followedUsers));
     }
 
     var userNotes = state.userNotes;
-    if (map.containsKey('userNotes')) {
+    if (map['userNotes'] is Map) {
       userNotes = readStringMap(map['userNotes']);
       await prefs.setString(_kUserNotes, json.encode(userNotes));
     }

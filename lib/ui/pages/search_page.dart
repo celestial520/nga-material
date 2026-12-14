@@ -12,6 +12,7 @@ import '../widgets/topic_action_mixin.dart';
 import '../widgets/topic_list_tile.dart';
 import 'forum_detail_page.dart';
 import 'topic_detail_page.dart';
+import 'topic_route_helper.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key, this.initialFid});
@@ -367,7 +368,10 @@ class _SearchPageState extends ConsumerState<SearchPage>
                             } else {
                               Navigator.of(context).push(
                                 MaterialPageRoute(
-                                  builder: (_) => TopicDetailPage(
+                                  builder: (_) => buildTopicPage(
+                                    mode: ref
+                                        .read(settingsProvider)
+                                        .threadReadMode,
                                     tid: topic.tid!,
                                     fid: topic.fid,
                                     subject: topic.subject,

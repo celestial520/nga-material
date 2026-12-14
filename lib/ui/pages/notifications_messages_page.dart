@@ -340,10 +340,12 @@ class _MessagesTabState extends ConsumerState<_MessagesTab>
           .getMessageList(page);
       if (!mounted) return;
       final existing = {for (final c in _items) c.mid};
-      final merged = <MessageConversation>[
-        ..._items,
-        ...data.conversations.where((c) => !existing.contains(c.mid)),
-      ];
+      final merged = page == 1
+          ? data.conversations
+          : <MessageConversation>[
+              ..._items,
+              ...data.conversations.where((c) => !existing.contains(c.mid)),
+            ];
       setState(() {
         _items = merged;
         _page = page;
@@ -360,34 +362,9 @@ class _MessagesTabState extends ConsumerState<_MessagesTab>
   }
 
   void _openNewMessage() {
-    final ctrl = TextEditingController();
     showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('写私信 · 输入收信人 UID'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: '对方 UID',
-            isDense: true,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final uid = ctrl.text.trim();
-              if (uid.isEmpty) return;
-              Navigator.of(ctx).pop(uid);
-            },
-            child: const Text('下一步'),
-          ),
-        ],
-      ),
+      builder: (_) => const _UidPromptDialog(),
     ).then((uid) {
       if (uid == null || !mounted) return;
       showDialog<bool>(
@@ -506,7 +483,7 @@ class _MessageDetailPageState extends ConsumerState<MessageDetailPage> {
   List<MessageDetailEntry> _entries = const [];
   int _page = 1;
   bool _hasMore = false;
-  bool _loading = true;
+  bool _loading = false;
   bool _sending = false;
   Object? _error;
 
@@ -715,6 +692,53 @@ class _MessageDetailPageState extends ConsumerState<MessageDetailPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 输入收信人 UID 的对话框：控制器随对话框生命周期正确释放。
+class _UidPromptDialog extends StatefulWidget {
+  const _UidPromptDialog();
+
+  @override
+  State<_UidPromptDialog> createState() => _UidPromptDialogState();
+}
+
+class _UidPromptDialogState extends State<_UidPromptDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('写私信 · 输入收信人 UID'),
+      content: TextField(
+        controller: _ctrl,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: '对方 UID',
+          isDense: true,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final uid = _ctrl.text.trim();
+            if (uid.isEmpty) return;
+            Navigator.of(context).pop(uid);
+          },
+          child: const Text('下一步'),
+        ),
+      ],
     );
   }
 }
