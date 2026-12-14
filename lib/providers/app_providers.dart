@@ -382,6 +382,199 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         .setString(_kAppIconStyle, style.id);
     return true;
   }
+
+  /// 导出所有非敏感配置。**绝不**导出 lastCheckInByUid 或任何账号信息。
+  Map<String, dynamic> exportSettingsMap() {
+    return {
+      'themeMode': state.themeMode.index,
+      'colorPreset': state.colorPreset.index,
+      'baseUrlPreset': state.baseUrlPreset.key,
+      'userAgentPreset': state.userAgentPreset.key,
+      'fontScale': state.fontScale,
+      'listFontScale': state.listFontScale,
+      'lineHeight': state.lineHeight,
+      'downloadMirror': state.downloadMirror.name,
+      'appIconStyle': state.appIconStyle.id,
+      'autoCheckIn': state.autoCheckIn,
+      'autoCheckUpdate': state.autoCheckUpdate,
+      'threadReadMode': state.threadReadMode.key,
+      'blockUsers': List<String>.of(state.blockUsers),
+      'blockWords': List<String>.of(state.blockWords),
+      'followedUsers': Map<String, String>.of(state.followedUsers),
+      'userNotes': Map<String, String>.of(state.userNotes),
+      'blockedTopics': state.blockedTopics.map((r) => r.toJson()).toList(),
+    };
+  }
+
+  /// 从备份配置恢复设置：字段缺失或类型不对时保留当前值，绝不抛异常。
+  Future<void> importSettingsMap(Map<String, dynamic> map) async {
+    final prefs = ref.read(appStorageProvider).prefs;
+
+    var themeMode = state.themeMode;
+    final themeModeRaw = map['themeMode'];
+    if (themeModeRaw is int) {
+      themeMode =
+          ThemeMode.values[themeModeRaw.clamp(0, ThemeMode.values.length - 1)];
+      await prefs.setInt(_kThemeMode, themeMode.index);
+    }
+
+    var colorPreset = state.colorPreset;
+    final colorPresetRaw = map['colorPreset'];
+    if (colorPresetRaw is int) {
+      colorPreset = AppColorPreset
+          .values[colorPresetRaw.clamp(0, AppColorPreset.values.length - 1)];
+      await prefs.setInt(_kColorPreset, colorPreset.index);
+    }
+
+    var baseUrlPreset = state.baseUrlPreset;
+    final baseUrlRaw = map['baseUrlPreset'];
+    if (baseUrlRaw is String) {
+      baseUrlPreset = BaseUrlPreset.fromKey(baseUrlRaw);
+      await prefs.setString(_kBaseUrl, baseUrlPreset.key);
+    }
+
+    var userAgentPreset = state.userAgentPreset;
+    final userAgentRaw = map['userAgentPreset'];
+    if (userAgentRaw is String) {
+      userAgentPreset = UserAgentPreset.fromKey(userAgentRaw);
+      await prefs.setString(_kUserAgent, userAgentPreset.key);
+    }
+
+    var fontScale = state.fontScale;
+    final fontScaleRaw = map['fontScale'];
+    if (fontScaleRaw is num) {
+      fontScale = fontScaleRaw.toDouble().clamp(0.8, 1.8);
+      await prefs.setDouble(_kFontScale, fontScale);
+    }
+
+    var listFontScale = state.listFontScale;
+    final listFontScaleRaw = map['listFontScale'];
+    if (listFontScaleRaw is num) {
+      listFontScale = listFontScaleRaw.toDouble().clamp(0.8, 1.6);
+      await prefs.setDouble(_kListFontScale, listFontScale);
+    }
+
+    var lineHeight = state.lineHeight;
+    final lineHeightRaw = map['lineHeight'];
+    if (lineHeightRaw is num) {
+      lineHeight = lineHeightRaw.toDouble().clamp(1.1, 2.2);
+      await prefs.setDouble(_kLineHeight, lineHeight);
+    }
+
+    var downloadMirror = state.downloadMirror;
+    final downloadMirrorRaw = map['downloadMirror'];
+    if (downloadMirrorRaw is String) {
+      downloadMirror = DownloadMirror.fromName(downloadMirrorRaw);
+      await prefs.setString(_kDownloadMirror, downloadMirror.name);
+    }
+
+    var appIconStyle = state.appIconStyle;
+    final appIconStyleRaw = map['appIconStyle'];
+    if (appIconStyleRaw is String) {
+      appIconStyle = AppIconStyle.fromId(appIconStyleRaw);
+      await prefs.setString(_kAppIconStyle, appIconStyle.id);
+    }
+
+    var autoCheckIn = state.autoCheckIn;
+    final autoCheckInRaw = map['autoCheckIn'];
+    if (autoCheckInRaw is bool) {
+      autoCheckIn = autoCheckInRaw;
+      await prefs.setBool(_kAutoCheckIn, autoCheckIn);
+    }
+
+    var autoCheckUpdate = state.autoCheckUpdate;
+    final autoCheckUpdateRaw = map['autoCheckUpdate'];
+    if (autoCheckUpdateRaw is bool) {
+      autoCheckUpdate = autoCheckUpdateRaw;
+      await prefs.setBool(_kAutoCheckUpdate, autoCheckUpdate);
+    }
+
+    var threadReadMode = state.threadReadMode;
+    final threadReadModeRaw = map['threadReadMode'];
+    if (threadReadModeRaw is String) {
+      threadReadMode = ThreadReadMode.fromKey(threadReadModeRaw);
+      await prefs.setString(_kThreadReadMode, threadReadMode.key);
+    }
+
+    List<String> readStringList(Object? raw) {
+      if (raw is! List) return const <String>[];
+      final result = <String>[];
+      final seen = <String>{};
+      for (final item in raw) {
+        if (item is! String) continue;
+        final trimmed = item.trim();
+        if (trimmed.isEmpty || seen.contains(trimmed)) continue;
+        seen.add(trimmed);
+        result.add(trimmed);
+      }
+      return result;
+    }
+
+    Map<String, String> readStringMap(Object? raw) {
+      if (raw is! Map) return const <String, String>{};
+      final result = <String, String>{};
+      for (final entry in raw.entries) {
+        final key = entry.key?.toString().trim() ?? '';
+        if (key.isEmpty) continue;
+        result[key] = entry.value?.toString() ?? '';
+      }
+      return result;
+    }
+
+    var blockUsers = state.blockUsers;
+    if (map.containsKey('blockUsers')) {
+      blockUsers = readStringList(map['blockUsers']);
+      await prefs.setStringList(_kBlockUsers, blockUsers);
+    }
+
+    var blockWords = state.blockWords;
+    if (map.containsKey('blockWords')) {
+      blockWords = readStringList(map['blockWords']);
+      await prefs.setStringList(_kBlockWords, blockWords);
+    }
+
+    var followedUsers = state.followedUsers;
+    if (map.containsKey('followedUsers')) {
+      followedUsers = readStringMap(map['followedUsers']);
+      await prefs.setString(_kFollowedUsers, json.encode(followedUsers));
+    }
+
+    var userNotes = state.userNotes;
+    if (map.containsKey('userNotes')) {
+      userNotes = readStringMap(map['userNotes']);
+      await prefs.setString(_kUserNotes, json.encode(userNotes));
+    }
+
+    var blockedTopics = state.blockedTopics;
+    final blockedTopicsRaw = map['blockedTopics'];
+    if (blockedTopicsRaw is List) {
+      blockedTopics = decodeBlockedTopicRules(json.encode(blockedTopicsRaw));
+      await prefs.setString(
+        _kBlockedTopics,
+        json.encode([for (final r in blockedTopics) r.toJson()]),
+      );
+    }
+
+    state = state.copyWith(
+      themeMode: themeMode,
+      colorPreset: colorPreset,
+      baseUrlPreset: baseUrlPreset,
+      userAgentPreset: userAgentPreset,
+      fontScale: fontScale,
+      listFontScale: listFontScale,
+      lineHeight: lineHeight,
+      downloadMirror: downloadMirror,
+      appIconStyle: appIconStyle,
+      autoCheckIn: autoCheckIn,
+      autoCheckUpdate: autoCheckUpdate,
+      threadReadMode: threadReadMode,
+      blockUsers: blockUsers,
+      blockWords: blockWords,
+      followedUsers: followedUsers,
+      userNotes: userNotes,
+      blockedTopics: blockedTopics,
+    );
+  }
 }
 
 final settingsProvider =

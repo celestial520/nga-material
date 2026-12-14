@@ -7,6 +7,7 @@ import '../../core/check_in.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/import_cookies_dialog.dart';
 import 'about_page.dart';
+import 'backup_restore_page.dart';
 import 'login_page.dart';
 import 'logs_page.dart';
 import 'photo_preview_page.dart';
@@ -195,6 +196,20 @@ class MinePage extends ConsumerWidget {
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => const BlocklistSettingsPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.backup_outlined),
+                  title: const Text('配置备份与恢复'),
+                  subtitle: const Text(
+                    '导出或导入收藏版块、屏蔽规则、用户备注与阅读设置',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const BackupRestorePage(),
                     ),
                   ),
                 ),

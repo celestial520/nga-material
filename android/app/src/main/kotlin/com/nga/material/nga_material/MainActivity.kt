@@ -228,6 +228,36 @@ class MainActivity : FlutterActivity() {
                         result.error("SHARE_FAILED", e.message, null)
                     }
                 }
+                "shareFile" -> {
+                    val filePath = call.argument<String>("path")
+                    val mimeType = call.argument<String>("mimeType") ?: "application/json"
+                    val title = call.argument<String>("title") ?: "分享配置文件"
+                    if (filePath.isNullOrBlank()) {
+                        result.error("INVALID_PATH", "文件路径为空", null)
+                        return@setMethodCallHandler
+                    }
+                    val file = File(filePath)
+                    if (!file.exists()) {
+                        result.error("FILE_NOT_FOUND", "文件不存在", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val uri = FileProvider.getUriForFile(
+                            this,
+                            "$packageName.fileprovider",
+                            file
+                        )
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = mimeType
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(intent, title))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SHARE_FAILED", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
