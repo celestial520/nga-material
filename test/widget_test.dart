@@ -11,6 +11,7 @@ import 'package:nga_material/core/app_logger.dart';
 import 'package:nga_material/core/code_utils.dart' as code_utils;
 import 'package:nga_material/core/layout.dart';
 import 'package:nga_material/core/name_utils.dart';
+import 'package:nga_material/core/search_paging.dart';
 import 'package:nga_material/core/share_card_metrics.dart';
 import 'package:nga_material/core/nga_crypt.dart';
 import 'package:nga_material/core/nga_domains.dart';
@@ -162,6 +163,79 @@ void main() {
         ),
         isFalse,
       );
+    });
+  });
+
+  group('Search result pagination', () {
+    test('appends the next page after de-duplicating by tid', () {
+      final merged = mergeSearchPage(
+        current: const [Topic(tid: 1), Topic(tid: 2)],
+        incoming: const [Topic(tid: 2), Topic(tid: 3)],
+        nextPage: 2,
+        maxPage: 5,
+      );
+      expect(merged.topics.map((t) => t.tid), [1, 2, 3]);
+      expect(merged.added, 1);
+      expect(merged.hasMore, isTrue);
+    });
+
+    test('stops at the last page even when new rows were appended', () {
+      final merged = mergeSearchPage(
+        current: const [Topic(tid: 1)],
+        incoming: const [Topic(tid: 2), Topic(tid: 3)],
+        nextPage: 3,
+        maxPage: 3,
+      );
+      expect(merged.topics.length, 3);
+      expect(merged.added, 2);
+      expect(merged.hasMore, isFalse);
+    });
+
+    test('stops when the page is empty', () {
+      final merged = mergeSearchPage(
+        current: const [Topic(tid: 1)],
+        incoming: const [],
+        nextPage: 2,
+        maxPage: 0,
+      );
+      expect(merged.topics.length, 1);
+      expect(merged.added, 0);
+      expect(merged.hasMore, isFalse);
+    });
+
+    test('stops when every row was already loaded', () {
+      final merged = mergeSearchPage(
+        current: const [Topic(tid: 1), Topic(tid: 2)],
+        incoming: const [Topic(tid: 1), Topic(tid: 2)],
+        nextPage: 2,
+        maxPage: 9,
+      );
+      expect(merged.topics.map((t) => t.tid), [1, 2]);
+      expect(merged.added, 0);
+      expect(merged.hasMore, isFalse);
+    });
+
+    test('keeps paging when maxPage is unknown', () {
+      final merged = mergeSearchPage(
+        current: const [Topic(tid: 1)],
+        incoming: const [Topic(tid: 2)],
+        nextPage: 2,
+        maxPage: 0,
+      );
+      expect(merged.added, 1);
+      expect(merged.hasMore, isTrue);
+    });
+
+    test('keeps rows without tid because they cannot be de-duplicated', () {
+      final merged = mergeSearchPage(
+        current: const [],
+        incoming: const [Topic(subject: 'no tid row')],
+        nextPage: 1,
+        maxPage: 0,
+      );
+      expect(merged.topics.length, 1);
+      expect(merged.added, 1);
+      expect(merged.hasMore, isTrue);
     });
   });
 
@@ -352,7 +426,7 @@ void main() {
     );
 
     testWidgets(
-      'top-aligns both target floor on quote jump and source floor on jump-back',
+      'top-aligns with 10% headroom on quote jump and jump-back',
       (tester) async {
         final db = await databaseFactoryMemory.openDatabase('center_jump_test.db');
         addTearDown(() => db.close());
@@ -416,10 +490,11 @@ void main() {
                   .first,
             )
             .dy;
-        expect(
-          tester.getTopLeft(targetFloor).dy - targetViewportTop,
-          inInclusiveRange(-2, 60),
-        );
+        // v1.1.14: alignment 0.1，目标楼层距视口顶部保留约 10% 余量
+        final targetGap =
+            tester.getTopLeft(targetFloor).dy - targetViewportTop;
+        expect(targetGap, greaterThanOrEqualTo(0));
+        expect(targetGap, lessThan(422 * 0.1 + 60));
         // 不再垂直居中：卡片中心必须明显高于屏幕中线
         expect(tester.getCenter(targetFloor).dy, lessThan(422 - 80));
 
@@ -444,10 +519,10 @@ void main() {
                   .first,
             )
             .dy;
-        expect(
-          tester.getTopLeft(sourceFloor).dy - sourceViewportTop,
-          inInclusiveRange(-2, 60),
-        );
+        final sourceGap =
+            tester.getTopLeft(sourceFloor).dy - sourceViewportTop;
+        expect(sourceGap, greaterThanOrEqualTo(0));
+        expect(sourceGap, lessThan(422 * 0.1 + 60));
         expect(tester.getCenter(sourceFloor).dy, lessThan(422 - 80));
       },
     );

@@ -6,11 +6,9 @@ import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
 import '../../providers/app_providers.dart';
-import '../widgets/block_topic_sheet.dart';
 import '../widgets/blocked_topic_tile.dart';
 import '../widgets/error_retry_view.dart';
-import '../widgets/save_topic_dialog.dart';
-import '../widgets/topic_action_sheet.dart';
+import '../widgets/topic_action_mixin.dart';
 import '../widgets/topic_list_tile.dart';
 import 'publish_page.dart';
 import 'search_page.dart';
@@ -32,7 +30,8 @@ class ForumDetailPage extends ConsumerStatefulWidget {
   ConsumerState<ForumDetailPage> createState() => _ForumDetailPageState();
 }
 
-class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
+class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
+    with TopicActionMixin<ForumDetailPage> {
   final List<Topic> _topics = [];
   List<Forum> _subForums = [];
   int _page = 1;
@@ -68,77 +67,9 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
     }
   }
 
-  Future<void> _showTopicActions(Topic topic) async {
-    final action = await showTopicActionSheet(context, topic);
-    if (!mounted || action == null) return;
-    switch (action) {
-      case TopicAction.favourite:
-        await _favouriteTopic(topic);
-      case TopicAction.saveOffline:
-        await _saveTopicOffline(topic);
-      case TopicAction.block:
-        await _blockTopic(topic);
-    }
-  }
-
-  Future<void> _favouriteTopic(Topic topic) async {
-    final tid = topic.tid;
-    if (tid == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final message =
-          await ref.read(topicRepositoryProvider).addFavouriteTopic(tid);
-      if (!mounted) return;
-      final text = message?.trim() ?? '';
-      final failed = text.contains('错误') || text.contains('失败');
-      messenger.showSnackBar(
-        SnackBar(content: Text(failed ? '收藏失败：$text' : '已加入收藏')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('收藏失败：$e')));
-    }
-  }
-
-  Future<void> _saveTopicOffline(Topic topic) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await showSaveTopicDialog(
-      context: context,
-      topic: topic,
-      repository: ref.read(topicRepositoryProvider),
-      store: ref.read(savedTopicStoreProvider),
-    );
-    if (!mounted || result == null) return;
-    if (result.cancelled) {
-      messenger.showSnackBar(const SnackBar(content: Text('已取消保存')));
-      return;
-    }
-    if (result.error != null) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('保存失败：${result.error}')),
-      );
-      return;
-    }
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          result.capped
-              ? '已保存前 ${result.savedPages} 页（单次上限 50 页）'
-              : '整帖已保存到离线列表（共 ${result.savedPages} 页）',
-        ),
-      ),
-    );
-  }
-
-  Future<void> _blockTopic(Topic topic) async {
-    final rule = await showBlockTopicSheet(context, topic);
-    if (!mounted || rule == null) return;
-    await ref.read(settingsProvider.notifier).addBlockedTopic(rule);
-    if (!mounted) return;
+  @override
+  void onTopicBlocked(BlockedTopicRule rule) {
     setState(() => _expandedBlocked.remove(rule.tid));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已${rule.mode.label}该主题')),
-    );
   }
 
   Future<void> _load({required bool refresh}) async {
@@ -318,7 +249,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
                             );
                           }
                           return TopicListTile(
-                            onLongPress: () => _showTopicActions(topic),
+                            onLongPress: () => showTopicActions(topic),
                             topic: topic,
                             isSelected: selected,
                             isVisited:
