@@ -205,7 +205,7 @@ class _ProfileHeader extends StatelessWidget {
       radius: 30,
       backgroundColor: scheme.primaryContainer,
       backgroundImage: canPreview
-          ? ResizeImage(CachedNetworkImageProvider(avatarUrl!), width: 120)
+          ? ResizeImage(CachedNetworkImageProvider(avatarUrl), width: 120)
           : null,
       child: canPreview
           ? null
@@ -218,7 +218,7 @@ class _ProfileHeader extends StatelessWidget {
       avatar = GestureDetector(
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(
-            builder: (_) => PhotoPreviewPage(imageUrl: avatarUrl!),
+            builder: (_) => PhotoPreviewPage(imageUrl: avatarUrl),
           ),
         ),
         child: avatar,
@@ -388,7 +388,7 @@ class _ProfileTopicListState extends ConsumerState<_ProfileTopicList>
       onRefresh: () => _load(refresh: true),
       child: ListView.builder(
         controller: _ctrl,
-        cacheExtent: 800,
+        scrollCacheExtent: 800,
         padding: const EdgeInsets.only(top: 4, bottom: 24),
         itemCount: visible.length + (_loadingMore ? 1 : 0),
         itemBuilder: (context, index) {

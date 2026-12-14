@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -238,7 +237,7 @@ class _ShareCardPageState extends State<ShareCardPage> {
           ),
         )
         ..add(const SizedBox(height: 12))
-        ..add(const Container(height: 1, color: _hairlineColor))
+        ..add(Container(height: 1, color: _hairlineColor))
         ..add(const SizedBox(height: 16));
     }
 
@@ -248,7 +247,7 @@ class _ShareCardPageState extends State<ShareCardPage> {
         if (i > 0) {
           children
             ..add(const SizedBox(height: 14))
-            ..add(const Container(height: 0.8, color: _hairlineColor))
+            ..add(Container(height: 0.8, color: _hairlineColor))
             ..add(const SizedBox(height: 14));
         }
         children
