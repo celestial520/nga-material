@@ -79,9 +79,26 @@ jobs:
         run: |
           EXPECTED="31:DC:CC:4D:DB:40:97:3C:02:C5:84:8E:74:8D:9D:C1:D9:26:03:B4:0A:AD:80:BE:17:FA:AD:7A:73:44:6F:92"
           APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
-          ACTUAL=$(keytool -printcert -jarfile "$APK_PATH" | grep -oE 'SHA256: ([0-9A-F]{2}:){31}[0-9A-F]{2}' | head -n 1 | awk '{print $2}')
+
+          # v1 签名（META-INF/*.RSA）存在时 keytool 可直接读取；
+          # AGP 8 默认只启用 v2/v3，此时改用 apksigner 读取证书摘要。
+          ACTUAL=$(keytool -printcert -jarfile "$APK_PATH" 2>/dev/null \
+            | grep -oE 'SHA256: ([0-9A-F]{2}:){31}[0-9A-F]{2}' \
+            | head -n 1 | awk '{print $2}' || true)
+
+          if [ -z "$ACTUAL" ]; then
+            SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
+            if [ -n "$APKSIGNER" ]; then
+              ACTUAL=$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>/dev/null \
+                | grep -m1 'SHA-256 digest' \
+                | awk -F': ' '{print $NF}' | tr -d ':' | tr 'a-f' 'A-F' || true)
+              EXPECTED=$(printf '%s' "$EXPECTED" | tr -d ':')
+            fi
+          fi
+
           echo "APK SHA-256: $ACTUAL"
-          if [ "$ACTUAL" != "$EXPECTED" ]; then
+          if [ -z "$ACTUAL" ] || [ "$ACTUAL" != "$EXPECTED" ]; then
             echo "::error::APK signing fingerprint mismatch! Expected $EXPECTED, got $ACTUAL"
             exit 1
           fi
