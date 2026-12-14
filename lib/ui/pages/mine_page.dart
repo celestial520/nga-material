@@ -8,6 +8,7 @@ import '../widgets/import_cookies_dialog.dart';
 import 'about_page.dart';
 import 'login_page.dart';
 import 'logs_page.dart';
+import 'photo_preview_page.dart';
 import 'settings_page.dart';
 import 'user_profile_page.dart';
 
@@ -43,22 +44,10 @@ class MinePage extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  CircleAvatar(
-                    radius: 28,
-                    backgroundColor: scheme.primaryContainer,
-                    backgroundImage: avatarUrl != null &&
-                            avatarUrl.startsWith('http')
-                        ? CachedNetworkImageProvider(avatarUrl)
-                        : null,
-                    child: avatarUrl == null || !avatarUrl.startsWith('http')
-                        ? Icon(
-                            activeUser == null
-                                ? Icons.person_outline
-                                : Icons.person,
-                            color: scheme.onPrimaryContainer,
-                            size: 30,
-                          )
-                        : null,
+                  _MineAvatar(
+                    avatarUrl: avatarUrl,
+                    isLoggedIn: activeUser != null,
+                    scheme: scheme,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -309,6 +298,46 @@ class FollowedAndNotesPage extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MineAvatar extends StatelessWidget {
+  const _MineAvatar({
+    required this.avatarUrl,
+    required this.isLoggedIn,
+    required this.scheme,
+  });
+
+  final String? avatarUrl;
+  final bool isLoggedIn;
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final canPreview = avatarUrl != null && avatarUrl!.startsWith('http');
+    final avatar = CircleAvatar(
+      radius: 28,
+      backgroundColor: scheme.primaryContainer,
+      backgroundImage: canPreview
+          ? ResizeImage(CachedNetworkImageProvider(avatarUrl!), width: 120)
+          : null,
+      child: canPreview
+          ? null
+          : Icon(
+              isLoggedIn ? Icons.person : Icons.person_outline,
+              color: scheme.onPrimaryContainer,
+              size: 30,
+            ),
+    );
+    if (!canPreview) return avatar;
+    return GestureDetector(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PhotoPreviewPage(imageUrl: avatarUrl!),
+        ),
+      ),
+      child: avatar,
     );
   }
 }

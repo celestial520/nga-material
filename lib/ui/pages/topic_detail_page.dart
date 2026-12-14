@@ -17,6 +17,7 @@ import '../widgets/reply_card.dart';
 import '../widgets/send_message_dialog.dart';
 import 'forum_detail_page.dart';
 import 'publish_page.dart';
+import 'share_card_page.dart';
 import 'user_profile_page.dart';
 
 typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
@@ -71,6 +72,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   int? _highlightedPid;
   Timer? _highlightTimer;
+  Timer? _centerPidThrottle;
 
   @override
   void initState() {
@@ -84,6 +86,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   void dispose() {
     _scrollCtrl.removeListener(_onScroll);
     _highlightTimer?.cancel();
+    _centerPidThrottle?.cancel();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -104,21 +107,33 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         setState(() => _currentPage = _loadedStartPage);
       }
     } else {
-      final centerPid = _findCenterVisiblePid();
-      final visiblePage = centerPid != null ? _pidPageMap[centerPid] : null;
-      if (visiblePage != null && visiblePage != _currentPage) {
-        setState(() => _currentPage = visiblePage);
-      }
+      _scheduleCenterPidUpdate();
     }
 
+    // 底部自动加载保持逐帧实时判断，只有「当前页码」的定位被节流。
     if (!_loading &&
         !_loadingMore &&
         _loadMoreError == null &&
         _loadedEndPage < _maxPage &&
         pos.pixels > 40 &&
-        pos.extentAfter < 450) {
+        pos.extentAfter < 600) {
       _loadNextPage();
     }
+  }
+
+  /// 滚动时每帧遍历 `_replyKeys` 做 `localToGlobal` 代价太高，
+  /// 页码跟随最多每 120ms 计算一次（肉眼无感，掉帧明显减少）。
+  void _scheduleCenterPidUpdate() {
+    if (_centerPidThrottle != null) return;
+    _centerPidThrottle = Timer(const Duration(milliseconds: 120), () {
+      _centerPidThrottle = null;
+      if (!mounted || !_scrollCtrl.hasClients || _data == null) return;
+      final centerPid = _findCenterVisiblePid();
+      final visiblePage = centerPid != null ? _pidPageMap[centerPid] : null;
+      if (visiblePage != null && visiblePage != _currentPage) {
+        setState(() => _currentPage = visiblePage);
+      }
+    });
   }
 
   void _rebuildMergedCaches() {
@@ -603,6 +618,95 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
   }
 
+  ShareCardEntry _cardEntry(Reply reply, Map<int, String> quoteCache) {
+    final user = _mergedUsers['${reply.authorId}'];
+    final name = getShowName(user?.username ?? '${reply.authorId ?? ''}');
+    final ts = reply.postDateTimestamp;
+    final timeText = ts != null && ts > 0
+        ? code_utils.formatPostDate(ts * 1000)
+        : (reply.postDate ?? '');
+    return ShareCardEntry(
+      author: name,
+      lou: reply.lou ?? 0,
+      timeText: timeText,
+      content: reply.content,
+      authorId: reply.authorId,
+      tid: reply.tid ?? widget.tid,
+      pid: reply.pid,
+      postDateTimestamp: ts,
+      quoteBodyByPid: quoteCache,
+    );
+  }
+
+  Future<void> _pushShareCard(String subject, List<Reply> replies) async {
+    if (!mounted || replies.isEmpty) return;
+    final quoteCache = NgaContentParser.buildQuoteBodyCache([
+      for (final r in replies) (pid: r.pid, content: r.content),
+    ]);
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ShareCardPage(
+          subject: subject,
+          entries: [
+            for (final r in replies) _cardEntry(r, quoteCache),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openShareCard(Reply reply) async {
+    final replies = _filteredReplies();
+    var index = -1;
+    for (var i = 0; i < replies.length; i++) {
+      final same = reply.pid != null
+          ? replies[i].pid == reply.pid
+          : identical(replies[i], reply);
+      if (same) {
+        index = i;
+        break;
+      }
+    }
+    final subject = code_utils.unescapeHtml(
+      _data?.topic.subject ?? widget.subject ?? '',
+    );
+    if (index <= 0) {
+      await _pushShareCard(subject, [reply]);
+      return;
+    }
+    if (!mounted) return;
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.crop_portrait),
+              title: const Text('仅生成当前楼层'),
+              subtitle: Text('#${reply.lou ?? index} 单层卡片'),
+              onTap: () => Navigator.of(ctx).pop(1),
+            ),
+            ListTile(
+              leading: const Icon(Icons.article_outlined),
+              title: Text('生成前 ${index + 1} 层'),
+              subtitle: Text('#0 至 #${reply.lou ?? index}（含主楼）'),
+              onTap: () => Navigator.of(ctx).pop(index + 1),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null) return;
+    if (choice == 1) {
+      await _pushShareCard(subject, [reply]);
+    } else {
+      await _pushShareCard(subject, replies.sublist(0, index + 1));
+    }
+  }
+
   void _showPagePicker() {
     var target = _currentPage.toDouble();
     showDialog<void>(
@@ -769,6 +873,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _toggleOnlyAuthor(opId);
       case 'fav':
         _toggleFavourite();
+      case 'card':
+        final replies = _filteredReplies();
+        if (replies.isNotEmpty) _openShareCard(replies.first);
       case 'top':
         _jumpToTopOfThread();
       case 'jump_page':
@@ -844,6 +951,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 value: 'fav',
                 child: Text(_isFavourited ? '取消收藏' : '收藏帖子'),
               ),
+              const PopupMenuItem(value: 'card', child: Text('生成主楼卡片')),
               const PopupMenuItem(value: 'top', child: Text('回到第 1 页主楼')),
               if (_maxPage > 1)
                 const PopupMenuItem(value: 'jump_page', child: Text('跳转页码')),
@@ -867,6 +975,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               onRefresh: () => _loadPage(_currentPage),
               child: ListView.builder(
                 controller: _scrollCtrl,
+                cacheExtent: 1200,
                 padding: const EdgeInsets.only(bottom: 100),
                 itemCount: replies.length + 2,
                 itemBuilder: (context, index) {
@@ -1045,6 +1154,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                             _onlyAuthorId != null &&
                             _onlyAuthorId == reply.authorId,
                         onReply: () => _openReplyComposer(quoteReply: reply),
+                        onGenerateCard: () => _openShareCard(reply),
                         onLike: () => _react(reply, true),
                         onDislike: () => _react(reply, false),
                         onTapLink: (url) => _handleLink(url, sourcePid: reply.pid),

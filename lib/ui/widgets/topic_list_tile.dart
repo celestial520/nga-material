@@ -156,14 +156,14 @@ class TopicListTile extends ConsumerWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: scheme.tertiaryContainer.withValues(alpha: 0.6),
+                          color: scheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           topic.parent!.name!,
                           style: textTheme.labelSmall?.copyWith(
                             fontSize: 11 * listScale.clamp(0.9, 1.25),
-                            color: scheme.onTertiaryContainer,
+                            color: scheme.onSurfaceVariant,
                           ),
                         ),
                       ),

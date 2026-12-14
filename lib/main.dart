@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
+import 'package:flutter/painting.dart' show PaintingBinding;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,10 @@ import 'ui/pages/home_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 图片解码缓存上调：帖子详情一屏内常有大量头像/表情/正文图，
+  // 默认 1000 张 / 100MB 在长贴滚动时容易反复解码重绘。
+  PaintingBinding.instance.imageCache.maximumSize = 500;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 150 << 20; // 150 MB
   time_ago.setLocaleMessages('zh', time_ago.ZhCnMessages());
   time_ago.setLocaleMessages('zh_cn', time_ago.ZhCnMessages());
   final storage = await AppStorage.ensureInitialized();

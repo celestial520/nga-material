@@ -11,6 +11,7 @@ import 'package:nga_material/core/app_logger.dart';
 import 'package:nga_material/core/code_utils.dart' as code_utils;
 import 'package:nga_material/core/layout.dart';
 import 'package:nga_material/core/name_utils.dart';
+import 'package:nga_material/core/share_card_metrics.dart';
 import 'package:nga_material/core/nga_crypt.dart';
 import 'package:nga_material/core/nga_domains.dart';
 import 'package:nga_material/core/theme.dart';
@@ -27,6 +28,7 @@ import 'package:nga_material/data/repositories/forum_repository.dart';
 import 'package:nga_material/data/repositories/topic_repository.dart';
 import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
+import 'package:nga_material/parser/nga_html_cache.dart';
 import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/about_page.dart';
 import 'package:nga_material/ui/pages/forums_page.dart';
@@ -1243,6 +1245,102 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
         ),
       );
       expect(requests, 1);
+    });
+  });
+
+  group('NGA render cache & share card export (v1.1.11)', () {
+    test('NgaHtmlCache caches hits and builds deterministic distinct keys', () {
+      final cache = NgaHtmlCache(capacity: 3);
+      var builds = 0;
+      String create() {
+        builds++;
+        return '<p>html-$builds</p>';
+      }
+
+      const baseUrl = 'https://bbs.nga.cn/';
+      final key = NgaHtmlCache.buildKey(
+        isComment: false,
+        baseUrl: baseUrl,
+        authorId: 1,
+        tid: 2,
+        pid: 3,
+        postDateTimestamp: 4,
+        quoteBodyByPid: {10: 'aaa', 11: 'bb'},
+        content: '正文',
+      );
+      expect(cache.fetch(key, create), '<p>html-1</p>');
+      expect(cache.fetch(key, create), '<p>html-1</p>');
+      expect(builds, 1, reason: '第二次命中缓存，不应再次解析');
+      expect(cache.length, 1);
+
+      final otherQuote = NgaHtmlCache.buildKey(
+        isComment: false,
+        baseUrl: baseUrl,
+        authorId: 1,
+        tid: 2,
+        pid: 3,
+        postDateTimestamp: 4,
+        quoteBodyByPid: {10: 'aaa', 11: 'bbbb'},
+        content: '正文',
+      );
+      expect(otherQuote, isNot(key), reason: '引用块变化必须换 key，否则串内容');
+
+      final reordered = NgaHtmlCache.buildKey(
+        isComment: false,
+        baseUrl: baseUrl,
+        authorId: 1,
+        tid: 2,
+        pid: 3,
+        postDateTimestamp: 4,
+        quoteBodyByPid: {11: 'bb', 10: 'aaa'},
+        content: '正文',
+      );
+      expect(reordered, key, reason: 'Map 插入顺序不应影响缓存键');
+
+      final commentKey = NgaHtmlCache.buildKey(
+        isComment: true,
+        baseUrl: baseUrl,
+        authorId: 1,
+        tid: 2,
+        pid: 3,
+        postDateTimestamp: 4,
+        content: '正文',
+      );
+      expect(commentKey, isNot(key), reason: '贴条与楼层不共用缓存');
+
+      expect(NgaHtmlCache.quoteKey(null), '');
+      expect(NgaHtmlCache.quoteKey(const {}), '');
+      expect(NgaHtmlCache.quoteKey({5: 'abcdef'}), '5:6');
+    });
+
+    test('NgaHtmlCache evicts the least recently used entry', () {
+      final cache = NgaHtmlCache(capacity: 2);
+      cache.put('a', 'A');
+      cache.put('b', 'B');
+      expect(cache.get('a'), 'A');
+      cache.put('c', 'C');
+      expect(cache.length, 2);
+      expect(cache.get('a'), 'A');
+      expect(cache.get('b'), isNull, reason: 'b 是最久未使用项，应被淘汰');
+      expect(cache.get('c'), 'C');
+
+      expect(cache.put('a', 'A2'), 'A2');
+      expect(cache.get('a'), 'A2');
+      expect(cache.length, 2);
+
+      cache.clear();
+      expect(cache.length, 0);
+    });
+
+    test('shareCardPixelRatio keeps 3x on short cards and clamps long ones', () {
+      expect(shareCardPixelRatio(1200), 3.0);
+      expect(shareCardPixelRatio(2400), 3.0);
+      expect(shareCardPixelRatio(2401), 2.0);
+      expect(shareCardPixelRatio(4500), 2.0);
+      expect(shareCardPixelRatio(4501), closeTo(8000 / 4501, 1e-9));
+      expect(shareCardPixelRatio(6000), closeTo(8000 / 6000, 1e-9));
+      // 超长图不允许低于 1.0，否则文字会糊到不可读
+      expect(shareCardPixelRatio(20000), 1.0);
     });
   });
 }

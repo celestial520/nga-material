@@ -197,6 +197,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
                       onRefresh: () => _load(refresh: true),
                       child: ListView.builder(
                         controller: _scrollCtrl,
+                        cacheExtent: 800,
                         padding: const EdgeInsets.only(top: 4, bottom: 84),
                         itemCount:
                             visibleTopics.length + (_loadingMore ? 1 : 0),

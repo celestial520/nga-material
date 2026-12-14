@@ -32,6 +32,7 @@ class ReplyCard extends ConsumerWidget {
     this.onToggleFollow,
     this.onEditNote,
     this.onBlockUser,
+    this.onGenerateCard,
   });
 
   final Reply reply;
@@ -53,6 +54,7 @@ class ReplyCard extends ConsumerWidget {
   final VoidCallback? onToggleFollow;
   final VoidCallback? onEditNote;
   final VoidCallback? onBlockUser;
+  final VoidCallback? onGenerateCard;
 
   static const _avatarColors = [
     Color(0xFF90CAF9),
@@ -310,8 +312,8 @@ class ReplyCard extends ConsumerWidget {
                                   imageUrl: avatarUrl,
                                   width: 38,
                                   height: 38,
-                                  memCacheWidth: 96,
-                                  memCacheHeight: 96,
+                                  memCacheWidth: 120,
+                                  memCacheHeight: 120,
                                   fit: BoxFit.cover,
                                   errorWidget: (_, _, _) => _AvatarInitialBox(
                                     letter: displayName.isEmpty
@@ -477,6 +479,7 @@ class ReplyCard extends ConsumerWidget {
                       onSelected: (v) {
                         if (v == 'like') onLike();
                         if (v == 'dislike') onDislike();
+                        if (v == 'card') onGenerateCard?.call();
                         if (v == 'block') onBlockUser?.call();
                       },
                       itemBuilder: (_) => [
@@ -488,6 +491,11 @@ class ReplyCard extends ConsumerWidget {
                           value: 'dislike',
                           child: Text('反对 (${reply.score2 ?? 0})'),
                         ),
+                        if (onGenerateCard != null)
+                          const PopupMenuItem(
+                            value: 'card',
+                            child: Text('生成卡片'),
+                          ),
                         if (onBlockUser != null)
                           const PopupMenuItem(
                             value: 'block',

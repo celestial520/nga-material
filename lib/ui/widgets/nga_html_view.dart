@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/name_utils.dart';
 import '../../core/nga_crypt.dart';
 import '../../parser/content_parser.dart';
+import '../../parser/nga_html_cache.dart';
 import '../../providers/app_providers.dart';
 import '../../ui/pages/photo_preview_page.dart';
 
@@ -39,31 +40,49 @@ class NgaHtmlContentView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
-    final html = isComment
-        ? NgaContentParser.parseComment(
-            content,
-            authorId: authorId,
-            tid: tid,
-            pid: pid,
-            postDateTimestamp: postDateTimestamp,
-            baseUrl: settings.baseUrlPreset.url,
-          )
-        : NgaContentParser.parse(
-            content,
-            authorId: authorId,
-            tid: tid,
-            pid: pid,
-            postDateTimestamp: postDateTimestamp,
-            quoteBodyByPid: quoteBodyByPid,
-            baseUrl: settings.baseUrlPreset.url,
-          );
+    // 只关心影响排版的三个设置，避免切换图标/下载源等无关设置重建所有楼层。
+    final settings = ref.watch(
+      settingsProvider.select(
+        (s) => (s.fontScale, s.lineHeight, s.baseUrlPreset),
+      ),
+    );
+    final baseUrl = settings.$3.url;
+    final html = ngaHtmlCache.fetch(
+      NgaHtmlCache.buildKey(
+        isComment: isComment,
+        baseUrl: baseUrl,
+        authorId: authorId,
+        tid: tid,
+        pid: pid,
+        postDateTimestamp: postDateTimestamp,
+        quoteBodyByPid: quoteBodyByPid,
+        content: content,
+      ),
+      () => isComment
+          ? NgaContentParser.parseComment(
+              content,
+              authorId: authorId,
+              tid: tid,
+              pid: pid,
+              postDateTimestamp: postDateTimestamp,
+              baseUrl: baseUrl,
+            )
+          : NgaContentParser.parse(
+              content,
+              authorId: authorId,
+              tid: tid,
+              pid: pid,
+              postDateTimestamp: postDateTimestamp,
+              quoteBodyByPid: quoteBodyByPid,
+              baseUrl: baseUrl,
+            ),
+    );
 
     return NgaHtml(
       html,
       textStyle: TextStyle(
-        fontSize: (isComment ? 13.5 : 15.0) * settings.fontScale,
-        height: settings.lineHeight,
+        fontSize: (isComment ? 13.5 : 15.0) * settings.$1,
+        height: settings.$2,
         color: Theme.of(context).colorScheme.onSurface,
       ),
       onTapLink: onTapLink,
@@ -233,8 +252,26 @@ class _RenderEmoticonBaseline extends RenderProxyBox {
 class _NgaWidgetFactory extends WidgetFactory {
   _NgaWidgetFactory({this.onTapQuote, required this.onTapImage});
 
+  /// 正文内嵌图片解码目标宽度。看大图走 [PhotoPreviewPage]，那里仍是原图。
+  static const int inlineImageDecodeWidth = 1080;
+
   final void Function(String? pid, String? tid)? onTapQuote;
   final void Function(String url) onTapImage;
+
+  /// 正文图片默认走 `NetworkImage`（无磁盘缓存、按原图全尺寸解码）。
+  /// 这里换成「磁盘缓存 + 1080 宽解码」：屏幕尺寸内清晰度不变，显存与解码耗时显著下降。
+  @override
+  ImageProvider? imageProviderFromNetwork(String url) {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return super.imageProviderFromNetwork(url);
+    }
+    return ResizeImage(
+      CachedNetworkImageProvider(url),
+      width: inlineImageDecodeWidth,
+      allowUpscaling: false,
+      policy: ResizeImagePolicy.fit,
+    );
+  }
 
   @override
   void parse(BuildTree tree) {
