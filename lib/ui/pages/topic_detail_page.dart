@@ -342,7 +342,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   void _scrollToPidStep(
     int pid, {
     int attempt = 0,
-    double alignment = 0.5,
+    // 点击引用楼层跳转与「返回原位」统一对齐到顶部，不再居中。
+    double alignment = 0.0,
   }) {
     if (!mounted) return;
     final keyCtx = _replyKeys[pid]?.currentContext;
