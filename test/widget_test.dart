@@ -239,6 +239,61 @@ void main() {
     });
   });
 
+  group('Favourite forum drag reorder', () {
+    List<Forum> favs() => [
+      Forum(10, 'A'),
+      Forum(11, 'B'),
+      Forum(12, 'C'),
+      Forum(13, 'D'),
+    ];
+    String key(Forum f) => f.identity.storageKey;
+    String names(List<Forum> list) => list.map((f) => f.name).join(',');
+
+    test('moves a card down onto a lower slot', () {
+      final list = favs();
+      final next = reorderByIdentity(list, key(list[0]), key(list[2]));
+      expect(names(next), 'B,C,A,D');
+      // 拖到谁身上就占谁的格子，被顶掉的那个往左挪一格
+      expect(next[2].name, 'A');
+      expect(names(list), 'A,B,C,D', reason: '原列表不能被就地修改');
+    });
+
+    test('moves a card up onto a higher slot', () {
+      final list = favs();
+      final next = reorderByIdentity(list, key(list[3]), key(list[1]));
+      expect(names(next), 'A,D,B,C');
+    });
+
+    test('keeps the list untouched when dropping onto itself', () {
+      final list = favs();
+      expect(identical(reorderByIdentity(list, key(list[1]), key(list[1])), list),
+          isTrue);
+    });
+
+    test('ignores unknown identities', () {
+      final list = favs();
+      expect(identical(reorderByIdentity(list, '0:999', key(list[1])), list),
+          isTrue);
+      expect(identical(reorderByIdentity(list, key(list[1]), '0:999'), list),
+          isTrue);
+    });
+
+    test('stays consistent across consecutive cross-row drags', () {
+      var list = favs();
+      // 第一行首格拖到第二行末格
+      list = reorderByIdentity(list, key(list[0]), key(list[3]));
+      expect(names(list), 'B,C,D,A');
+      // 再拖回去，跨行连续搬运
+      list = reorderByIdentity(list, '0:12', '0:11');
+      expect(names(list), 'C,B,D,A');
+      list = reorderByIdentity(list, '0:13', '0:12');
+      expect(names(list), 'D,C,B,A');
+      // 全程不丢项、不重复
+      expect(list.length, 4);
+      expect(list.map(key).toSet(), {'0:10', '0:11', '0:12', '0:13'});
+    });
+  });
+
   group('Adaptive Phone & Tablet Layout', () {
     testWidgets(
       'MasterDetailLayout switches between single pane and split pane',
@@ -1017,6 +1072,73 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       await tester.pumpAndSettle();
       expect(find.text('完成'), findsNothing);
     });
+
+    testWidgets(
+      'dragging a card in edit mode swaps neighbours by identity and keeps order',
+      (tester) async {
+        const b1 = Forum(7, '议事厅');
+        const b2 = Forum(436, '消费电子');
+        const b3 = Forum(8, '网事杂谈');
+        final notifier = _TestFavouriteForumsNotifier([b1, b2, b3]);
+
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              favouriteForumsProvider.overrideWith(() => notifier),
+              forumCategoriesProvider.overrideWith((ref) async => const []),
+              accountProvider.overrideWith(_EmptyAccountNotifier.new),
+            ],
+            child: MaterialApp(
+              theme: AppThemeBuilder.buildLight(AppColorPreset.ngaClassic),
+              home: const ForumsPage(enableNetworkIcons: false),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.longPress(find.text('议事厅'));
+        await tester.pumpAndSettle();
+
+        const k1 = ValueKey('fav-drag-0:7');
+        const k2 = ValueKey('fav-drag-0:436');
+        expect(find.byKey(k1), findsOneWidget);
+        expect(find.byKey(k2), findsOneWidget);
+        expect(
+          tester.getCenter(find.byKey(k1)).dx,
+          lessThan(tester.getCenter(find.byKey(k2)).dx),
+        );
+
+        // 把第一格拖到第二格：目标格实时让位，被拖项落到第二格
+        final target = tester.getCenter(find.byKey(k2));
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byKey(k1)),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+        await gesture.moveBy(const Offset(24, 0));
+        await tester.pump(const Duration(milliseconds: 40));
+        await gesture.moveTo(target);
+        await tester.pump(const Duration(milliseconds: 200));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getCenter(find.byKey(k2)).dx,
+          lessThan(tester.getCenter(find.byKey(k1)).dx),
+          reason: '消费电子应让位到左格，议事厅落到右格',
+        );
+        expect(find.byKey(k1), findsOneWidget, reason: '重排后不能丢项');
+
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+        expect(find.text('完成'), findsNothing);
+        expect(
+          tester.getCenter(find.text('消费电子')).dx,
+          lessThan(tester.getCenter(find.text('议事厅')).dx),
+          reason: '松手保存后顺序应保持',
+        );
+      },
+    );
 
     test('AppIconStyle defaults to iconN02 and parses icon03/icon67/icon69 safely', () {
       expect(AppIconStyle.fromId(null), AppIconStyle.iconN02);

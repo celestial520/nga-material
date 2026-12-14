@@ -7,6 +7,29 @@ import '../../data/models/forum.dart';
 import '../../providers/app_providers.dart';
 import 'forum_detail_page.dart';
 
+/// 按版块唯一标识把 [draggedKey] 移动到 [targetKey] 当前所在的格子。
+///
+/// 关键点是每次都用 [Forum.identity] 的字符串标识**实时查找下标**，
+/// 而不是沿用拖动开始时的静态 `index`——重排一次之后旧下标就失效了，
+/// 继续按旧下标搬运会把无辜版块反复挪来挪去（抽搐 / 松手错位）。
+/// 找不到对应版块、或两者重合时原样返回（返回同一实例，调用方可据此跳过 setState）。
+List<Forum> reorderByIdentity(
+  List<Forum> list,
+  String draggedKey,
+  String targetKey,
+) {
+  final fromIndex = list.indexWhere(
+    (f) => f.identity.storageKey == draggedKey,
+  );
+  final toIndex = list.indexWhere(
+    (f) => f.identity.storageKey == targetKey,
+  );
+  if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return list;
+  final next = List<Forum>.of(list);
+  next.insert(toIndex, next.removeAt(fromIndex));
+  return next;
+}
+
 class ForumsPage extends ConsumerStatefulWidget {
   const ForumsPage({super.key, this.enableNetworkIcons = true});
 
@@ -17,8 +40,17 @@ class ForumsPage extends ConsumerStatefulWidget {
 }
 
 class _ForumsPageState extends ConsumerState<ForumsPage> {
+  /// 相邻格子让位的最小间隔，避免手指停在边缘时来回抖动。
+  static const int _swapCooldownMs = 120;
+
   bool _editingFavs = false;
   List<Forum>? _draftFavs;
+
+  /// 当前正在被拖动的版块标识（`Forum.identity.storageKey`）。
+  String? _draggingIdentity;
+
+  /// 上一次触发让位的时间，用于给 `onMove` 降温。
+  DateTime? _lastSwapAt;
 
   void _openForum(BuildContext context, Forum forum) {
     Navigator.of(context).push(
@@ -37,6 +69,8 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
     setState(() {
       _editingFavs = true;
       _draftFavs = List<Forum>.of(forums);
+      _draggingIdentity = null;
+      _lastSwapAt = null;
     });
   }
 
@@ -45,25 +79,36 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
     setState(() {
       _editingFavs = false;
       _draftFavs = null;
+      _draggingIdentity = null;
+      _lastSwapAt = null;
     });
     if (ordered != null) {
       await ref.read(favouriteForumsProvider.notifier).reorder(ordered);
     }
   }
 
-  void _moveDraftItem(int fromIndex, int toIndex) {
-    final list = _draftFavs;
-    if (list == null ||
-        fromIndex == toIndex ||
-        fromIndex < 0 ||
-        toIndex < 0 ||
-        fromIndex >= list.length ||
-        toIndex >= list.length) {
-      return;
-    }
+  void _startDrag(String identity) {
+    HapticFeedback.selectionClick();
+    setState(() => _draggingIdentity = identity);
+  }
+
+  void _endDrag() {
+    if (!mounted || (_draggingIdentity == null && _lastSwapAt == null)) return;
     setState(() {
-      final item = list.removeAt(fromIndex);
-      list.insert(toIndex, item);
+      _draggingIdentity = null;
+      _lastSwapAt = null;
+    });
+  }
+
+  /// 把正在拖动的版块实时移到目标版块所在的格子。
+  void _reorderDraft(String draggedKey, String targetKey) {
+    final list = _draftFavs;
+    if (list == null) return;
+    final next = reorderByIdentity(list, draggedKey, targetKey);
+    if (identical(next, list)) return;
+    setState(() {
+      _draftFavs = next;
+      _lastSwapAt = DateTime.now();
     });
     HapticFeedback.selectionClick();
   }
@@ -143,6 +188,8 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
           ),
         ),
         body: TabBarView(
+          // 编辑排序时锁死横向滑动，避免拖动版块误切到「全部版块」
+          physics: _editingFavs ? const NeverScrollableScrollPhysics() : null,
           children: [
             favAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -197,6 +244,23 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
                                     childAspectRatio: 2.35,
                                   ),
                               itemCount: activeForums.length,
+                              // 按 key 找回元素，重排时拖动中的卡片不会被重建，
+                              // 手势也就不会中途断开。
+                              findChildIndexCallback: (key) {
+                                final value = key is ValueKey<String>
+                                    ? key.value
+                                    : null;
+                                const prefix = 'fav-drag-';
+                                if (value == null ||
+                                    !value.startsWith(prefix)) {
+                                  return null;
+                                }
+                                final identity = value.substring(prefix.length);
+                                final idx = activeForums.indexWhere(
+                                  (f) => f.identity.storageKey == identity,
+                                );
+                                return idx < 0 ? null : idx;
+                              },
                               itemBuilder: (context, index) {
                                 final forum = activeForums[index];
                                 if (!_editingFavs) {
@@ -208,50 +272,83 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
                                     onLongPress: () => _enterEditMode(forums),
                                   );
                                 }
-                                return DragTarget<int>(
-                                  key: ValueKey('fav-drag-${forum.identity}'),
-                                  onWillAcceptWithDetails: (details) {
-                                    if (details.data != index) {
-                                      _moveDraftItem(details.data, index);
-                                      return true;
-                                    }
-                                    return false;
-                                  },
-                                  builder: (context, _, _) => Draggable<int>(
-                                    data: index,
-                                    feedback: Material(
-                                      elevation: 6,
-                                      borderRadius: BorderRadius.circular(16),
-                                      color: Colors.transparent,
-                                      child: SizedBox(
-                                        width: 170,
-                                        height: 70,
-                                        child: _ForumGridCard(
-                                          forum: forum,
-                                          enableNetworkIcons:
-                                              widget.enableNetworkIcons,
-                                          editing: true,
-                                          onTap: () {},
+                                final dragKey = forum.identity.storageKey;
+                                return LayoutBuilder(
+                                  key: ValueKey('fav-drag-$dragKey'),
+                                  builder: (context, constraints) =>
+                                      DragTarget<String>(
+                                    onWillAcceptWithDetails: (details) =>
+                                        details.data != dragKey,
+                                    onMove: (details) {
+                                      final moved = details.data;
+                                      if (moved == dragKey) return;
+                                      final last = _lastSwapAt;
+                                      if (last != null &&
+                                          DateTime.now()
+                                                  .difference(last)
+                                                  .inMilliseconds <
+                                              _swapCooldownMs) {
+                                        return;
+                                      }
+                                      _reorderDraft(moved, dragKey);
+                                    },
+                                    builder: (context, _, _) =>
+                                        Draggable<String>(
+                                      data: dragKey,
+                                      onDragStarted: () => _startDrag(dragKey),
+                                      onDragEnd: (_) => _endDrag(),
+                                      onDragCompleted: _endDrag,
+                                      onDraggableCanceled: (_, _) => _endDrag(),
+                                      feedback: SizedBox(
+                                        width: constraints.maxWidth,
+                                        height: constraints.maxHeight,
+                                        child: Transform.scale(
+                                          scale: 1.04,
+                                          child: Material(
+                                            elevation: 8,
+                                            color: scheme.surface,
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            clipBehavior: Clip.antiAlias,
+                                            child: _ForumGridCard(
+                                              forum: forum,
+                                              enableNetworkIcons:
+                                                  widget.enableNetworkIcons,
+                                              editing: true,
+                                              onTap: () {},
+                                            ),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    childWhenDragging: Opacity(
-                                      opacity: 0.3,
+                                      childWhenDragging: Container(
+                                        decoration: BoxDecoration(
+                                          color: scheme.primaryContainer
+                                              .withValues(alpha: 0.25),
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                          border: Border.all(
+                                            color: scheme.primary.withValues(
+                                              alpha: 0.45,
+                                            ),
+                                            width: 1.2,
+                                          ),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Icon(
+                                          Icons.drag_indicator,
+                                          size: 18,
+                                          color: scheme.primary,
+                                        ),
+                                      ),
                                       child: _ForumGridCard(
                                         forum: forum,
                                         enableNetworkIcons:
                                             widget.enableNetworkIcons,
                                         editing: true,
                                         onTap: () {},
+                                        onRemove: () =>
+                                            _removeDraftItem(index),
                                       ),
-                                    ),
-                                    child: _ForumGridCard(
-                                      forum: forum,
-                                      enableNetworkIcons:
-                                          widget.enableNetworkIcons,
-                                      editing: true,
-                                      onTap: () {},
-                                      onRemove: () => _removeDraftItem(index),
                                     ),
                                   ),
                                 );
