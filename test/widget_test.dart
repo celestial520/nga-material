@@ -350,7 +350,7 @@ void main() {
     );
 
     testWidgets(
-      'centers both target floor on quote jump and source floor on jump-back',
+      'top-aligns both target floor on quote jump and source floor on jump-back',
       (tester) async {
         final db = await databaseFactoryMemory.openDatabase('center_jump_test.db');
         addTearDown(() => db.close());
@@ -397,17 +397,29 @@ void main() {
         await tester.tap(quoteFinder);
         await tester.pumpAndSettle();
 
-        // Target floor #10 on page 1 should be centered vertically
+        // v1.1.12: target floor #10 on page 1 now aligns to the top edge
         expect(find.text('1 / 2'), findsOneWidget);
         final targetFloor = find.ancestor(
           of: find.text('#10'),
           matching: find.byType(ReplyCard),
         );
         expect(targetFloor, findsOneWidget);
-        final targetCenterY = tester.getCenter(targetFloor).dy;
-        expect((targetCenterY - 422).abs(), lessThan(80));
+        double topOffset(Finder floor) {
+          final viewportTop = tester
+              .getTopLeft(
+                find
+                    .ancestor(of: floor, matching: find.byType(Scrollable))
+                    .first,
+              )
+              .dy;
+          return tester.getTopLeft(floor).dy - viewportTop;
+        }
 
-        // Tap undo once -> returns to page 2 and centers source floor #30
+        expect(topOffset(targetFloor), inInclusiveRange(-2, 60));
+        // 不再垂直居中：卡片中心必须明显高于屏幕中线
+        expect(tester.getCenter(targetFloor).dy, lessThan(422 - 80));
+
+        // Tap undo once -> returns to page 2 and top-aligns source floor #30
         await tester.tap(find.byType(FloatingActionButton));
         await tester.pumpAndSettle();
 
@@ -418,8 +430,8 @@ void main() {
           matching: find.byType(ReplyCard),
         );
         expect(sourceFloor, findsOneWidget);
-        final sourceCenterY = tester.getCenter(sourceFloor).dy;
-        expect((sourceCenterY - 422).abs(), lessThan(80));
+        expect(topOffset(sourceFloor), inInclusiveRange(-2, 60));
+        expect(tester.getCenter(sourceFloor).dy, lessThan(422 - 80));
       },
     );
   });
