@@ -975,7 +975,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               onRefresh: () => _loadPage(_currentPage),
               child: ListView.builder(
                 controller: _scrollCtrl,
-                scrollCacheExtent: 1200,
+                scrollCacheExtent: ScrollCacheExtent.pixels(1200),
                 padding: const EdgeInsets.only(bottom: 100),
                 itemCount: replies.length + 2,
                 itemBuilder: (context, index) {

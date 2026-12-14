@@ -388,7 +388,7 @@ class _ProfileTopicListState extends ConsumerState<_ProfileTopicList>
       onRefresh: () => _load(refresh: true),
       child: ListView.builder(
         controller: _ctrl,
-        scrollCacheExtent: 800,
+        scrollCacheExtent: ScrollCacheExtent.pixels(800),
         padding: const EdgeInsets.only(top: 4, bottom: 24),
         itemCount: visible.length + (_loadingMore ? 1 : 0),
         itemBuilder: (context, index) {
