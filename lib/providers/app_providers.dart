@@ -40,6 +40,9 @@ class AppSettingsState {
     this.blockedTopics = const [],
     this.downloadMirror = DownloadMirror.ghFast,
     this.appIconStyle = AppIconStyle.iconN02,
+    this.autoCheckIn = true,
+    this.autoCheckUpdate = true,
+    this.lastCheckInByUid = const {},
   });
 
   final ThemeMode themeMode;
@@ -59,6 +62,15 @@ class AppSettingsState {
   final DownloadMirror downloadMirror;
   final AppIconStyle appIconStyle;
 
+  /// 启动后已登录时自动每日签到（默认开启）。
+  final bool autoCheckIn;
+
+  /// 冷启动时静默检查 GitHub 新版本（默认开启）。
+  final bool autoCheckUpdate;
+
+  /// 每个 uid 最近一次签到日期（`YYYY-MM-DD`）。
+  final Map<String, String> lastCheckInByUid;
+
   AppSettingsState copyWith({
     ThemeMode? themeMode,
     AppColorPreset? colorPreset,
@@ -74,6 +86,9 @@ class AppSettingsState {
     List<BlockedTopicRule>? blockedTopics,
     DownloadMirror? downloadMirror,
     AppIconStyle? appIconStyle,
+    bool? autoCheckIn,
+    bool? autoCheckUpdate,
+    Map<String, String>? lastCheckInByUid,
   }) => AppSettingsState(
         themeMode: themeMode ?? this.themeMode,
         colorPreset: colorPreset ?? this.colorPreset,
@@ -89,6 +104,9 @@ class AppSettingsState {
         blockedTopics: blockedTopics ?? this.blockedTopics,
         downloadMirror: downloadMirror ?? this.downloadMirror,
         appIconStyle: appIconStyle ?? this.appIconStyle,
+        autoCheckIn: autoCheckIn ?? this.autoCheckIn,
+        autoCheckUpdate: autoCheckUpdate ?? this.autoCheckUpdate,
+        lastCheckInByUid: lastCheckInByUid ?? this.lastCheckInByUid,
       );
 }
 
@@ -107,6 +125,9 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kDownloadMirror = 'settings_download_mirror';
   static const _kAppIconStyle = 'settings_app_icon_style';
   static const _kBlockedTopics = 'settings_blocked_topics';
+  static const _kAutoCheckIn = 'settings_auto_check_in';
+  static const _kAutoCheckUpdate = 'settings_auto_check_update';
+  static const _kLastCheckInByUid = 'settings_last_check_in_by_uid';
 
   static Map<String, String> _decodeStringMap(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
@@ -142,7 +163,33 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       blockedTopics: decodeBlockedTopicRules(prefs.getString(_kBlockedTopics)),
       downloadMirror: DownloadMirror.fromName(prefs.getString(_kDownloadMirror)),
       appIconStyle: AppIconStyle.fromId(prefs.getString(_kAppIconStyle)),
+      autoCheckIn: prefs.getBool(_kAutoCheckIn) ?? true,
+      autoCheckUpdate: prefs.getBool(_kAutoCheckUpdate) ?? true,
+      lastCheckInByUid: _decodeStringMap(prefs.getString(_kLastCheckInByUid)),
     );
+  }
+
+  Future<void> setAutoCheckIn(bool value) async {
+    state = state.copyWith(autoCheckIn: value);
+    await ref.read(appStorageProvider).prefs.setBool(_kAutoCheckIn, value);
+  }
+
+  Future<void> setAutoCheckUpdate(bool value) async {
+    state = state.copyWith(autoCheckUpdate: value);
+    await ref.read(appStorageProvider).prefs.setBool(_kAutoCheckUpdate, value);
+  }
+
+  /// 记录某个 uid 的签到日期，仅当该 uid 当天尚未签到时写入。
+  Future<bool> markCheckInIfNeeded(String uid, String today) async {
+    if (uid.isEmpty || state.lastCheckInByUid[uid] == today) return false;
+    final next = Map<String, String>.from(state.lastCheckInByUid);
+    next[uid] = today;
+    state = state.copyWith(lastCheckInByUid: next);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kLastCheckInByUid, json.encode(next));
+    return true;
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -381,8 +428,24 @@ final topicRepositoryProvider = Provider<TopicRepository>((ref) {
 });
 
 final messageRepositoryProvider = Provider<MessageRepository>((ref) {
-  return MessageRepository(ref.watch(dioProvider));
+  return MessageRepository(
+    ref.watch(dioProvider),
+    loadDefaultUser: ref.watch(userRepositoryProvider).getDefaultUser,
+  );
 });
+
+/// 未读通知数（小铃铛角标）。登录后进入首页刷新一次，通知页也可刷新。
+class NotificationUnreadNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void set(int value) => state = value < 0 ? 0 : value;
+}
+
+final notificationUnreadProvider =
+    NotifierProvider<NotificationUnreadNotifier, int>(
+  NotificationUnreadNotifier.new,
+);
 
 class AccountState {
   const AccountState({this.activeUser, this.accounts = const []});

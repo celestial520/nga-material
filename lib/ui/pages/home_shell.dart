@@ -1,20 +1,29 @@
-﻿import 'package:material_ui/material_ui.dart';
+﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../core/check_in.dart';
 import '../../core/layout.dart';
+import '../../data/repositories/update_repository.dart';
+import '../../providers/app_providers.dart';
+import 'about_page.dart';
 import 'favourites_history_page.dart';
 import 'forums_page.dart';
 import 'mine_page.dart';
 import 'search_page.dart';
 
-class HomeShell extends StatefulWidget {
+class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
   @override
-  State<HomeShell> createState() => _HomeShellState();
+  ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell> {
   int _selectedIndex = 0;
+
+  /// 冷启动任务全局只跑一次（避免热重载 / 重建重复弹更新框）。
+  static bool _startupTasksDone = false;
 
   static const _pages = [
     ForumsPage(),
@@ -22,6 +31,113 @@ class _HomeShellState extends State<HomeShell> {
     SearchPage(),
     MinePage(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_startupTasksDone) {
+      _startupTasksDone = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _runStartupTasks();
+      });
+    }
+  }
+
+  Future<void> _runStartupTasks() async {
+    // 读取时先记录当前值，后续异步不得再用 context（可能已 dispose）。
+    final settings = ref.read(settingsProvider);
+    final user = ref.read(accountProvider).value?.activeUser;
+
+    // 1) 已登录：刷新通知未读角标 + 自动签到，二者互不阻塞。
+    if (user != null) {
+      _refreshUnread();
+      if (settings.autoCheckIn) {
+        _autoCheckIn(user.uid);
+      }
+    }
+
+    // 2) 冷启动静默检查更新（网络异常 / 无新版本全部静默）。
+    if (settings.autoCheckUpdate) {
+      _silentCheckUpdate();
+    }
+  }
+
+  Future<void> _refreshUnread() async {
+    try {
+      final data = await ref
+          .read(messageRepositoryProvider)
+          .getNotifications();
+      if (!mounted) return;
+      ref.read(notificationUnreadProvider.notifier).set(data.unread);
+    } catch (_) {
+      // 静默失败，角标保持原值。
+    }
+  }
+
+  Future<void> _autoCheckIn(String uid) async {
+    final today = formatCheckInDate(DateTime.now());
+    if (!shouldCheckIn(ref.read(settingsProvider).lastCheckInByUid, uid, today)) {
+      return;
+    }
+    try {
+      final msg = await ref.read(userRepositoryProvider).checkIn();
+      if (!mounted) return;
+      if (isCheckInSuccessMessage(msg)) {
+        await ref
+            .read(settingsProvider.notifier)
+            .markCheckInIfNeeded(uid, today);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('每日签到成功${msg.isNotEmpty ? '：$msg' : ''}')),
+        );
+      }
+    } catch (_) {
+      // 静默失败，明天再试。
+    }
+  }
+
+  Future<void> _silentCheckUpdate() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      final result = await UpdateRepository().checkForUpdate(info.version);
+      if (!mounted || !result.hasUpdate) return;
+      final release = result.latestRelease;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text('发现新版本 ${release.tagName}'),
+          content: SingleChildScrollView(
+            child: Text(
+              [
+                '当前版本 v${result.currentVersion}，新版本 ${release.tagName}。',
+                if (release.body.trim().isNotEmpty) '',
+                release.body.trim(),
+              ].join('\n'),
+              maxLines: null,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('稍后再说'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('前往更新'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true && mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AboutPage()),
+        );
+      }
+    } catch (_) {
+      // 网络异常或检查失败：完全静默。
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

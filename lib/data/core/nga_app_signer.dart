@@ -107,6 +107,25 @@ class NgaAppSigner {
     );
   }
 
+  /// 计算通知 / 私信接口使用的 `__ngaClientChecksum`。
+  ///
+  /// 公式（10 位秒级时间戳）：
+  /// ```
+  /// salt1 = '161c8c015f912abf4434c3263279c296'
+  /// salt2 = '12d6af9da0f1fe4e3c87f76ce0aec149'
+  /// md51  = md5Hex(salt1 + ts)
+  /// md52  = md5Hex(md51 + salt2)
+  /// return md5Hex(uid + md52 + ts) + ts
+  /// ```
+  static String makeClientChecksum(String uid, {String? ts}) {
+    const salt1 = '161c8c015f912abf4434c3263279c296';
+    const salt2 = '12d6af9da0f1fe4e3c87f76ce0aec149';
+    final timestamp = _resolveTimestamp(ts);
+    final md51 = md5Hex('$salt1$timestamp');
+    final md52 = md5Hex('$md51$salt2');
+    return '${md5Hex('$uid$md52$timestamp')}$timestamp';
+  }
+
   /// 构造带签名的表单字段（不含 `Content-Type` 以外的业务头）。
   static Map<String, String> buildSignedFields({
     required Map<String, String> params,

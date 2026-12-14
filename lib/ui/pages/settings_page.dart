@@ -182,6 +182,17 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 18),
+          const _SectionTitle('自动化'),
+          Card(
+            child: SwitchListTile(
+              secondary: const Icon(Icons.event_available_outlined),
+              title: const Text('每日自动签到'),
+              subtitle: const Text('登录后每天首次打开自动签到一次'),
+              value: settings.autoCheckIn,
+              onChanged: (value) => notifier.setAutoCheckIn(value),
+            ),
+          ),
+          const SizedBox(height: 18),
           const _SectionTitle('关于'),
           Card(
             child: ListTile(

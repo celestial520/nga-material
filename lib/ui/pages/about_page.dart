@@ -8,14 +8,14 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../data/repositories/update_repository.dart';
 import '../../providers/app_providers.dart';
 
-class AboutPage extends StatefulWidget {
+class AboutPage extends ConsumerStatefulWidget {
   const AboutPage({super.key});
 
   @override
-  State<AboutPage> createState() => _AboutPageState();
+  ConsumerState<AboutPage> createState() => _AboutPageState();
 }
 
-class _AboutPageState extends State<AboutPage> {
+class _AboutPageState extends ConsumerState<AboutPage> {
   String _version = '1.0.0';
   String _buildNumber = '1';
   bool _checking = false;
@@ -166,6 +166,17 @@ class _AboutPageState extends State<AboutPage> {
           Card(
             child: Column(
               children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.system_update_alt_outlined),
+                  title: const Text('启动时自动检查更新'),
+                  subtitle: const Text('每次打开应用自动检测 GitHub 是否有新版本'),
+                  value: ref.watch(
+                    settingsProvider.select((s) => s.autoCheckUpdate),
+                  ),
+                  onChanged: (value) =>
+                      ref.read(settingsProvider.notifier).setAutoCheckUpdate(value),
+                ),
+                const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.code_outlined),
                   title: const Text('GitHub 开源仓库'),

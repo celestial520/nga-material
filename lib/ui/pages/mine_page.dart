@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_logger.dart';
+import '../../core/check_in.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/import_cookies_dialog.dart';
 import 'about_page.dart';
@@ -84,6 +85,10 @@ class MinePage extends ConsumerWidget {
               ),
             ),
           ),
+          if (activeUser != null) ...[
+            const SizedBox(height: 10),
+            _CheckInBanner(uid: activeUser.uid),
+          ],
           const SizedBox(height: 12),
           Row(
             children: [
@@ -297,6 +302,93 @@ class FollowedAndNotesPage extends ConsumerWidget {
                   ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 顶部签到状态条：今日已签显示勾选，否则可一键签到。
+class _CheckInBanner extends ConsumerStatefulWidget {
+  const _CheckInBanner({required this.uid});
+
+  final String uid;
+
+  @override
+  ConsumerState<_CheckInBanner> createState() => _CheckInBannerState();
+}
+
+class _CheckInBannerState extends ConsumerState<_CheckInBanner> {
+  bool _checking = false;
+
+  Future<void> _checkInNow() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    final today = formatCheckInDate(DateTime.now());
+    try {
+      final msg = await ref.read(userRepositoryProvider).checkIn();
+      if (!mounted) return;
+      if (isCheckInSuccessMessage(msg)) {
+        await ref
+            .read(settingsProvider.notifier)
+            .markCheckInIfNeeded(widget.uid, today);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg.isNotEmpty ? msg : '签到完成')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('签到失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final today = formatCheckInDate(DateTime.now());
+    final signed =
+        ref.watch(settingsProvider.select((s) => s.lastCheckInByUid))[widget.uid] ==
+            today;
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: signed ? scheme.primaryContainer : null,
+      child: ListTile(
+        dense: true,
+        leading: Icon(
+          signed ? Icons.check_circle : Icons.event_available_outlined,
+          color: signed ? scheme.onPrimaryContainer : scheme.primary,
+        ),
+        title: Text(
+          signed ? '今日已签 ✓' : '每日签到',
+          style: TextStyle(
+            color: signed ? scheme.onPrimaryContainer : null,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        subtitle: Text(
+          signed ? '明天再来领取奖励吧' : '签到领取每日奖励',
+          style: TextStyle(
+            fontSize: 12,
+            color: signed
+                ? scheme.onPrimaryContainer.withValues(alpha: 0.75)
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+        trailing: signed
+            ? null
+            : (_checking
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : FilledButton.tonal(
+                    onPressed: _checkInNow,
+                    child: const Text('立即签到'),
+                  )),
       ),
     );
   }

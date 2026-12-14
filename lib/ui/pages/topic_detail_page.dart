@@ -32,6 +32,8 @@ class TopicDetailPage extends ConsumerStatefulWidget {
     this.embedded = false,
     this.onClose,
     this.offlinePages,
+    this.initialPid,
+    this.initialPage,
   });
 
   final int tid;
@@ -40,6 +42,12 @@ class TopicDetailPage extends ConsumerStatefulWidget {
   final int? authorId;
   final bool embedded;
   final VoidCallback? onClose;
+
+  /// 通知跳转：进入后定位到该楼层并高亮。
+  final int? initialPid;
+
+  /// 通知跳转：直接从该页开始加载（配合 [initialPid]）。
+  final int? initialPage;
 
   /// 离线阅读：直接使用本地已保存的整帖楼层，不再请求网络。
   final List<TopicDetailData>? offlinePages;
@@ -87,7 +95,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     if (offline != null && offline.isNotEmpty) {
       _applyOfflinePages(offline);
     } else {
-      _loadPage(1);
+      final pid = widget.initialPid;
+      final page = widget.initialPage;
+      if (pid != null && page != null && page > 1) {
+        _loadPage(page, highlightPid: pid);
+      } else {
+        _loadPage(1, highlightPid: pid);
+      }
     }
   }
 

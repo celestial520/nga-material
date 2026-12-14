@@ -6,6 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppStorage {
   AppStorage._({required this.database, required this.prefs});
 
+  /// 仅供单元测试注入内存数据库与 mock 的 SharedPreferences。
+  factory AppStorage.forTesting({
+    required Database database,
+    required SharedPreferences prefs,
+  }) => AppStorage._(database: database, prefs: prefs);
+
   final Database database;
   final SharedPreferences prefs;
 

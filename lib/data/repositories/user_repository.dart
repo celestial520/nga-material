@@ -154,4 +154,23 @@ class UserRepository {
     );
     return response.data?['0']?.toString() ?? '';
   }
+
+  /// 每日签到。返回服务端文案（成功 / 已签到 / 失败提示）。
+  ///
+  /// Cookie 由 [NgaDioConfigurator] 拦截器按域名自动附加。
+  Future<String> checkIn() async {
+    final response = await _dio.post<dynamic>(
+      'nuke.php',
+      data: '__lib=check_in&__act=check_in&__output=8',
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    final data = response.data;
+    if (data is Map) {
+      final msg = data['0']?.toString();
+      if (msg != null && msg.isNotEmpty) return msg;
+      final err = data['error']?.toString();
+      if (err != null && err.isNotEmpty) return err;
+    }
+    return '';
+  }
 }
