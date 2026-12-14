@@ -320,6 +320,7 @@ final topicRepositoryProvider = Provider<TopicRepository>((ref) {
   return TopicRepository(
     ref.watch(appStorageProvider).database,
     ref.watch(dioProvider),
+    ref.watch(userRepositoryProvider).getDefaultUser,
   );
 });
 

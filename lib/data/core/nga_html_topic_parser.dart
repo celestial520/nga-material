@@ -1,12 +1,16 @@
 import 'dart:convert';
 
 import 'package:html/parser.dart' as html_parser;
+import 'package:html_unescape/html_unescape.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../models/topic.dart';
 import '../models/topic_detail.dart';
 
-/// Fallback parser extracting [TopicDetailData] from desktop NGA HTML pages (`read.php`).
+/// Parser extracting [TopicDetailData] from NGA HTML pages (`read.php`).
+///
+/// 同时服务于桌面网页 HTML 回退与官方 App 签名通道（`__output=17`）返回的
+/// UTF-8 HTML 包装。
 class NgaHtmlTopicParser {
   static final _userInfoRegex = RegExp(
     r'commonui\.userInfo\.setAll\s*\(',
@@ -26,8 +30,19 @@ class NgaHtmlTopicParser {
   static final _postContentIdRegex = RegExp(r'^postcontent(\d+)$');
   static final _postSubjectIdRegex = RegExp(r'^postsubject(\d+)$');
   static final _domIdIndexRegex = RegExp(r"postcontent(\d+)");
+  static final _commentPosterRegex = RegExp(
+    r"""id=['"]commentposterinfo_(\d+)['"]""",
+  );
+  static final _hotCommentPosterRegex = RegExp(
+    r"""id=['"]commentposterinfo__(\d+)['"]""",
+  );
+  static final _replyTimeRegex = RegExp(
+    r"""title=['"]reply time['"][^>]*>([^<]*)<""",
+    caseSensitive: false,
+  );
+  static final _unescape = HtmlUnescape();
 
-  /// Parse a desktop NGA `read.php` HTML document into [TopicDetailData], or null if invalid.
+  /// Parse an NGA `read.php` HTML document into [TopicDetailData], or null if invalid.
   static TopicDetailData? parseTopicHtml(
     String html, {
     int? tid,
@@ -73,10 +88,15 @@ class NgaHtmlTopicParser {
         : (navLinks.isNotEmpty ? navLinks.last : '');
     final forumName = navLinks.length >= 2 ? navLinks[navLinks.length - 2] : null;
 
+    final allPostArgs = _extractPostArgCalls(html);
     final replyMap = <String, Reply>{};
-    for (final args in _extractPostArgCalls(html)) {
-      if (args.length < 15) continue;
-      final lou = int.tryParse(_stripQuotes(args[0])) ?? 0;
+
+    for (final args in allPostArgs) {
+      if (args.length < 16) continue;
+      // 贴条/热评的 postArg 首参形如 `_123456`，解析失败必须跳过，
+      // 否则会被当成 0 楼覆盖主楼层。
+      final lou = int.tryParse(_stripQuotes(args[0]));
+      if (lou == null) continue;
       final contentRef = args[3];
       final idxMatch = _domIdIndexRegex.firstMatch(contentRef);
       final idx = idxMatch != null ? int.tryParse(idxMatch.group(1)!) : lou;
@@ -85,16 +105,14 @@ class NgaHtmlTopicParser {
       final type = int.tryParse(_stripQuotes(args[11]));
       final authorId = int.tryParse(_stripQuotes(args[13]));
       final timestamp = int.tryParse(_stripQuotes(args[14]));
+      // args[15] 的真实顺序为 recommend, score, score_2。
       final scoreParts = _stripQuotes(args[15]).split(',');
-      final score = scoreParts.isNotEmpty
-          ? (int.tryParse(scoreParts[0]) ?? 0)
-          : 0;
-      final recommend = scoreParts.length > 1
-          ? int.tryParse(scoreParts[1])
-          : null;
-      final score2 = scoreParts.length > 2
-          ? int.tryParse(scoreParts[2])
-          : null;
+      final recommend =
+          scoreParts.isNotEmpty ? int.tryParse(scoreParts[0]) : null;
+      final score =
+          scoreParts.length > 1 ? (int.tryParse(scoreParts[1]) ?? 0) : 0;
+      final score2 =
+          scoreParts.length > 2 ? int.tryParse(scoreParts[2]) : null;
       final alterInfo = args.length > 18 ? _stripQuotes(args[18]) : null;
       final replySubject = idx != null ? (subjectByIdx[idx] ?? '') : '';
 
@@ -113,12 +131,24 @@ class NgaHtmlTopicParser {
         lou: lou,
         postDateTimestamp: timestamp,
         commentList: const [],
-        attachmentList: const [],
+        attachmentList: _parseAttachments(html, lou),
       );
       replyMap['$lou'] = reply;
     }
 
     if (replyMap.isEmpty) return null;
+
+    for (final reply in replyMap.values) {
+      final parentPid = reply.pid;
+      if (parentPid == null) continue;
+      final comments = _parseComments(
+        html,
+        allPostArgs,
+        parentPid: parentPid,
+        lou: reply.lou ?? 0,
+      );
+      if (comments.isNotEmpty) reply.commentList = comments;
+    }
 
     final maxPage = pageInfo.maxPage;
     final perPage = pageInfo.perPage;
@@ -141,8 +171,205 @@ class NgaHtmlTopicParser {
       currentRows: replyMap.length,
       replyPageRows: perPage,
       topic: topic,
-      hotReplies: const [],
+      hotReplies: _parseHotReplies(html),
     );
+  }
+
+  /// 解析 `ubbcode.attach.load('postattach$lou','postcontent$lou',[...])` 附件数组。
+  static List<Attachment> _parseAttachments(String html, int lou) {
+    final startToken = "ubbcode.attach.load('postattach$lou'";
+    final start = html.indexOf(startToken);
+    if (start < 0) return const [];
+    final contentToken = "postcontent$lou";
+    final contentIdx = html.indexOf(contentToken, start);
+    final arrayStart = contentIdx >= 0 ? contentIdx : start;
+    final rawArray = _extractBalancedArray(html, arrayStart);
+    if (rawArray == null || rawArray.isEmpty) return const [];
+
+    dynamic decoded;
+    try {
+      decoded = json.decode(rawArray);
+    } catch (_) {
+      return const [];
+    }
+    if (decoded is! List) return const [];
+
+    final result = <Attachment>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final url = item['url']?.toString() ?? item['attachurl']?.toString();
+      if (url == null || url.isEmpty) continue;
+      result.add(
+        Attachment(
+          attachUrl: url,
+          name: item['name']?.toString(),
+          type: item['type']?.toString(),
+          size: int.tryParse(item['size']?.toString() ?? ''),
+          dscp: item['dscp']?.toString(),
+          ext: _extensionFromUrl(url),
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// 从 `[` 起提取括号平衡的数组字面量，字符串内的括号不参与计数。
+  static String? _extractBalancedArray(String html, int start) {
+    final begin = html.indexOf('[', start);
+    if (begin < 0) return null;
+    var depth = 0;
+    var inSingle = false;
+    var inDouble = false;
+    var escaped = false;
+    for (var i = begin; i < html.length; i++) {
+      final c = html.codeUnitAt(i);
+      if (inSingle || inDouble) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == 0x5C) {
+          escaped = true;
+        } else if (inSingle && c == 0x27) {
+          inSingle = false;
+        } else if (inDouble && c == 0x22) {
+          inDouble = false;
+        }
+        continue;
+      }
+      if (c == 0x27) {
+        inSingle = true;
+      } else if (c == 0x22) {
+        inDouble = true;
+      } else if (c == 0x5B) {
+        depth++;
+      } else if (c == 0x5D) {
+        depth--;
+        if (depth == 0) return html.substring(begin, i + 1);
+      }
+    }
+    return null;
+  }
+
+  static String? _extensionFromUrl(String url) {
+    var path = url;
+    final query = path.indexOf('?');
+    if (query >= 0) path = path.substring(0, query);
+    final slash = path.lastIndexOf('/');
+    final name = slash >= 0 ? path.substring(slash + 1) : path;
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot + 1 >= name.length) return null;
+    return name.substring(dot + 1);
+  }
+
+  /// 解析某一楼层下方的贴条（楼中楼评论）。
+  static List<Reply> _parseComments(
+    String html,
+    List<List<String>> allPostArgs, {
+    required int parentPid,
+    required int lou,
+  }) {
+    final startIdx = html.indexOf('comment_for_$parentPid');
+    if (startIdx < 0) return const [];
+    var endIdx = html.length;
+    final signIdx = html.indexOf('postsign$lou', startIdx);
+    if (signIdx > 0) endIdx = signIdx;
+    final segment = html.substring(startIdx, endIdx);
+
+    final cpids = <int>[];
+    for (final m in _commentPosterRegex.allMatches(segment)) {
+      final cpid = int.tryParse(m.group(1)!);
+      if (cpid != null && !cpids.contains(cpid)) cpids.add(cpid);
+    }
+    if (cpids.isEmpty) return const [];
+
+    final result = <Reply>[];
+    for (final cpid in cpids) {
+      final content = _extractCommentContent(segment, cpid);
+      if (content.isEmpty) continue;
+      final replyTime = _extractCommentTime(segment, cpid);
+
+      List<String>? arg;
+      for (final candidate in allPostArgs) {
+        if (candidate.isNotEmpty &&
+            _stripQuotes(candidate[0]) == '_$cpid') {
+          arg = candidate;
+          break;
+        }
+      }
+
+      int? authorId;
+      int? timestamp;
+      int? recommend;
+      var score = 0;
+      int? score2;
+      if (arg != null && arg.length > 15) {
+        authorId = int.tryParse(_stripQuotes(arg[13]));
+        timestamp = int.tryParse(_stripQuotes(arg[14]));
+        final parts = _stripQuotes(arg[15]).split(',');
+        recommend = parts.isNotEmpty ? int.tryParse(parts[0]) : null;
+        score = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+        score2 = parts.length > 2 ? int.tryParse(parts[2]) : null;
+      }
+
+      result.add(
+        Reply(
+          content: content,
+          tid: null,
+          score: score,
+          score2: score2,
+          postDate: replyTime,
+          authorId: authorId,
+          type: 1,
+          recommend: recommend,
+          postDateTimestamp: timestamp,
+          commentList: const [],
+          attachmentList: const [],
+        ),
+      );
+    }
+    return result;
+  }
+
+  static String _extractCommentContent(String segment, int cpid) {
+    var idx = segment.indexOf("id='postcomment_$cpid'");
+    if (idx < 0) idx = segment.indexOf('id="postcomment_$cpid"');
+    if (idx < 0) return '';
+    final gt = segment.indexOf('>', idx);
+    if (gt < 0) return '';
+    final closeSpan = segment.indexOf('</span>', gt);
+    final closeDiv = segment.indexOf('</div>', gt);
+    int end;
+    if (closeSpan < 0) {
+      end = closeDiv;
+    } else if (closeDiv < 0) {
+      end = closeSpan;
+    } else {
+      end = closeSpan < closeDiv ? closeSpan : closeDiv;
+    }
+    if (end < 0) {
+      end = (gt + 400).clamp(0, segment.length);
+    }
+    final raw = segment.substring(gt + 1, end);
+    return _unescape.convert(raw).trim();
+  }
+
+  static String? _extractCommentTime(String segment, int cpid) {
+    final idx = segment.indexOf('commentInfo_$cpid');
+    if (idx < 0) return null;
+    final end = (idx + 400).clamp(0, segment.length);
+    final chunk = segment.substring(idx, end);
+    final match = _replyTimeRegex.firstMatch(chunk);
+    final text = match?.group(1)?.trim();
+    return (text == null || text.isEmpty) ? null : text;
+  }
+
+  /// 提取页面顶部热评的 pid 列表（去重）。
+  static List<int> _parseHotReplies(String html) {
+    final result = <int>[];
+    for (final m in _hotCommentPosterRegex.allMatches(html)) {
+      final pid = int.tryParse(m.group(1)!);
+      if (pid != null && !result.contains(pid)) result.add(pid);
+    }
+    return result;
   }
 
   static TopicUsersPayload _parseUsersPayload(String html) {

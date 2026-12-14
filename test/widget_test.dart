@@ -14,6 +14,7 @@ import 'package:nga_material/core/name_utils.dart';
 import 'package:nga_material/core/nga_crypt.dart';
 import 'package:nga_material/core/nga_domains.dart';
 import 'package:nga_material/core/theme.dart';
+import 'package:nga_material/data/core/nga_app_signer.dart';
 import 'package:nga_material/data/core/nga_dio_configurator.dart';
 import 'package:nga_material/data/core/nga_html_topic_parser.dart';
 import 'package:nga_material/data/models/base_url_config.dart';
@@ -993,7 +994,204 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       expect(container.read(settingsProvider).appIconStyle, AppIconStyle.iconN02);
     });
   });
+
+  group('NGA Official App Signed Channel (v1.1.9)', () {
+    test('NgaAppSigner md5Hex matches RFC 1321 and makeSign follows NGA formula', () {
+      expect(NgaAppSigner.md5Hex('abc'), '900150983cd24fb0d6963f7d28e17f72');
+      expect(NgaAppSigner.md5Hex(''), 'd41d8cd98f00b204e9800998ecf8427e');
+      expect(NgaAppSigner.md5Hex('中文测试'), '089b4943ea034acfa445d050c7913e55');
+
+      const appId = '1010';
+      const secret = '392e916a6d1d8b7523e2701470000c30bc2165a1';
+      const ts = '1700000000000';
+      expect(
+        NgaAppSigner.makeSign(
+          accessUid: '39729454',
+          accessToken: 'cid',
+          ts: ts,
+        ),
+        NgaAppSigner.md5Hex('$appId' '39729454' 'cid' '' '$ts' '$secret'),
+      );
+      expect(
+        NgaAppSigner.makeSign(accessUid: '1', ts: ts, secret: 'abc'),
+        NgaAppSigner.md5Hex('${appId}1$tsabc'),
+      );
+    });
+
+    test(
+      'NgaHtmlTopicParser maps recommend/score/score2, attachments, comments and hot replies',
+      () {
+        const html = '''
+<html><body>
+<span id='postcontent0' class='postcontent ubbcode'>楼主正文</span>
+<script>commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0'),null,null,null,null,null,null,0,0,null,'100',1797086600,'8,3,1','10','','','0 /','',null,0);</script>
+<span id='postcontent1' class='postcontent ubbcode'>一楼正文</span>
+<script>commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1'),null,null,null,null,null,null,9001,0,null,'100',1797086700,'2,0,0','10','','','0 /','',null,0);</script>
+<script>ubbcode.attach.load('postattach1','postcontent1',[{"url":"https://img.nga.cn/attachments/mon_202601/01/a.png","name":"a.png","type":"img","size":2048,"dscp":"图片"}]);</script>
+<div id='comment_for_9001'>
+<span id='commentposterinfo_555'>A</span><span id='postcomment_555' class='comment'>贴条内容 &amp; 符号</span>
+<span id='commentInfo_555'><span title='reply time'>2026-01-01 12:00</span></span>
+</div>
+<div id='postsign1'></div>
+<script>commonui.postArg.proc('_555',null,null,null,null,null,null,null,null,null,555,0,null,'200',1797086800,'4,2,0','10','','','0 /','',null,0);</script>
+<span id='commentposterinfo__777'>热评</span><span id='postcomment_777'>热评内容</span>
+</body></html>
+''';
+        final parsed = NgaHtmlTopicParser.parseTopicHtml(html, tid: 1, page: 1);
+        expect(parsed, isNotNull);
+        expect(parsed!.replyList.length, 2);
+        // 旧版把 args[15] 的首位当成 score，导致推荐值与赞数错位。
+        expect(parsed.replyList['0']!.recommend, 8);
+        expect(parsed.replyList['0']!.score, 3);
+        expect(parsed.replyList['0']!.score2, 1);
+        expect(parsed.replyList['1']!.recommend, 2);
+        expect(parsed.replyList['1']!.score, 0);
+
+        final attachments = parsed.replyList['1']!.attachmentList;
+        expect(attachments.length, 1);
+        expect(attachments.first.name, 'a.png');
+        expect(attachments.first.ext, 'png');
+        expect(attachments.first.size, 2048);
+
+        final comments = parsed.replyList['1']!.commentList;
+        expect(comments.length, 1);
+        expect(comments.first.content, '贴条内容 & 符号');
+        expect(comments.first.authorId, 200);
+        expect(comments.first.recommend, 4);
+        expect(comments.first.score, 2);
+        expect(comments.first.score2, 0);
+        expect(comments.first.postDate, '2026-01-01 12:00');
+
+        expect(parsed.hotReplies, [777]);
+      },
+    );
+
+    test('TopicRepository prefers appSignedHtml and succeeds on first request', () async {
+      final db = await databaseFactoryMemory.openDatabase('app_signed_ok.db');
+      addTearDown(() => db.close());
+
+      var requests = 0;
+      RequestOptions? captured;
+      final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
+      dio.httpClientAdapter = _MemoryDioAdapter((options) async {
+        requests++;
+        captured = options;
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            json.encode({
+              'error_code': 0,
+              'template': 'read',
+              'html': _appSignedHtmlSample,
+            }),
+          ),
+          200,
+        );
+      });
+      NgaDioConfigurator(
+        () async => const CacheUser('39729454', 'cid123', 'T', true),
+      ).configure(dio);
+
+      final repo = TopicRepository(
+        db,
+        dio,
+        () async => const CacheUser('39729454', 'cid123', 'T', true),
+      );
+      final data = await repo.getTopicDetail(48099999, 1);
+
+      expect(requests, 1);
+      expect(captured!.method, 'POST');
+      expect(captured!.uri.toString(), 'https://ngabbs.com/read.php');
+      expect(captured!.headers['X-NGA-CHANNEL'], 'official');
+      expect(captured!.data.toString(), contains('app_id=1010'));
+      expect(captured!.data.toString(), contains('sign='));
+      expect(captured!.data.toString(), contains('__output=17'));
+      expect(data.replyList.length, 2);
+      expect(data.topic.tid, 48099999);
+    });
+
+    test('TopicRepository rethrows std_error without falling back', () async {
+      final db = await databaseFactoryMemory.openDatabase('app_signed_err.db');
+      addTearDown(() => db.close());
+
+      var requests = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
+      dio.httpClientAdapter = _MemoryDioAdapter((options) async {
+        requests++;
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            json.encode({
+              'error_code': 0,
+              'template': 'std_error',
+              'html':
+                  '<html><body><!--msginfostart-->帖子已被删除<!--msginfoend--></body></html>',
+            }),
+          ),
+          200,
+        );
+      });
+      NgaDioConfigurator(() async => const CacheUser('1', 'c', 'T', true))
+          .configure(dio);
+
+      final repo = TopicRepository(db, dio);
+      await expectLater(
+        repo.getTopicDetail(48099999, 1),
+        throwsA(
+          isA<NgaDioException>().having(
+            (e) => e.error?.toString() ?? '',
+            'error',
+            contains('帖子已被删除'),
+          ),
+        ),
+      );
+      expect(requests, 1);
+    });
+
+    test('TopicRepository reports deleted floor for pid lookup without fallback', () async {
+      final db = await databaseFactoryMemory.openDatabase('app_signed_pid.db');
+      addTearDown(() => db.close());
+
+      var requests = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
+      dio.httpClientAdapter = _MemoryDioAdapter((options) async {
+        requests++;
+        return ResponseBody.fromBytes(
+          utf8.encode(
+            json.encode({
+              'error_code': 0,
+              'template': 'read',
+              'html': '<html><body>没有可用楼层</body></html>',
+            }),
+          ),
+          200,
+        );
+      });
+      NgaDioConfigurator(() async => const CacheUser('1', 'c', 'T', true))
+          .configure(dio);
+
+      final repo = TopicRepository(db, dio);
+      await expectLater(
+        repo.getTopicByPid(123456),
+        throwsA(
+          isA<NgaDioException>().having(
+            (e) => e.error?.toString() ?? '',
+            'error',
+            contains('目标楼层已删除或不可见'),
+          ),
+        ),
+      );
+      expect(requests, 1);
+    });
+  });
 }
+
+const _appSignedHtmlSample = '''
+<html><head><title>App通道</title></head><body>
+<span id='postcontent0' class='postcontent ubbcode'>App一楼</span>
+<script>commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0'),null,null,null,null,null,null,0,0,null,'100',1797086600,'1,0,0','10','','','0 /','',null,0);</script>
+<span id='postcontent1' class='postcontent ubbcode'>App二楼</span>
+<script>commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1'),null,null,null,null,null,null,9001,0,null,'100',1797086700,'0,0,0','10','','','0 /','',null,0);</script>
+</body></html>
+''';
 
 class _EmptyAccountNotifier extends AccountNotifier {
   @override

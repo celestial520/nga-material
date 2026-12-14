@@ -9,7 +9,7 @@
 ## 下载与安装
 
 - 前往 [**Releases 页面**](https://github.com/celestial520/nga-material/releases) 下载最新的 `nga-material-v*-release.apk`（或 `app-release.apk`）。
-- **固定签名与无痛升级**：所有正式 Release APK 均使用同一把固定 Release 签名密钥打包（SHA-256 指纹：`04:16:1A:28:59:04:11:CD:0A:5A:C6:2B:4F:F3:A0:0F:8F:B4:37:D9:CC:77:84:2B:D9:3A:85:D0:44:6F:02:CA`）。后续发布新版本时，**直接覆盖安装即可保留全部登录状态、收藏与本地设置，无需先卸载旧版本**。
+- **固定签名与无痛升级**：所有正式 Release APK 均使用同一把固定 Release 签名密钥打包（自 `v1.1.9` 起启用全新云端固定签名，SHA-256 指纹：`31:DC:CC:4D:DB:40:97:3C:02:C5:84:8E:74:8D:9D:C1:D9:26:03:B4:0A:AD:80:BE:17:FA:AD:7A:73:44:6F:92`）。**注意：由于 `v1.1.9` 切换了签名密钥，从 `v1.1.8` 及更早版本升级需先卸载旧版再安装一次；`v1.1.9` 起后续所有版本可直接覆盖安装，保留全部登录状态、收藏与本地设置。**
 - **应用内检查更新**：打开 App → **我的** 或 **设置** → **关于与检查更新** → 点击 **检查更新**，即可自动查询 GitHub 最新 Release、查看更新日志并跳转下载 APK。
 
 ---
@@ -29,7 +29,7 @@
 - **GBK 编解码与脏 JSON 清洗**：自动转换 NGA GBK 响应、处理控制字符与脚本包装。
 - **多域名与老图床兼容**：支持在 `bbs.nga.cn`、`ngabbs.com`、`nga.178.com` 之间切换；自动把已失效的 `img.nga.178.com` / `img4.ngacn.cc` 改写为 `img.nga.cn` / `img4.nga.cn`。
 - **Cookie 安全隔离**：仅向 NGA 自有域名附加登录 Cookie，避免第三方外链泄露凭据。
-- **帖子详情多策略降级**：`read.php` 自动按 `__output=8` → Windows Phone UA → `__output=11` → `lite=js` 依次降级容错。
+- **帖子详情签名通道优先**：官方 App 签名通道优先（`POST ngabbs.com/read.php` + `__output=17` UTF-8 HTML 包装），异常时自动回退桌面网页 HTML 与 JSON 容错。
 
 ### 3. UBB 富文本与社区互动
 - 完整支持：`[quote]` 引用卡片与点击跳楼、`[collapse]` 动画折叠、`[s:...]` 全套表情（默认 / AC娘 / 新AC娘 / NG娘 / 潘斯特 / 外域三人组 / 企鹅）、`[dice]` 骰子、`[crypt]` RC4 加密内容解密、`[dict]` 词条弹窗、`[table]` 表格、`[album]` 相册、图片点击缩放与保存相册。
@@ -74,6 +74,11 @@ flutter build apk --release
 ---
 
 ## 更新日志
+
+### v1.1.9
+- **帖子详情升级为 NGA 官方 App 签名通道（`__output=17`）**：解决旧网页 JSON 截断导致的 6 连重试卡顿，开帖与翻页提速明显，失败时不再拆毁连接池。
+- **完善 HTML 帖子解析**：新增独立附件区、楼中楼贴条与热评提取；修复贴条覆盖 0 楼及赞同数/推荐值字段错位 Bug。
+- **启用 GitHub Actions 云端固定签名自动打包**：因切换到全新云端固定签名密钥，从 `v1.1.8` 及更早版本升级需先卸载旧版再安装一次，`v1.1.9` 起后续所有版本均可直接覆盖升级。
 
 ### v1.1.8
 - **新增 N02 号「极简气泡红N」图标并设为默认桌面图标**：
@@ -154,6 +159,7 @@ flutter build apk --release
 ## 致谢
 
 - 感谢开源项目 [`loshine/flutter-nga`](https://github.com/loshine/flutter-nga)，本项目的 NGA 接口适配、GBK 清洗与 UBB 解析逻辑参考了其长期积累的实践经验。
+- 感谢开源项目 [`apap6628114/lnga_harmony`](https://github.com/apap6628114/lnga_harmony)，官方 App 签名通道（`__output=17`）与 HTML 附件/贴条/热评解析思路参考了其实现。
 
 ## 开源协议
 

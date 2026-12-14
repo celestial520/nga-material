@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -6,28 +8,35 @@ import 'package:sembast/sembast.dart';
 import '../../core/app_logger.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/json_cast.dart';
+import '../core/nga_app_signer.dart';
 import '../core/nga_dio_configurator.dart';
 import '../core/nga_html_topic_parser.dart';
 import '../models/base_url_config.dart';
 import '../models/topic.dart';
 import '../models/topic_detail.dart';
 import '../models/topic_history.dart';
+import '../models/user.dart';
 
 enum _TopicFetchStrategy {
-  compactJsonDefaultUa,
-  compactJsonWindowsPhoneUa,
-  verboseJson,
-  legacyJs,
-  desktopBrowserAltHost,
-  guestNoCookie,
+  /// 官方 App 签名通道：`POST ngabbs.com/read.php` + `__output=17` UTF-8 HTML 包装。
+  appSignedHtml,
+
+  /// 桌面网页 HTML（GBK/UTF-8 自适应）。
   desktopHtml,
+
+  /// 旧 JSON 通道中相对完整的 `__output=11`。
+  verboseJson,
+
+  /// 无 Cookie 游客 JSON，用于公开帖子兜底。
+  guestNoCookie,
 }
 
 class TopicRepository {
-  TopicRepository(this.database, this._dio);
+  TopicRepository(this.database, this._dio, [this._loadDefaultUser]);
 
   final Database database;
   final Dio _dio;
+  final Future<CacheUser?> Function()? _loadDefaultUser;
   final _historyStore = intMapStoreFactory.store('topic_histories');
 
   Future<TopicListData> getTopicList({
@@ -85,17 +94,25 @@ class TopicRepository {
     int page, {
     int? authorId,
   }) async {
-    final query = 'tid=$tid&page=$page${authorId == null ? '' : '&authorid=$authorId'}';
-    return _fetchTopicDetailWithFallback(query, tid: tid, page: page);
+    final query =
+        'tid=$tid&page=$page${authorId == null ? '' : '&authorid=$authorId'}';
+    return _fetchTopicDetailWithFallback(
+      query,
+      tid: tid,
+      page: page,
+      authorId: authorId,
+    );
   }
 
   Future<TopicDetailData> getTopicByPid(int pid) async {
-    return _fetchTopicDetailWithFallback('pid=$pid', page: 1);
+    return _fetchTopicDetailWithFallback('pid=$pid', pid: pid, page: 1);
   }
 
   Future<TopicDetailData> _fetchTopicDetailWithFallback(
     String baseQuery, {
     int? tid,
+    int? pid,
+    int? authorId,
     required int page,
   }) async {
     Object? firstError;
@@ -105,6 +122,15 @@ class TopicRepository {
     for (var i = 0; i < _TopicFetchStrategy.values.length; i++) {
       final strategy = _TopicFetchStrategy.values[i];
       try {
+        if (strategy == _TopicFetchStrategy.appSignedHtml) {
+          return await _fetchByAppSignedHtml(
+            tid: tid,
+            pid: pid,
+            authorId: authorId,
+            page: page,
+          );
+        }
+
         if (strategy == _TopicFetchStrategy.desktopHtml) {
           final htmlResp = await _dio.get<String>(
             'read.php?$baseQuery',
@@ -132,29 +158,14 @@ class TopicRepository {
         }
 
         final path = switch (strategy) {
-          _TopicFetchStrategy.compactJsonDefaultUa ||
-          _TopicFetchStrategy.compactJsonWindowsPhoneUa ||
-          _TopicFetchStrategy.guestNoCookie =>
-            'read.php?__output=8&$baseQuery',
           _TopicFetchStrategy.verboseJson => 'read.php?__output=11&$baseQuery',
-          _TopicFetchStrategy.legacyJs => 'read.php?lite=js&$baseQuery',
-          _TopicFetchStrategy.desktopBrowserAltHost =>
-            'https://ngabbs.com/read.php?__output=8&$baseQuery',
-          _TopicFetchStrategy.desktopHtml => 'read.php?$baseQuery',
+          _TopicFetchStrategy.guestNoCookie => 'read.php?__output=8&$baseQuery',
+          _ => 'read.php?$baseQuery',
         };
         final headers = <String, dynamic>{};
         if (i > 0) headers['Connection'] = 'close';
-        switch (strategy) {
-          case _TopicFetchStrategy.compactJsonDefaultUa:
-          case _TopicFetchStrategy.guestNoCookie:
-            break;
-          case _TopicFetchStrategy.compactJsonWindowsPhoneUa:
-          case _TopicFetchStrategy.verboseJson:
-          case _TopicFetchStrategy.legacyJs:
-            headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
-          case _TopicFetchStrategy.desktopBrowserAltHost:
-          case _TopicFetchStrategy.desktopHtml:
-            headers['User-Agent'] = UserAgentPreset.desktop.userAgent;
+        if (strategy == _TopicFetchStrategy.verboseJson) {
+          headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
         }
         final extra = strategy == _TopicFetchStrategy.guestNoCookie
             ? const {NgaDioConfigurator.skipLoginCookieKey: true}
@@ -195,9 +206,6 @@ class TopicRepository {
           detail: '$err',
         );
         debugPrint('TopicDetail fallback ${strategy.name} failed: $err');
-        if (i + 1 < _TopicFetchStrategy.values.length) {
-          NgaDioConfigurator.resetConnectionPool(_dio);
-        }
       }
     }
 
@@ -240,6 +248,136 @@ class TopicRepository {
       detail: '$firstError',
     );
     Error.throwWithStackTrace(firstError!, firstStack!);
+  }
+
+  /// 官方 App 签名通道：`POST https://ngabbs.com/read.php` + `__output=17`。
+  ///
+  /// 返回 UTF-8 HTML 包装，避免旧网页 JSON 被服务端截断导致的反复重试。
+  Future<TopicDetailData> _fetchByAppSignedHtml({
+    int? tid,
+    int? pid,
+    int? authorId,
+    required int page,
+  }) async {
+    final user = await _loadDefaultUser?.call();
+    final fields = NgaAppSigner.buildSignedFields(
+      params: {
+        'tid': tid?.toString() ?? '',
+        'pid': pid?.toString() ?? '',
+        'topid': '',
+        'authorid': authorId?.toString() ?? '',
+        'opt': '',
+        'page': '$page',
+        '__localres': '1',
+      },
+      accessUid: user?.uid ?? '',
+      accessToken: user?.cid ?? '',
+      signParams: '',
+      output: '17',
+    );
+
+    final resp = await _dio.post<List<int>>(
+      '${NgaAppSigner.appApiBaseUrl}/read.php',
+      data: NgaAppSigner.encodeFormBody(fields),
+      options: Options(
+        headers: NgaAppSigner.buildSignedHeaders(),
+        contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        validateStatus: (s) => s != null && s < 500,
+        extra: const {NgaDioConfigurator.rawResponseKey: true},
+      ),
+    );
+
+    final raw = resp.data;
+    final body = utf8.decode(
+      raw is List<int> ? raw : const <int>[],
+      allowMalformed: true,
+    );
+
+    dynamic decoded;
+    try {
+      decoded = json.decode(body);
+    } catch (_) {
+      throw FormatException(
+        '官方 App 通道返回非 JSON（HTTP ${resp.statusCode ?? 0}）',
+      );
+    }
+    if (decoded is! Map) {
+      throw const FormatException('官方 App 通道返回结构异常');
+    }
+    final map = Map<String, dynamic>.from(decoded);
+
+    if (map['error_code']?.toString() == '15') {
+      const message = '访问过于频繁，请稍后再试';
+      throw NgaDioException(
+        requestOptions: resp.requestOptions,
+        response: resp,
+        error: message,
+        message: message,
+        kind: NgaDioErrorKind.serverError,
+      );
+    }
+
+    final html = map['html']?.toString() ?? '';
+    final template = map['template']?.toString() ?? '';
+    final msg = map['msg']?.toString() ?? '';
+
+    if (html.isNotEmpty) {
+      final looksLikeError = template == 'std_error' ||
+          (html.contains('<!--msginfostart-->') &&
+              !html.contains('commonui.postArg.proc('));
+      if (looksLikeError) {
+        final text =
+            _extractMsgInfo(html) ?? (msg.isEmpty ? 'NGA 返回错误页面' : msg);
+        throw NgaDioException(
+          requestOptions: resp.requestOptions,
+          response: resp,
+          error: text,
+          message: text,
+          kind: NgaDioErrorKind.serverError,
+        );
+      }
+      final parsed = NgaHtmlTopicParser.parseTopicHtml(
+        html,
+        tid: tid,
+        page: page,
+      );
+      if (parsed != null) return parsed;
+      if (pid != null && template == 'read') {
+        const text = '目标楼层已删除或不可见';
+        throw NgaDioException(
+          requestOptions: resp.requestOptions,
+          response: resp,
+          error: text,
+          message: text,
+          kind: NgaDioErrorKind.serverError,
+        );
+      }
+      throw const FormatException('官方 App 通道 HTML 未提取到有效楼层');
+    }
+
+    if (msg.isNotEmpty) {
+      throw NgaDioException(
+        requestOptions: resp.requestOptions,
+        response: resp,
+        error: msg,
+        message: msg,
+        kind: NgaDioErrorKind.serverError,
+      );
+    }
+    throw const FormatException('官方 App 通道返回空内容');
+  }
+
+  static String? _extractMsgInfo(String html) {
+    final match = RegExp(
+      r'<!--msginfostart-->([\s\S]*?)<!--msginfoend-->',
+      caseSensitive: false,
+    ).firstMatch(html);
+    final raw = match?.group(1);
+    if (raw == null) return null;
+    final text = raw
+        .replaceAll(RegExp(r'<!--[\s\S]*?-->|<[^>]+>'), '')
+        .trim();
+    return text.isEmpty ? null : text;
   }
 
   Future<List<TopicTag>> getTopicTagList(int fid) async {
