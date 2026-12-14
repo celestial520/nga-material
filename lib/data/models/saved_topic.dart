@@ -1,4 +1,4 @@
-import '../core/json_cast.dart';
+import '../../core/json_cast.dart';
 import 'topic_detail.dart';
 
 /// 一条「整帖离线」记录。

@@ -30,8 +30,7 @@ class SavedTopicStore {
       finder: Finder(sortOrders: [SortOrder('savedAtMs', false)]),
     );
     return [
-      for (final record in records)
-        if (record.value is Map) SavedTopicRecord.fromJson(record.value),
+      for (final record in records) SavedTopicRecord.fromJson(record.value),
     ];
   }
 

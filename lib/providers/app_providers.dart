@@ -12,7 +12,6 @@ import '../data/core/nga_dio_configurator.dart';
 import '../data/models/base_url_config.dart';
 import '../data/models/block.dart';
 import '../data/models/forum.dart';
-import '../data/models/saved_topic.dart';
 import '../data/models/user.dart';
 import '../data/repositories/forum_repository.dart';
 import '../data/repositories/message_repository.dart';
