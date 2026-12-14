@@ -139,6 +139,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
+  /// 为每个主 Tab 页面包裹柔和的淡入 + 微缩过渡。
+  ///
+  /// 保留 [IndexedStack] 以维持各页滚动位置与状态；非当前页忽略指针事件。
+  Widget _animatedPage(Widget page, int i) {
+    final active = _selectedIndex == i;
+    return IgnorePointer(
+      ignoring: !active,
+      child: AnimatedOpacity(
+        opacity: active ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: AnimatedScale(
+          scale: active ? 1.0 : 0.985,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: page,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sizeClass = WindowSizeClass.of(context);
@@ -190,7 +211,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           Expanded(
             child: IndexedStack(
               index: _selectedIndex,
-              children: _pages,
+              children: [
+                for (var i = 0; i < _pages.length; i++)
+                  _animatedPage(_pages[i], i),
+              ],
             ),
           ),
         ],

@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
+import 'page_transitions.dart';
+
 enum AppColorPreset {
   ngaClassic('NGA 经典暖黄', Color(0xFF7D5700), Color(0xFFFFF8E5)),
   m3Indigo('Material 3 靛蓝', Color(0xFF3F51B5), null),
@@ -49,8 +51,11 @@ class AppThemeBuilder {
       scaffoldBackgroundColor: scheme.surface,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.android: ParallaxDepthPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: ParallaxDepthPageTransitionsBuilder(),
+          TargetPlatform.linux: ParallaxDepthPageTransitionsBuilder(),
+          TargetPlatform.windows: ParallaxDepthPageTransitionsBuilder(),
         },
       ),
       appBarTheme: AppBarTheme(

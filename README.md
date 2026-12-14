@@ -75,6 +75,11 @@ flutter build apk --release
 
 ## 更新日志
 
+### v1.1.19
+- **旗舰视差景深推入转场（Parallax Depth Push）**：全站页面转场升级为旗舰级推入动画——入场页全幅滑入并带柔光左投影，底层旧页同步左移视差、景深微缩（至 0.95）、圆角（至 20px）与淡暗幕，配合 `Cubic(0.22, 1.0, 0.36, 1.0)` 丝滑减速曲线。核心逻辑抽为纯函数 `computeParallaxMetrics`，直接对原始动画做曲线 `transform`（零 `CurvedAnimation` 分配、零 dispose 隐患）；**静止态完全跳过 ClipRRect / 阴影 / 暗幕层**，保证列表与详情页 120Hz 滑动零额外渲染开销。Android / Fuchsia / Linux / Windows 统一启用，iOS 保留原生手势返回。
+- **首页底栏切换柔和微动效**：保留 `IndexedStack` 维持各 Tab 滚动位置与页面状态，切换时当前页淡入至 1.0 并从 0.985 微缩回弹（220ms `easeOutCubic`），非当前页忽略指针事件。
+- 新增 `test/page_transitions_test.dart`（纯函数精确数值 + 路由 push/pop 转场冒烟测试）；`flutter analyze` 零 issue，全量测试通过。
+
 ### v1.1.18
 - **BBCode 快捷工具栏与实时预览**：发帖 / 回复页正文框下方新增常驻快捷工具栏（图片、表情、加粗、删除线、引用、折叠、涂黑防剧透、文字颜色、超链接、斜体、下划线、代码块共 12 项），选中文字套标签、无选区自动插占位并定位光标；折叠标题、6 种常用文字颜色、超链接地址/显示文字均通过弹窗填写。新增纯逻辑 `bbcode_editor_utils` 处理选区规范化与标签构造。
 - **实时预览**：AppBar 新增「预览 / 编辑」切换，预览态直接复用 `NgaHtmlContentView` 渲染正文，所见即所得，点右上角铅笔返回编辑。
