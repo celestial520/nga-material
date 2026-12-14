@@ -13,11 +13,13 @@ import '../../data/models/user.dart';
 import '../../parser/content_parser.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
+import '../widgets/favorite_folder_sheet.dart';
 import '../widgets/reply_card.dart';
 import '../widgets/send_message_dialog.dart';
 import 'forum_detail_page.dart';
 import 'publish_page.dart';
 import 'share_card_page.dart';
+import 'thread_tree_page.dart';
 import 'user_profile_page.dart';
 
 typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
@@ -548,14 +550,20 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     try {
       if (_isFavourited) {
         await repo.deleteFavouriteTopic(widget.tid, 1);
+        if (mounted) {
+          setState(() => _isFavourited = false);
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('已取消收藏')));
+        }
       } else {
-        await repo.addFavouriteTopic(widget.tid);
-      }
-      if (mounted) {
-        setState(() => _isFavourited = !_isFavourited);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_isFavourited ? '已收藏主题' : '已取消收藏')),
+        // 收藏夹选择器自己会给出成功/失败提示。
+        await showFavoriteFolderPicker(
+          context: context,
+          ref: ref,
+          tid: widget.tid,
         );
+        if (mounted) setState(() => _isFavourited = true);
       }
     } catch (e) {
       if (mounted) {
@@ -916,6 +924,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     switch (action) {
       case 'only_op':
         _toggleOnlyAuthor(opId);
+      case 'tree':
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ThreadTreePage(
+              tid: widget.tid,
+              fid: widget.fid,
+              subject: widget.subject,
+              authorId: _onlyAuthorId,
+              offlinePages: widget.offlinePages,
+            ),
+          ),
+        );
       case 'fav':
         _toggleFavourite();
       case 'card':
@@ -992,6 +1012,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 value: 'only_op',
                 child: Text(_onlyAuthorId == null ? '只看楼主' : '查看全部楼层'),
               ),
+              const PopupMenuItem(value: 'tree', child: Text('切换为递进树阅读')),
               PopupMenuItem(
                 value: 'fav',
                 child: Text(_isFavourited ? '取消收藏' : '收藏帖子'),

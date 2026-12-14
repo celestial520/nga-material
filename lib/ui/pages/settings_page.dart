@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_icon_service.dart';
 import '../../core/theme.dart';
+import '../../core/thread_read_mode.dart';
 import '../../data/models/base_url_config.dart';
 import '../../data/models/block.dart';
 import '../../providers/app_providers.dart';
@@ -119,6 +120,30 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          const _SectionTitle('阅读设置'),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.account_tree_outlined),
+              title: const Text('默认帖子阅读样式'),
+              subtitle: Text(
+                settings.threadReadMode == ThreadReadMode.tree
+                    ? '递进树：楼中楼按回复关系分层展示'
+                    : '常规列表：楼层按时间顺序平铺',
+              ),
+              trailing: DropdownButton<ThreadReadMode>(
+                value: settings.threadReadMode,
+                underline: const SizedBox.shrink(),
+                onChanged: (m) {
+                  if (m != null) notifier.setThreadReadMode(m);
+                },
+                items: [
+                  for (final mode in ThreadReadMode.values)
+                    DropdownMenuItem(value: mode, child: Text(mode.label)),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 18),

@@ -8,8 +8,10 @@ import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
+import '../../data/models/vote.dart';
 import '../../providers/app_providers.dart';
 import 'nga_html_view.dart';
+import 'poll_card.dart';
 
 class ReplyCard extends ConsumerWidget {
   const ReplyCard({
@@ -284,6 +286,7 @@ class ReplyCard extends ConsumerWidget {
     final fallbackColor =
         _avatarColors[(reply.authorId ?? 0).abs() % _avatarColors.length];
     final showVotes = reply.score != 0 || (reply.score2 ?? 0) > 0;
+    final vote = reply.lou == 0 ? VoteParser.parse(reply.voteRaw) : null;
 
     return Container(
       color: isHighlighted
@@ -561,6 +564,10 @@ class ReplyCard extends ConsumerWidget {
                   onTapLink: onTapLink,
                   onTapQuote: onTapQuote,
                 ),
+                if (vote != null) ...[
+                  const SizedBox(height: 6),
+                  PollCard(reply: reply, vote: vote),
+                ],
                 if (reply.attachmentList.isNotEmpty &&
                     reply.content.trim().isEmpty) ...[
                   const SizedBox(height: 6),

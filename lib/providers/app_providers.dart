@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_icon_service.dart';
 import '../core/nga_domains.dart';
 import '../core/theme.dart';
+import '../core/thread_read_mode.dart';
 import '../data/core/app_database.dart';
 import '../data/core/nga_dio_configurator.dart';
 import '../data/models/base_url_config.dart';
@@ -43,6 +44,7 @@ class AppSettingsState {
     this.autoCheckIn = true,
     this.autoCheckUpdate = true,
     this.lastCheckInByUid = const {},
+    this.threadReadMode = ThreadReadMode.list,
   });
 
   final ThemeMode themeMode;
@@ -71,6 +73,9 @@ class AppSettingsState {
   /// 每个 uid 最近一次签到日期（`YYYY-MM-DD`）。
   final Map<String, String> lastCheckInByUid;
 
+  /// 帖子默认阅读样式（列表 / 递进树，默认列表）。
+  final ThreadReadMode threadReadMode;
+
   AppSettingsState copyWith({
     ThemeMode? themeMode,
     AppColorPreset? colorPreset,
@@ -89,6 +94,7 @@ class AppSettingsState {
     bool? autoCheckIn,
     bool? autoCheckUpdate,
     Map<String, String>? lastCheckInByUid,
+    ThreadReadMode? threadReadMode,
   }) => AppSettingsState(
         themeMode: themeMode ?? this.themeMode,
         colorPreset: colorPreset ?? this.colorPreset,
@@ -107,6 +113,7 @@ class AppSettingsState {
         autoCheckIn: autoCheckIn ?? this.autoCheckIn,
         autoCheckUpdate: autoCheckUpdate ?? this.autoCheckUpdate,
         lastCheckInByUid: lastCheckInByUid ?? this.lastCheckInByUid,
+        threadReadMode: threadReadMode ?? this.threadReadMode,
       );
 }
 
@@ -128,6 +135,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kAutoCheckIn = 'settings_auto_check_in';
   static const _kAutoCheckUpdate = 'settings_auto_check_update';
   static const _kLastCheckInByUid = 'settings_last_check_in_by_uid';
+  static const _kThreadReadMode = 'settings_thread_read_mode';
 
   static Map<String, String> _decodeStringMap(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
@@ -166,6 +174,9 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       autoCheckIn: prefs.getBool(_kAutoCheckIn) ?? true,
       autoCheckUpdate: prefs.getBool(_kAutoCheckUpdate) ?? true,
       lastCheckInByUid: _decodeStringMap(prefs.getString(_kLastCheckInByUid)),
+      threadReadMode: ThreadReadMode.fromKey(
+        prefs.getString(_kThreadReadMode),
+      ),
     );
   }
 
@@ -177,6 +188,14 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   Future<void> setAutoCheckUpdate(bool value) async {
     state = state.copyWith(autoCheckUpdate: value);
     await ref.read(appStorageProvider).prefs.setBool(_kAutoCheckUpdate, value);
+  }
+
+  Future<void> setThreadReadMode(ThreadReadMode mode) async {
+    state = state.copyWith(threadReadMode: mode);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kThreadReadMode, mode.key);
   }
 
   /// 记录某个 uid 的签到日期，仅当该 uid 当天尚未签到时写入。

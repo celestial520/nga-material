@@ -12,6 +12,7 @@ import '../core/nga_app_signer.dart';
 import '../core/nga_dio_configurator.dart';
 import '../core/nga_html_topic_parser.dart';
 import '../models/base_url_config.dart';
+import '../models/favorite_folder.dart';
 import '../models/topic.dart';
 import '../models/topic_detail.dart';
 import '../models/topic_history.dart';
@@ -65,11 +66,118 @@ class TopicRepository {
     return TopicListData.fromJson(response.data ?? const {}, page);
   }
 
-  Future<TopicListData> getFavouriteTopicList(int page) async {
+  Future<TopicListData> getFavouriteTopicList(
+    int page, {
+    String? folderId,
+  }) async {
+    final folderParam = folderId == null ? '' : '&folder=$folderId';
     final response = await _dio.get<Map<String, dynamic>>(
-      'thread.php?favor=1&__output=8&page=$page',
+      'thread.php?favor=1$folderParam&__output=8&page=$page',
     );
     return TopicListData.fromJson(response.data ?? const {}, page);
+  }
+
+  /// 官方签名通道 POST 到 nuke.php 收藏夹接口，返回解码后的 Map。
+  Future<Map<String, dynamic>> _postFolderApi({
+    required String act,
+    required Map<String, String> params,
+    required String output,
+    String signParams = '',
+  }) async {
+    final user = await _loadDefaultUser?.call();
+    final fields = NgaAppSigner.buildSignedFields(
+      params: params,
+      accessUid: user?.uid ?? '',
+      accessToken: user?.cid ?? '',
+      signParams: signParams,
+      output: output,
+    );
+    final resp = await _dio.post<List<int>>(
+      '${NgaAppSigner.appApiBaseUrl}/nuke.php?__lib=topic_favor_v2&__act=$act',
+      data: NgaAppSigner.encodeFormBody(fields),
+      options: Options(
+        headers: NgaAppSigner.buildSignedHeaders(),
+        contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        validateStatus: (s) => s != null && s < 500,
+        extra: const {NgaDioConfigurator.rawResponseKey: true},
+      ),
+    );
+    final raw = resp.data ?? const <int>[];
+    final body = utf8.decode(raw, allowMalformed: true);
+    if (body.trim().isEmpty) return const {};
+    try {
+      final decoded = json.decode(body);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return {'0': body};
+  }
+
+  /// 获取账号收藏夹目录。
+  Future<List<FavoriteFolder>> getFavoriteFolders(String uid) async {
+    final map = await _postFolderApi(
+      act: 'list_folder',
+      output: '12',
+      params: {'uid': uid, 'page': '1'},
+    );
+    return parseFavoriteFolders(map);
+  }
+
+  Future<String?> createFavoriteFolder(
+    String name, {
+    bool setDefault = false,
+  }) async {
+    final map = await _postFolderApi(
+      act: 'new_folder',
+      output: '14',
+      params: {'name': name, 'opt': setDefault ? '0' : '1'},
+    );
+    return map['0']?.toString();
+  }
+
+  Future<String?> renameFavoriteFolder(
+    String folderId,
+    String newName, {
+    bool isDefault = false,
+  }) async {
+    final map = await _postFolderApi(
+      act: 'modify_folder',
+      output: '14',
+      params: {
+        'folder': folderId,
+        'name': newName,
+        'opt': isDefault ? '0' : '1',
+      },
+    );
+    return map['0']?.toString();
+  }
+
+  Future<String?> deleteFavoriteFolder(String folderId) async {
+    final map = await _postFolderApi(
+      act: 'del_folder',
+      output: '14',
+      params: {'folder': folderId},
+    );
+    return map['0']?.toString();
+  }
+
+  Future<String?> addTopicToFolder(int tid, {String? folderId}) async {
+    final params = <String, String>{'tid': '$tid', 'pid': '0'};
+    if (folderId != null) params['folder'] = folderId;
+    final map = await _postFolderApi(
+      act: 'add',
+      output: '12',
+      params: params,
+    );
+    return map['0']?.toString();
+  }
+
+  Future<String?> removeTopicFromFolder(int tid, String folderId) async {
+    final map = await _postFolderApi(
+      act: 'del',
+      output: '14',
+      params: {'folder': folderId, 'del': '$tid'},
+    );
+    return map['0']?.toString();
   }
 
   Future<String?> addFavouriteTopic(int tid) async {
@@ -549,6 +657,50 @@ class TopicRepository {
     final isError =
         hasErrorPrefix || (code != null && code != '0') || unverified;
     return (isError: isError, message: message);
+  }
+
+  /// 提交帖子投票（官方 App 签名通道）。`code == 0` 视为成功。
+  Future<bool> submitVote(int tid, List<String> voteIds) async {
+    if (voteIds.isEmpty) return false;
+    final user = await _loadDefaultUser?.call();
+    final voteIdStr = voteIds.join(',');
+    final fields = NgaAppSigner.buildSignedFields(
+      params: {
+        'raw': '3',
+        'tid': '$tid',
+        'voteid': voteIdStr,
+      },
+      accessUid: user?.uid ?? '',
+      accessToken: user?.cid ?? '',
+      signParams: '$tid$voteIdStr',
+      output: '12',
+    );
+    final resp = await _dio.post<List<int>>(
+      '${NgaAppSigner.appApiBaseUrl}/app_api.php?__lib=subject&__act=vote',
+      data: NgaAppSigner.encodeFormBody(fields),
+      options: Options(
+        headers: NgaAppSigner.buildSignedHeaders(),
+        contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        validateStatus: (s) => s != null && s < 500,
+        extra: const {NgaDioConfigurator.rawResponseKey: true},
+      ),
+    );
+    final raw = resp.data ?? const <int>[];
+    final body = utf8.decode(raw, allowMalformed: true);
+    if (body.trim().isEmpty) return false;
+    try {
+      final decoded = json.decode(body);
+      if (decoded is Map) {
+        final code = decoded['code']?.toString();
+        if (code != null) return code == '0';
+        final err = decoded['error']?.toString();
+        if (err != null) return int.tryParse(err) == 0;
+      }
+      if (decoded is List && decoded.isNotEmpty) {
+        return decoded.first?.toString() == '0';
+      }
+    } catch (_) {}
+    return body.contains('"code":0') || body.contains("'code':0");
   }
 
   Future<ToggleLikeReaction> likeReply(int tid, int pid) =>

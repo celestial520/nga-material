@@ -3,10 +3,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/layout.dart';
+import '../../data/models/favorite_folder.dart';
 import '../../data/models/saved_topic.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/topic_history.dart';
 import '../../providers/app_providers.dart';
+import '../widgets/error_retry_view.dart';
+import '../widgets/favorite_folder_sheet.dart';
+import '../widgets/topic_action_sheet.dart';
+import '../widgets/topic_action_mixin.dart';
 import '../widgets/topic_list_tile.dart';
 import 'topic_detail_page.dart';
 
@@ -142,17 +147,112 @@ class _FavouriteTopicsTab extends ConsumerStatefulWidget {
       _FavouriteTopicsTabState();
 }
 
-class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab> {
+class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
+    with TopicActionMixin<_FavouriteTopicsTab> {
   Future<TopicListData>? _future;
+
+  /// null = 全部收藏；'' = 默认收藏夹；其它为自定义 folder id。
+  String? _folderId;
+  List<FavoriteFolder> _folders = const [];
+  int _page = 1;
+  List<Topic> _topics = const [];
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  final ScrollController _scrollCtrl = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _loadFolders();
     _reload();
   }
 
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients ||
+        _loadingMore ||
+        !_hasMore ||
+        _future == null) {
+      return;
+    }
+    if (_scrollCtrl.position.extentAfter < 300) _loadMore();
+  }
+
+  void _loadFolders() async {
+    final uid = ref.read(accountProvider).value?.activeUser?.uid ?? '';
+    if (uid.isEmpty) return;
+    try {
+      final folders = await ref
+          .read(topicRepositoryProvider)
+          .getFavoriteFolders(uid);
+      if (mounted) setState(() => _folders = folders);
+    } catch (_) {}
+  }
+
   void _reload() {
-    _future = ref.read(topicRepositoryProvider).getFavouriteTopicList(1);
+    _page = 1;
+    _topics = const [];
+    _future = ref
+        .read(topicRepositoryProvider)
+        .getFavouriteTopicList(1, folderId: _folderId);
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    final nextPage = _page + 1;
+    setState(() => _loadingMore = true);
+    try {
+      final data = await ref
+          .read(topicRepositoryProvider)
+          .getFavouriteTopicList(nextPage, folderId: _folderId);
+      if (!mounted) return;
+      final existing = _topics.map((t) => t.tid).toSet();
+      final merged = <Topic>[..._topics];
+      for (final t in data.topics) {
+        if (t.tid != null && existing.contains(t.tid)) continue;
+        merged.add(t);
+      }
+      setState(() {
+        _topics = List.unmodifiable(merged);
+        _page = nextPage;
+        _hasMore = data.topics.isNotEmpty && nextPage < data.maxPage;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _removeFavourite(Topic topic) async {
+    final tid = topic.tid;
+    if (tid == null) return;
+    final folderId = _folderId;
+    try {
+      if (folderId == null || folderId.isEmpty) {
+        await ref.read(topicRepositoryProvider).deleteFavouriteTopic(tid, _page);
+      } else {
+        await ref
+            .read(topicRepositoryProvider)
+            .removeTopicFromFolder(tid, folderId);
+      }
+      if (!mounted) return;
+      setState(_reload);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已移出收藏夹')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('移除失败：$e')),
+      );
+    }
   }
 
   @override
@@ -161,44 +261,151 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab> {
     if (user == null) {
       return const Center(child: Text('请先登录后查看云端收藏帖子'));
     }
+    final scheme = Theme.of(context).colorScheme;
     return FutureBuilder<TopicListData>(
       future: _future,
       builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
+        if (snap.connectionState == ConnectionState.waiting && _page == 1) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (snap.hasError) {
+        if (snap.hasError && _page == 1) {
           return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('加载失败: ${snap.error}'),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () => setState(_reload),
-                  child: const Text('重试'),
-                ),
-              ],
+            child: ErrorRetryView(
+              error: snap.error ?? '未知错误',
+              contextLabel: '收藏夹 ${_folderId ?? '全部'}',
+              onRetry: () => setState(_reload),
             ),
           );
         }
-        final topics = snap.data?.topics ?? const [];
-        if (topics.isEmpty) {
-          return const Center(child: Text('暂无收藏帖子'));
+        if (snap.hasData && _page == 1) {
+          _topics = snap.data!.topics;
+          _hasMore = snap.data!.topics.isNotEmpty &&
+              (snap.data!.maxPage == 0 || 1 < snap.data!.maxPage);
         }
-        return RefreshIndicator(
-          onRefresh: () async => setState(_reload),
-          child: ListView.builder(
-            itemCount: topics.length,
-            itemBuilder: (context, i) => TopicListTile(
-              topic: topics[i],
-              isSelected: widget.isTwoPane && widget.selectedTid == topics[i].tid,
-              onTap: () => widget.onTap(topics[i]),
+        final topics = _topics;
+        return Column(
+          children: [
+            _buildFolderBar(scheme),
+            Expanded(
+              child: topics.isEmpty
+                  ? const Center(child: Text('该收藏夹暂无帖子'))
+                  : RefreshIndicator(
+                      onRefresh: () async => setState(_reload),
+                      child: ListView.builder(
+                        controller: _scrollCtrl,
+                        itemCount: topics.length + (_hasMore ? 1 : 0),
+                        itemBuilder: (context, i) {
+                          if (i >= topics.length) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 20),
+                              child: Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            );
+                          }
+                          final topic = topics[i];
+                          return Dismissible(
+                            key: ValueKey('fav-topic-${topic.tid ?? i}'),
+                            direction: DismissDirection.endToStart,
+                            background: Container(
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 24),
+                              color: scheme.errorContainer,
+                              child: Icon(
+                                Icons.delete_outline,
+                                color: scheme.onErrorContainer,
+                              ),
+                            ),
+                            onDismissed: (_) => _removeFavourite(topic),
+                            child: TopicListTile(
+                              topic: topic,
+                              isSelected:
+                                  widget.isTwoPane &&
+                                  widget.selectedTid == topic.tid,
+                              onTap: () => widget.onTap(topic),
+                              onLongPress: () => _showItemActions(topic),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
             ),
-          ),
+          ],
         );
       },
     );
+  }
+
+  Widget _buildFolderBar(ColorScheme scheme) {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _folderChip('全部', null),
+                _folderChip('默认', ''),
+                for (final folder in _folders)
+                  if (!folder.isDefault)
+                    _folderChip(folder.name, folder.id),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '管理收藏夹',
+            onPressed: () => showManageFavoritesSheet(
+              context: context,
+              ref: ref,
+              onChanged: () {
+                _loadFolders();
+                if (mounted) setState(_reload);
+              },
+            ),
+            icon: const Icon(Icons.folder_shared_outlined),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _folderChip(String label, String? id) {
+    final selected = _folderId == id;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: FilterChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        onSelected: (_) {
+          if (_folderId == id) return;
+          setState(() {
+            _folderId = id;
+            _reload();
+          });
+        },
+        backgroundColor: scheme.surfaceContainerLow,
+        selectedColor: scheme.primaryContainer,
+      ),
+    );
+  }
+
+  void _showItemActions(Topic topic) async {
+    final action = await showTopicActionSheet(context, topic);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case TopicAction.favourite:
+        // 收藏页内再次收藏意义不大，直接提示。
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('该帖已在收藏夹中')),
+        );
+      case TopicAction.saveOffline:
+      case TopicAction.block:
+        await performTopicAction(action, topic);
+    }
   }
 }
 

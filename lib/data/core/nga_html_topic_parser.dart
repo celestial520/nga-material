@@ -41,6 +41,16 @@ class NgaHtmlTopicParser {
     caseSensitive: false,
   );
 
+  // 投票数据：`__INFO.vote = '...'` / `vote = '...'` 或 `#votec0` 容器内的 data 属性。
+  static final _voteJsVarRegex = RegExp(
+    r"""(?:__INFO\s*\.\s*vote|pollvote|voteinfo)\s*=\s*['"]([^'"]+)['"]""",
+    caseSensitive: false,
+  );
+  static final _voteContainerRegex = RegExp(
+    r"""id=['"]votec0['"][^>]*?(?:data-vote|data)['"]?\s*[:=]\s*['"]([^'"]+)['"]""",
+    caseSensitive: false,
+  );
+
   // 附件对象键值：兼容单引号 / 双引号 / 无引号键名的 JS 字面量与标准 JSON。
   static final _attachUrlKeyRegex = RegExp(
     r"""(?:['"]?(?:attachurl|url)['"]?)\s*:\s*['"]([^'"]*)['"]""",
@@ -158,6 +168,13 @@ class NgaHtmlTopicParser {
       replyMap['$lou'] = reply;
     }
 
+    // 主楼投票：把解析出的投票串挂到 0 楼，供 PollCard 展示。
+    final voteRaw = _parseVoteRaw(html);
+    if (voteRaw != null) {
+      final main = replyMap['0'];
+      if (main != null) main.voteRaw = voteRaw;
+    }
+
     if (replyMap.isEmpty) return null;
 
     for (final reply in replyMap.values) {
@@ -197,6 +214,14 @@ class NgaHtmlTopicParser {
       topic: topic,
       hotReplies: _parseHotReplies(html),
     );
+  }
+
+  /// 从 HTML 提取主楼投票原始串。
+  static String? _parseVoteRaw(String html) {
+    var match = _voteJsVarRegex.firstMatch(html);
+    match ??= _voteContainerRegex.firstMatch(html);
+    final raw = match?.group(1);
+    return (raw == null || raw.isEmpty) ? null : raw;
   }
 
   /// 解析 `ubbcode.attach.load('postattach$lou', ..., 'postcontent$lou', [...])` 附件数组。

@@ -205,6 +205,7 @@ class Reply {
     this.postDateTimestamp,
     required this.commentList,
     required this.attachmentList,
+    this.voteRaw,
   });
 
   String content;
@@ -223,6 +224,9 @@ class Reply {
   int? postDateTimestamp;
   List<Reply> commentList;
   List<Attachment> attachmentList;
+
+  /// 主楼投票原始数据（`键~值~...`），非投票楼层为 null。
+  String? voteRaw;
 
   factory Reply.fromJson(Map<String, dynamic> map) {
     return Reply(
@@ -246,6 +250,7 @@ class Reply {
         'Reply.attachs',
         Attachment.fromJson,
       ),
+      voteRaw: map['vote']?.toString(),
     );
   }
 
@@ -291,6 +296,7 @@ class Reply {
           'comment': [for (final c in commentList) c.toJson()],
         if (attachmentList.isNotEmpty)
           'attachs': [for (final a in attachmentList) a.toJson()],
+        if (voteRaw != null) 'vote': voteRaw,
       };
 
   String get quoteContent =>

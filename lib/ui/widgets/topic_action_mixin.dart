@@ -5,6 +5,7 @@ import '../../data/models/block.dart';
 import '../../data/models/topic.dart';
 import '../../providers/app_providers.dart';
 import 'block_topic_sheet.dart';
+import 'favorite_folder_sheet.dart';
 import 'save_topic_dialog.dart';
 import 'topic_action_sheet.dart';
 
@@ -16,6 +17,11 @@ mixin TopicActionMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   Future<void> showTopicActions(Topic topic) async {
     final action = await showTopicActionSheet(context, topic);
     if (!mounted || action == null) return;
+    await performTopicAction(action, topic);
+  }
+
+  /// 直接执行某个操作（宿主已自行选择 action 时调用）。
+  Future<void> performTopicAction(TopicAction action, Topic topic) async {
     switch (action) {
       case TopicAction.favourite:
         await _favouriteTopic(topic);
@@ -32,20 +38,7 @@ mixin TopicActionMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   Future<void> _favouriteTopic(Topic topic) async {
     final tid = topic.tid;
     if (tid == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final message =
-          await ref.read(topicRepositoryProvider).addFavouriteTopic(tid);
-      if (!mounted) return;
-      final text = message?.trim() ?? '';
-      final failed = text.contains('错误') || text.contains('失败');
-      messenger.showSnackBar(
-        SnackBar(content: Text(failed ? '收藏失败：$text' : '已加入收藏')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('收藏失败：$e')));
-    }
+    await showFavoriteFolderPicker(context: context, ref: ref, tid: tid);
   }
 
   Future<void> _saveTopicOffline(Topic topic) async {
