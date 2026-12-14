@@ -142,6 +142,47 @@ class TopicDetailData {
     );
   }
 
+
+  /// 序列化为 `fromJson` 可直接还原的原始结构，供离线整帖持久化使用。
+  Map<String, dynamic> toJson() {
+    return {
+      '__T': {
+        ...topic.toJson(),
+        'post_misc_var': {
+          if (hotReplies.isNotEmpty) '17': hotReplies.join(','),
+        },
+      },
+      '__U': {
+        for (final entry in userList.entries) entry.key: entry.value.toJson(),
+        if (groupList.isNotEmpty)
+          '__GROUPS': {
+            for (final entry in groupList.entries)
+              entry.key: {
+                '0': entry.value.name,
+                '2': entry.value.id,
+              },
+          },
+        if (medalList.isNotEmpty)
+          '__MEDALS': {
+            for (final entry in medalList.entries)
+              entry.key: {
+                '0': entry.value.image,
+                '1': entry.value.name,
+                '2': entry.value.description,
+                '3': entry.value.id,
+              },
+          },
+      },
+      '__R': {
+        for (final entry in replyList.entries) entry.key: entry.value.toJson(),
+      },
+      '__ROWS': rows,
+      '__R__ROWS': currentRows,
+      '__R__ROWS_PAGE': replyPageRows,
+      if (isPartialTruncated) '__nga_partial_truncated': true,
+    };
+  }
+
   int get maxPage =>
       replyPageRows <= 0 ? 1 : (rows / replyPageRows).ceil().clamp(1, 9999);
 }
@@ -229,6 +270,29 @@ class Reply {
     return [];
   }
 
+
+  /// 与 [Reply.fromJson] 对称的序列化（离线整帖使用）。
+  Map<String, dynamic> toJson() => {
+        'content': content,
+        if (alterInfo != null) 'alterinfo': alterInfo,
+        if (tid != null) 'tid': tid,
+        'score': score,
+        if (score2 != null) 'score_2': score2,
+        if (postDate != null) 'postdate': postDate,
+        if (authorId != null) 'authorid': authorId,
+        if (subject != null) 'subject': subject,
+        if (type != null) 'type': type,
+        if (fid != null) 'fid': fid,
+        if (pid != null) 'pid': pid,
+        if (recommend != null) 'recommend': recommend,
+        if (lou != null) 'lou': lou,
+        if (postDateTimestamp != null) 'postdatetimestamp': postDateTimestamp,
+        if (commentList.isNotEmpty)
+          'comment': [for (final c in commentList) c.toJson()],
+        if (attachmentList.isNotEmpty)
+          'attachs': [for (final a in attachmentList) a.toJson()],
+      };
+
   String get quoteContent =>
       content.length > 250 ? content.substring(0, 250) : content;
 }
@@ -295,6 +359,15 @@ class Attachment {
   final String? dscp;
   final String? name;
   final String? ext;
+
+  Map<String, dynamic> toJson() => {
+        if (attachUrl != null) 'attachurl': attachUrl,
+        if (size != null) 'size': size,
+        if (type != null) 'type': type,
+        if (dscp != null) 'dscp': dscp,
+        if (name != null) 'name': name,
+        if (ext != null) 'ext': ext,
+      };
 
   String get realUrl => '$ngaAttachmentBase/$attachUrl';
 }

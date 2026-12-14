@@ -256,6 +256,10 @@ class BlocklistSettingsPage extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final activeUser = ref.watch(accountProvider).value?.activeUser;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final activeTopics = settings.blockedTopics
+        .where((rule) => rule.isActiveAt(nowMs))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -358,6 +362,49 @@ class BlocklistSettingsPage extends ConsumerWidget {
                 ),
             ],
           ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Text('已屏蔽主题', style: Theme.of(context).textTheme.titleMedium),
+              const Spacer(),
+              Text(
+                '${activeTopics.length} 条',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (activeTopics.isEmpty)
+            Text(
+              '暂无屏蔽主题，长按版块内的帖子可设置折叠或隐藏',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            )
+          else
+            for (final rule in activeTopics)
+              Card(
+                elevation: 0,
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text(
+                    rule.subject,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    '${rule.mode.label} · ${formatBlockRemaining(rule)}',
+                  ),
+                  trailing: IconButton(
+                    tooltip: '解除屏蔽',
+                    onPressed: () => notifier.removeBlockedTopic(rule.tid),
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                  ),
+                ),
+              ),
         ],
       ),
     );

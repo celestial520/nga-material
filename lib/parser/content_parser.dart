@@ -128,6 +128,23 @@ class NgaContentParser {
     return text;
   }
 
+  static final _leadingBlankRegex = RegExp(
+    r'^(?:\s|&nbsp;|<br\s*/?>)+',
+    caseSensitive: false,
+  );
+
+  /// 去掉贴条正文开头连续的空白、`\r\n`、`<br>`、`&nbsp;`，
+  /// 避免每条贴条上方出现一大片留白。
+  static String stripLeadingBlank(String text) {
+    var result = text;
+    for (var i = 0; i < 20; i++) {
+      final next = result.replaceFirst(_leadingBlankRegex, '');
+      if (next == result) break;
+      result = next;
+    }
+    return result;
+  }
+
   static String parseComment(
     String? content, {
     int? authorId,
@@ -139,6 +156,7 @@ class NgaContentParser {
     if (content == null || content.isEmpty) return '';
     var text = _LesserNukeParser().parse(code_utils.unescapeHtml(content));
     text = _CommentParser().parse(text);
+    text = stripLeadingBlank(text);
     return parse(
       text,
       authorId: authorId,

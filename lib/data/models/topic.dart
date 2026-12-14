@@ -118,6 +118,24 @@ class Topic {
     );
   }
 
+  /// 与 [Topic.fromJson] 对称的序列化（仅保留回读所需字段）。
+  Map<String, dynamic> toJson() => {
+        if (tid != null) 'tid': tid,
+        if (fid != null) 'fid': fid,
+        if (author != null) 'author': author,
+        if (authorId != null) 'authorid': authorId,
+        if (subject != null) 'subject': subject,
+        if (icon != null) 'icon': icon,
+        if (postDate != null) 'postdate': postDate,
+        if (lastPost != null) 'lastpost': lastPost,
+        if (lastModify != null) 'lastmodify': lastModify,
+        if (recommend != null) 'recommend': recommend,
+        if (type != null) 'type': type,
+        if (replies != null) 'replies': replies,
+        if (topicMisc != null) 'topic_misc': topicMisc,
+        if (parent?.name != null) 'parent': {'2': parent!.name},
+      };
+
   bool get hasAttachment =>
       (type ?? 0) & kTopicMaskTypeAttachment == kTopicMaskTypeAttachment;
   bool get isAssemble =>

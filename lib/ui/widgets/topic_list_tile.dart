@@ -11,6 +11,7 @@ class TopicListTile extends ConsumerWidget {
     super.key,
     required this.topic,
     required this.onTap,
+    this.onLongPress,
     this.isSelected = false,
     this.isVisited = false,
     this.showForumName = true,
@@ -18,6 +19,9 @@ class TopicListTile extends ConsumerWidget {
 
   final Topic topic;
   final VoidCallback onTap;
+
+  /// 长按弹出帖子操作面板（收藏 / 离线保存 / 屏蔽主题）。
+  final VoidCallback? onLongPress;
   final bool isSelected;
   final bool isVisited;
   final bool showForumName;
@@ -59,6 +63,7 @@ class TopicListTile extends ConsumerWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Column(

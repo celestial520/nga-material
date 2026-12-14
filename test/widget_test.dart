@@ -20,11 +20,13 @@ import 'package:nga_material/data/core/nga_dio_configurator.dart';
 import 'package:nga_material/data/core/nga_html_topic_parser.dart';
 import 'package:nga_material/data/models/base_url_config.dart';
 import 'package:nga_material/data/models/block.dart';
+import 'package:nga_material/data/models/saved_topic.dart';
 import 'package:nga_material/data/models/forum.dart';
 import 'package:nga_material/data/models/topic.dart';
 import 'package:nga_material/data/models/topic_detail.dart';
 import 'package:nga_material/data/models/user.dart';
 import 'package:nga_material/data/repositories/forum_repository.dart';
+import 'package:nga_material/data/repositories/saved_topic_store.dart';
 import 'package:nga_material/data/repositories/topic_repository.dart';
 import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
@@ -1368,6 +1370,189 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       expect(shareCardPixelRatio(6000), closeTo(8000 / 6000, 1e-9));
       // 超长图不允许低于 1.0，否则文字会糊到不可读
       expect(shareCardPixelRatio(20000), 1.0);
+    });
+  });
+
+  group('v1.1.13 comments, blocked topics & offline store', () {
+    test('formatCommentDate renders YYYY年M月D日 without zero padding', () {
+      final ts = DateTime(2025, 3, 8, 9, 30).millisecondsSinceEpoch ~/ 1000;
+      expect(code_utils.formatCommentDate(ts), '2025年3月8日');
+      expect(code_utils.formatCommentDate(null, '2025-12-01 10:00'), '2025年12月1日');
+      expect(code_utils.formatCommentDate(null, '25-07-04 08:00'), '2025年7月4日');
+      expect(code_utils.formatCommentDate(null, '2026/2/9'), '2026年2月9日');
+      expect(code_utils.formatCommentDate(null, null), '');
+      expect(code_utils.formatCommentDate(0, ''), '');
+    });
+
+    test('parseComment strips leading blank lines, br and nbsp', () {
+      expect(
+        NgaContentParser.stripLeadingBlank('\n\n <br/> &nbsp;  你好'),
+        '你好',
+      );
+      expect(
+        NgaContentParser.stripLeadingBlank('<BR>\r\n&nbsp;<br />正文'),
+        '正文',
+      );
+      expect(NgaContentParser.stripLeadingBlank('  正文  '), '正文  ');
+
+      final html = NgaContentParser.parseComment('\n\n<br/>贴条正文');
+      expect(html.contains('贴条正文'), isTrue);
+      expect(html.trimLeft().startsWith('<br'), isFalse);
+    });
+
+    test('BlockedTopicRule expiry and JSON round trip', () {
+      final now = DateTime(2025, 1, 1, 12).millisecondsSinceEpoch;
+      final rule = BlockedTopicRule(
+        tid: 42,
+        subject: '某个主题',
+        mode: BlockedTopicMode.hide,
+        expireAtMs: now + 1000,
+        createdAtMs: now,
+      );
+      expect(rule.isActiveAt(now), isTrue);
+      expect(rule.isActiveAt(now + 999), isTrue);
+      // 到期时刻即失效
+      expect(rule.isActiveAt(now + 1000), isFalse);
+
+      final decoded = BlockedTopicRule.fromJson(
+        json.decode(json.encode(rule.toJson())) as Map,
+      );
+      expect(decoded.tid, 42);
+      expect(decoded.subject, '某个主题');
+      expect(decoded.mode, BlockedTopicMode.hide);
+      expect(decoded.expireAtMs, now + 1000);
+
+      final permanent = BlockedTopicRule(
+        tid: 43,
+        subject: '永久屏蔽',
+        mode: BlockedTopicMode.collapse,
+        createdAtMs: now,
+      );
+      expect(permanent.isPermanent, isTrue);
+      expect(permanent.isActiveAt(now + 86400000 * 365), isTrue);
+
+      final kept = decodeBlockedTopicRules(
+        json.encode([rule.toJson(), permanent.toJson()]),
+        nowMs: now + 5000,
+      );
+      expect(kept.length, 1);
+      expect(kept.first.tid, 43);
+    });
+
+    test('formatBlockExpiryHint shows today or absolute date', () {
+      final now = DateTime(2025, 1, 1, 10);
+      expect(formatBlockExpiryHint(null), contains('永久'));
+      expect(
+        formatBlockExpiryHint(
+          DateTime(2025, 1, 1, 18, 5).millisecondsSinceEpoch,
+          now: now,
+        ),
+        '今天 18:05 自动解除',
+      );
+      expect(
+        formatBlockExpiryHint(
+          DateTime(2025, 1, 3, 9, 0).millisecondsSinceEpoch,
+          now: now,
+        ),
+        '2025-01-03 09:00 自动解除',
+      );
+    });
+
+    test('TopicDetailData survives offline serialization round trip', () {
+      final source = TopicDetailData.fromJson({
+        '__T': {'tid': 456, 'fid': 7, 'subject': '离线帖子', 'authorid': 1},
+        '__U': {
+          '1': {'uid': 1, 'username': 'Alice', 'regdate': 1600000000},
+        },
+        '__R': {
+          '0': {
+            'pid': 100,
+            'tid': 456,
+            'authorid': 1,
+            'lou': 0,
+            'content': '主楼正文',
+            'postdatetimestamp': 1797086600,
+            'comment': [
+              {
+                'pid': 555,
+                'authorid': 1,
+                'content': '贴条内容',
+                'postdatetimestamp': 1797086700,
+              },
+            ],
+          },
+          '1': {
+            'pid': 101,
+            'tid': 456,
+            'authorid': 1,
+            'lou': 1,
+            'content': '一楼正文',
+            'score': 3,
+            'score_2': 1,
+          },
+        },
+        '__ROWS': 40,
+        '__R__ROWS_PAGE': 20,
+      });
+
+      final restored = TopicDetailData.fromJson(source.toJson());
+      expect(restored.topic.tid, 456);
+      expect(restored.topic.subject, '离线帖子');
+      expect(restored.userList['1']?.username, 'Alice');
+      expect(restored.replyList.keys.toSet(), source.replyList.keys.toSet());
+      expect(restored.replyList['0']?.content, '主楼正文');
+      expect(restored.replyList['0']?.commentList.length, 1);
+      expect(restored.replyList['0']?.commentList.first.content, '贴条内容');
+      expect(restored.replyList['1']?.score, 3);
+      expect(restored.replyList['1']?.score2, 1);
+      expect(restored.rows, 40);
+      expect(restored.replyPageRows, 20);
+      expect(restored.maxPage, 2);
+    });
+
+    test('SavedTopicStore persists, lists and deletes offline topics', () async {
+      final db = await databaseFactoryMemory.openDatabase('saved_topics_test.db');
+      addTearDown(() => db.close());
+      final store = SavedTopicStore(db);
+
+      final page = TopicDetailData.fromJson({
+        '__T': {'tid': 900, 'fid': 7, 'subject': '离线主题'},
+        '__U': {'1': {'uid': 1, 'username': 'Bob'}},
+        '__R': {
+          '0': {'pid': 1, 'tid': 900, 'authorid': 1, 'lou': 0, 'content': '离线'},
+        },
+        '__ROWS': 1,
+      }).toJson();
+
+      await store.save(
+        SavedTopicRecord(
+          tid: 900,
+          fid: 7,
+          subject: '离线主题',
+          author: 'Bob',
+          savedAtMs: 1700000000000,
+          totalPages: 3,
+          capped: true,
+          pages: [page],
+        ),
+      );
+
+      expect(await store.exists(900), isTrue);
+      final loaded = await store.get(900);
+      expect(loaded, isNotNull);
+      expect(loaded!.subject, '离线主题');
+      expect(loaded.savedPages, 1);
+      expect(loaded.totalPages, 3);
+      expect(loaded.capped, isTrue);
+      expect(loaded.toDetailPages().single.replyList['0']?.content, '离线');
+
+      final all = await store.list();
+      expect(all.length, 1);
+      expect(all.first.tid, 900);
+
+      await store.delete(900);
+      expect(await store.exists(900), isFalse);
+      expect((await store.list()).isEmpty, isTrue);
     });
   });
 }

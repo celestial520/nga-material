@@ -31,6 +31,7 @@ class TopicDetailPage extends ConsumerStatefulWidget {
     this.authorId,
     this.embedded = false,
     this.onClose,
+    this.offlinePages,
   });
 
   final int tid;
@@ -39,6 +40,9 @@ class TopicDetailPage extends ConsumerStatefulWidget {
   final int? authorId;
   final bool embedded;
   final VoidCallback? onClose;
+
+  /// 离线阅读：直接使用本地已保存的整帖楼层，不再请求网络。
+  final List<TopicDetailData>? offlinePages;
 
   @override
   ConsumerState<TopicDetailPage> createState() => _TopicDetailPageState();
@@ -79,7 +83,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     super.initState();
     _onlyAuthorId = widget.authorId;
     _scrollCtrl.addListener(_onScroll);
-    _loadPage(1);
+    final offline = widget.offlinePages;
+    if (offline != null && offline.isNotEmpty) {
+      _applyOfflinePages(offline);
+    } else {
+      _loadPage(1);
+    }
   }
 
   @override
@@ -212,11 +221,31 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     });
   }
 
+  bool get _offline => widget.offlinePages != null;
+
+  void _applyOfflinePages(List<TopicDetailData> pages) {
+    _replyKeys.clear();
+    _pagesData.clear();
+    for (var i = 0; i < pages.length; i++) {
+      _pagesData[i + 1] = pages[i];
+    }
+    _rebuildMergedCaches();
+    _data = pages.first;
+    _loadedStartPage = 1;
+    _loadedEndPage = pages.length;
+    _currentPage = 1;
+    _maxPage = pages.length;
+    _loading = false;
+    _loadingMore = false;
+    _error = null;
+  }
+
   Future<void> _loadPage(
     int page, {
     double scrollToOffset = 0,
     int? highlightPid,
   }) async {
+    if (_offline) return;
     final gen = ++_loadGeneration;
     setState(() {
       _loading = true;
@@ -269,6 +298,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   }
 
   Future<void> _loadNextPage() async {
+    if (_offline) return;
     if (_loading || _loadingMore || _loadedEndPage >= _maxPage) return;
     final nextPage = _loadedEndPage + 1;
     final gen = _loadGeneration;
@@ -1149,6 +1179,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         groupName: group,
                         topicAuthorId: _data?.topic.authorId,
                         quoteBodyByPid: quoteCache,
+                        users: _mergedUsers,
+                        onTapCommentUser: (uid, username) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => UserProfilePage(
+                                uid: '$uid',
+                                username: username,
+                              ),
+                            ),
+                          );
+                        },
                         isHot: isHot,
                         isHighlighted: isHighlighted,
                         isFilteringAuthor:

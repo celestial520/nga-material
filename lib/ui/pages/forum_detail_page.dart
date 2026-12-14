@@ -2,10 +2,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
+import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
 import '../../providers/app_providers.dart';
+import '../widgets/block_topic_sheet.dart';
+import '../widgets/blocked_topic_tile.dart';
 import '../widgets/error_retry_view.dart';
+import '../widgets/save_topic_dialog.dart';
+import '../widgets/topic_action_sheet.dart';
 import '../widgets/topic_list_tile.dart';
 import 'publish_page.dart';
 import 'search_page.dart';
@@ -39,6 +44,9 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
   SelectedTopic? _selectedTopic;
   final ScrollController _scrollCtrl = ScrollController();
 
+  /// 被折叠屏蔽、但用户临时点开查看的帖子。
+  final Set<int> _expandedBlocked = {};
+
   @override
   void initState() {
     super.initState();
@@ -58,6 +66,79 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
         _scrollCtrl.position.maxScrollExtent - 280) {
       _load(refresh: false);
     }
+  }
+
+  Future<void> _showTopicActions(Topic topic) async {
+    final action = await showTopicActionSheet(context, topic);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case TopicAction.favourite:
+        await _favouriteTopic(topic);
+      case TopicAction.saveOffline:
+        await _saveTopicOffline(topic);
+      case TopicAction.block:
+        await _blockTopic(topic);
+    }
+  }
+
+  Future<void> _favouriteTopic(Topic topic) async {
+    final tid = topic.tid;
+    if (tid == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final message =
+          await ref.read(topicRepositoryProvider).addFavouriteTopic(tid);
+      if (!mounted) return;
+      final text = message?.trim() ?? '';
+      final failed = text.contains('错误') || text.contains('失败');
+      messenger.showSnackBar(
+        SnackBar(content: Text(failed ? '收藏失败：$text' : '已加入收藏')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('收藏失败：$e')));
+    }
+  }
+
+  Future<void> _saveTopicOffline(Topic topic) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await showSaveTopicDialog(
+      context: context,
+      topic: topic,
+      repository: ref.read(topicRepositoryProvider),
+      store: ref.read(savedTopicStoreProvider),
+    );
+    if (!mounted || result == null) return;
+    if (result.cancelled) {
+      messenger.showSnackBar(const SnackBar(content: Text('已取消保存')));
+      return;
+    }
+    if (result.error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('保存失败：${result.error}')),
+      );
+      return;
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.capped
+              ? '已保存前 ${result.savedPages} 页（单次上限 50 页）'
+              : '整帖已保存到离线列表（共 ${result.savedPages} 页）',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _blockTopic(Topic topic) async {
+    final rule = await showBlockTopicSheet(context, topic);
+    if (!mounted || rule == null) return;
+    await ref.read(settingsProvider.notifier).addBlockedTopic(rule);
+    if (!mounted) return;
+    setState(() => _expandedBlocked.remove(rule.tid));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已${rule.mode.label}该主题')),
+    );
   }
 
   Future<void> _load({required bool refresh}) async {
@@ -114,8 +195,15 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
     );
     final visitedIds = ref.watch(historyTopicIdsProvider).value ?? const <int>{};
     final blockMatcher = ref.watch(blockMatcherProvider);
-    final visibleTopics =
-        _topics.where((t) => !blockMatcher.matchesTopic(t)).toList();
+    final blockedRules = ref.watch(blockedTopicRulesProvider);
+    final rows = <({Topic topic, BlockedTopicRule? rule})>[];
+    for (final topic in _topics) {
+      if (blockMatcher.matchesTopic(topic)) continue;
+      final tid = topic.tid;
+      final rule = tid == null ? null : blockedRules[tid];
+      if (rule != null && rule.mode == BlockedTopicMode.hide) continue;
+      rows.add((topic: topic, rule: rule));
+    }
 
     return MasterDetailLayout(
       masterBuilder: (paneContext, isTwoPane) => Scaffold(
@@ -185,9 +273,9 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
                 ),
               ),
             Expanded(
-              child: _loading && visibleTopics.isEmpty
+              child: _loading && rows.isEmpty
                   ? const Center(child: CircularProgressIndicator())
-                  : _error != null && visibleTopics.isEmpty
+                  : _error != null && rows.isEmpty
                   ? ErrorRetryView(
                       error: _error!,
                       contextLabel: '版块 ${widget.title} (fid=${widget.fid})',
@@ -199,10 +287,9 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
                         controller: _scrollCtrl,
                         scrollCacheExtent: ScrollCacheExtent.pixels(800),
                         padding: const EdgeInsets.only(top: 4, bottom: 84),
-                        itemCount:
-                            visibleTopics.length + (_loadingMore ? 1 : 0),
+                        itemCount: rows.length + (_loadingMore ? 1 : 0),
                         itemBuilder: (context, index) {
-                          if (index >= visibleTopics.length) {
+                          if (index >= rows.length) {
                             return const Padding(
                               padding: EdgeInsets.all(16),
                               child: Center(
@@ -210,10 +297,28 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage> {
                               ),
                             );
                           }
-                          final topic = visibleTopics[index];
+                          final row = rows[index];
+                          final topic = row.topic;
                           final selected =
                               isTwoPane && _selectedTopic?.tid == topic.tid;
+                          final rule = row.rule;
+                          if (rule != null &&
+                              !_expandedBlocked.contains(rule.tid)) {
+                            return BlockedTopicTile(
+                              rule: rule,
+                              onExpand: () =>
+                                  setState(() => _expandedBlocked.add(rule.tid)),
+                              onRemove: () async {
+                                await ref
+                                    .read(settingsProvider.notifier)
+                                    .removeBlockedTopic(rule.tid);
+                                if (!mounted) return;
+                                setState(() => _expandedBlocked.remove(rule.tid));
+                              },
+                            );
+                          }
                           return TopicListTile(
+                            onLongPress: () => _showTopicActions(topic),
                             topic: topic,
                             isSelected: selected,
                             isVisited:

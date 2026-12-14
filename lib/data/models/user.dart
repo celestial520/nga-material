@@ -56,6 +56,25 @@ class User {
     );
   }
 
+  /// 与 [User.fromJson] 对称的序列化（离线整帖使用）。
+  Map<String, dynamic> toJson() => {
+        if (uid != null) 'uid': uid,
+        if (username != null) 'username': username,
+        if (credit != null) 'credit': credit,
+        if (medal != null) 'medal': medal,
+        if (reputation != null) 'reputation': reputation,
+        if (groupId != null) 'groupid': groupId,
+        if (memberId != null) 'memberid': memberId,
+        if (avatar != null) 'avatar': avatar,
+        if (avatarList != null) 'avatarList': avatarList,
+        if (honor != null) 'honor': honor,
+        if (regDate != null) 'regdate': regDate,
+        if (postNum != null) 'postnum': postNum,
+        if (rvrc != null) 'rvrc': rvrc,
+        if (money != null) 'money': money,
+        if (signature != null) 'signature': signature,
+      };
+
   String get displayReputation => '${rvrc != null ? rvrc! / 10.0 : 0.0}';
 }
 

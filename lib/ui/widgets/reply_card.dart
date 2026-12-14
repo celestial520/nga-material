@@ -1,4 +1,5 @@
 ﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,6 +34,8 @@ class ReplyCard extends ConsumerWidget {
     this.onEditNote,
     this.onBlockUser,
     this.onGenerateCard,
+    this.users = const {},
+    this.onTapCommentUser,
   });
 
   final Reply reply;
@@ -55,6 +58,10 @@ class ReplyCard extends ConsumerWidget {
   final VoidCallback? onEditNote;
   final VoidCallback? onBlockUser;
   final VoidCallback? onGenerateCard;
+
+  /// 楼层用户表（`uid -> User`），用于贴条作者昵称与头像。
+  final Map<String, User> users;
+  final void Function(int uid, String? username)? onTapCommentUser;
 
   static const _avatarColors = [
     Color(0xFF90CAF9),
@@ -276,6 +283,7 @@ class ReplyCard extends ConsumerWidget {
     final timeStr = _formatRelativeTime();
     final fallbackColor =
         _avatarColors[(reply.authorId ?? 0).abs() % _avatarColors.length];
+    final showVotes = reply.score != 0 || (reply.score2 ?? 0) > 0;
 
     return Container(
       color: isHighlighted
@@ -570,102 +578,41 @@ class ReplyCard extends ConsumerWidget {
                     ],
                   ),
                 ],
-                if (reply.commentList.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '贴条 (${reply.commentList.length})',
-                          style: textTheme.labelMedium?.copyWith(
-                            color: scheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        for (final c in reply.commentList) ...[
-                          NgaHtmlContentView(
-                            content: c.content,
-                            authorId: c.authorId,
-                            tid: c.tid,
-                            pid: c.pid,
-                            postDateTimestamp: c.postDateTimestamp,
-                            isComment: true,
-                            onTapLink: onTapLink,
-                          ),
-                          if (c != reply.commentList.last)
-                            const Divider(height: 10),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-                if (reply.score != 0 || (reply.score2 ?? 0) != 0) ...[
+                if (showVotes) ...[
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      InkWell(
-                        borderRadius: BorderRadius.circular(8),
+                      _VotePill(
+                        icon: Icons.thumb_up_outlined,
+                        label: '${reply.score}',
+                        tooltip: '赞同',
                         onTap: onLike,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.thumb_up_outlined,
-                                size: 14,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${reply.score}',
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ),
                       const SizedBox(width: 8),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(8),
+                      _VotePill(
+                        icon: Icons.thumb_down_outlined,
+                        label: (reply.score2 ?? 0) > 0 ? '${reply.score2}' : null,
+                        tooltip: '反对',
                         onTap: onDislike,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.thumb_down_outlined,
-                                size: 14,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${reply.score2 ?? 0}',
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ),
                     ],
+                  ),
+                ],
+                if (reply.commentList.isNotEmpty) ...[
+                  if (showVotes) ...[
+                    const SizedBox(height: 6),
+                    Divider(
+                      height: 16,
+                      thickness: 0.6,
+                      color: scheme.outlineVariant.withValues(alpha: 0.5),
+                    ),
+                  ] else
+                    const SizedBox(height: 8),
+                  _CommentSection(
+                    comments: reply.commentList,
+                    users: users,
+                    onTapCommentUser: onTapCommentUser,
+                    onTapLink: onTapLink,
                   ),
                 ],
               ],
@@ -703,6 +650,327 @@ class _AvatarInitialBox extends StatelessWidget {
           color: Colors.black87,
         ),
       ),
+    );
+  }
+}
+
+/// 赞同 / 反对的圆角浅灰胶囊。
+class _VotePill extends StatelessWidget {
+  const _VotePill({
+    required this.icon,
+    required this.onTap,
+    this.label,
+    this.tooltip,
+  });
+
+  final IconData icon;
+  final String? label;
+  final String? tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+          if (label != null) ...[
+            const SizedBox(width: 4),
+            Text(
+              label!,
+              style: textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    return Tooltip(
+      message: tooltip ?? '',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: pill,
+      ),
+    );
+  }
+}
+
+/// 首字彩色方形头像（无头像时使用）。
+class _CommentAvatar extends StatelessWidget {
+  const _CommentAvatar({
+    required this.size,
+    required this.radius,
+    required this.name,
+    required this.color,
+    this.avatarUrl,
+  });
+
+  final double size;
+  final double radius;
+  final String name;
+  final Color color;
+  final String? avatarUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final letter = name.isEmpty ? '?' : name.characters.first;
+    final fallback = Container(
+      color: color.withValues(alpha: 0.45),
+      alignment: Alignment.center,
+      child: Text(
+        letter,
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: size * 0.44,
+          color: Colors.black87,
+        ),
+      ),
+    );
+    final url = avatarUrl;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: url == null
+            ? fallback
+            : CachedNetworkImage(
+                imageUrl: url,
+                width: size,
+                height: size,
+                memCacheWidth: 120,
+                memCacheHeight: 120,
+                fit: BoxFit.cover,
+                errorWidget: (_, _, _) => fallback,
+              ),
+      ),
+    );
+  }
+}
+
+/// 贴条（评论）区：Re:Source 极简平铺风格，全部展开。
+class _CommentSection extends StatelessWidget {
+  const _CommentSection({
+    required this.comments,
+    required this.users,
+    this.onTapCommentUser,
+    this.onTapLink,
+  });
+
+  final List<Reply> comments;
+  final Map<String, User> users;
+  final void Function(int uid, String? username)? onTapCommentUser;
+  final NgaLinkHandler? onTapLink;
+
+  /// 柔和马卡龙色板，按 uid / 昵称稳定哈希取色。
+  static const _palette = [
+    Color(0xFF90CAF9),
+    Color(0xFFA5D6A7),
+    Color(0xFFCE93D8),
+    Color(0xFFFFCC80),
+    Color(0xFF80CBC4),
+    Color(0xFFF48FB1),
+    Color(0xFFB0BEC5),
+    Color(0xFFFFAB91),
+  ];
+
+  static final _richRegex = RegExp(r'\[/?[a-zA-Z]|<[a-zA-Z]');
+
+  bool _hasRichMarkup(String content) => _richRegex.hasMatch(content);
+
+  User? _userOf(Reply c) {
+    final key = c.authorId?.toString() ?? '';
+    if (key.isEmpty) return null;
+    return users[key];
+  }
+
+  String _displayName(Reply c) {
+    final raw = _userOf(c)?.username?.trim() ?? '';
+    if (raw.isNotEmpty) return getShowName(raw);
+    return c.authorId != null ? 'UID ${c.authorId}' : '匿名用户';
+  }
+
+  String? _avatarOf(Reply c) {
+    final raw = _userOf(c)?.avatar?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final url = normalizeNgaImageUrl(raw);
+    return url.startsWith('http') ? url : null;
+  }
+
+  Color _colorOf(Reply c) {
+    final seed = '${c.authorId ?? ''}|${_displayName(c)}';
+    var hash = 0;
+    for (final unit in seed.codeUnits) {
+      hash = (hash * 31 + unit) & 0x7fffffff;
+    }
+    return _palette[hash % _palette.length];
+  }
+
+  void _openUser(Reply c) {
+    final uid = c.authorId;
+    final handler = onTapCommentUser;
+    if (uid == null || handler == null) return;
+    handler(uid, _userOf(c)?.username);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    // 标题右侧迷你头像：按贴条作者去重，最多 5 个。
+    final seen = <String>{};
+    final previews = <Reply>[];
+    for (final c in comments) {
+      final key = c.authorId?.toString() ?? 'name:${_displayName(c)}';
+      if (!seen.add(key)) continue;
+      previews.add(c);
+      if (previews.length >= 5) break;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 2,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '评论',
+              style: textTheme.labelMedium?.copyWith(
+                color: scheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              ' · ${comments.length} 条',
+              style: textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: 2),
+            for (final c in previews)
+              _CommentAvatar(
+                size: 20,
+                radius: 4,
+                name: _displayName(c),
+                color: _colorOf(c),
+                avatarUrl: _avatarOf(c),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < comments.length; i++)
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: i == comments.length - 1 ? 0 : 10,
+            ),
+            child: _buildItem(context, comments[i]),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildItem(BuildContext context, Reply c) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final name = _displayName(c);
+    final dateText = code_utils.formatCommentDate(
+      c.postDateTimestamp,
+      c.postDate,
+    );
+    final bodyStyle =
+        textTheme.bodyMedium?.copyWith(
+          fontSize: 13.5,
+          height: 1.4,
+          color: scheme.onSurface,
+        ) ??
+        TextStyle(fontSize: 13.5, height: 1.4, color: scheme.onSurface);
+    final nameStyle = textTheme.labelMedium?.copyWith(
+      color: scheme.primary,
+      fontWeight: FontWeight.w600,
+    );
+    final plain = !_hasRichMarkup(c.content);
+
+    final Widget body;
+    if (plain) {
+      body = Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: name,
+              style: nameStyle,
+              recognizer: TapGestureRecognizer()..onTap = () => _openUser(c),
+            ),
+            const TextSpan(text: '  '),
+            TextSpan(text: c.content.trim(), style: bodyStyle),
+          ],
+        ),
+        style: bodyStyle,
+      );
+    } else {
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: () => _openUser(c),
+            child: Text(name, style: nameStyle),
+          ),
+          const SizedBox(height: 2),
+          NgaHtmlContentView(
+            content: c.content,
+            authorId: c.authorId,
+            tid: c.tid,
+            pid: c.pid,
+            postDateTimestamp: c.postDateTimestamp,
+            isComment: true,
+            onTapLink: onTapLink,
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: () => _openUser(c),
+          child: _CommentAvatar(
+            size: 30,
+            radius: 6,
+            name: name,
+            color: _colorOf(c),
+            avatarUrl: _avatarOf(c),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: body),
+        if (dateText.isNotEmpty) ...[
+          const SizedBox(width: 6),
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Text(
+              dateText,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

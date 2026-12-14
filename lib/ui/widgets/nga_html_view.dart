@@ -116,11 +116,21 @@ class NgaHtml extends StatelessWidget {
     final primaryCss = _cssColor(scheme.primary);
     final borderCss = '1px solid ${_cssColor(scheme.outlineVariant)}';
 
+    // 引用面板统一字号：跟随阅读字号缩放（0.92 倍），折叠态/展开态/短引用共用。
+    final quoteFontSize = (textStyle?.fontSize ?? 15.0) * 0.92;
+    final quoteLineHeight = textStyle?.height ?? 1.45;
+    final quoteBodyStyle = TextStyle(
+      fontSize: quoteFontSize,
+      height: quoteLineHeight,
+      color: scheme.onSurfaceVariant,
+    );
+
     return HtmlWidget(
       html,
       textStyle: textStyle,
       buildAsync: false,
       factoryBuilder: () => _NgaWidgetFactory(
+        quoteBodyStyle: quoteBodyStyle,
         onTapQuote: onTapQuote,
         onTapImage: (url) {
           Navigator.of(context).push(
@@ -133,6 +143,12 @@ class NgaHtml extends StatelessWidget {
         switch (element.localName) {
           case 'a':
             return {'color': primaryCss};
+          case 'nga_quote':
+            return {
+              'font-size': '${quoteFontSize.toStringAsFixed(1)}px',
+              'line-height': '$quoteLineHeight',
+              'color': _cssColor(scheme.onSurfaceVariant),
+            };
           case 'nga_dict':
             return {
               'color': primaryCss,
@@ -250,7 +266,14 @@ class _RenderEmoticonBaseline extends RenderProxyBox {
 }
 
 class _NgaWidgetFactory extends WidgetFactory {
-  _NgaWidgetFactory({this.onTapQuote, required this.onTapImage});
+  _NgaWidgetFactory({
+    required this.quoteBodyStyle,
+    this.onTapQuote,
+    required this.onTapImage,
+  });
+
+  /// 引用正文统一样式（折叠态测量、折叠态文本、短引用正文共用）。
+  final TextStyle quoteBodyStyle;
 
   /// 正文内嵌图片解码目标宽度。看大图走 [PhotoPreviewPage]，那里仍是原图。
   static const int inlineImageDecodeWidth = 1080;
@@ -280,6 +303,7 @@ class _NgaWidgetFactory extends WidgetFactory {
         tree.register(
           BuildOp(
             onRenderBlock: (tree, placeholder) => _QuoteCard(
+              quoteBodyStyle: quoteBodyStyle,
               attributes: {
                 for (final e in tree.element.attributes.entries)
                   '${e.key}': e.value,
@@ -412,6 +436,7 @@ String _extractQuotePreviewText(dom.Element element) {
 
 class _QuoteCard extends StatefulWidget {
   const _QuoteCard({
+    required this.quoteBodyStyle,
     required this.attributes,
     required this.previewText,
     required this.hasMedia,
@@ -419,6 +444,7 @@ class _QuoteCard extends StatefulWidget {
     required this.onTap,
   });
 
+  final TextStyle quoteBodyStyle;
   final Map<String, String> attributes;
   final String previewText;
   final bool hasMedia;
@@ -458,12 +484,7 @@ class _QuoteCardState extends State<_QuoteCard> {
         : rawAuthor;
     final floor = widget.attributes['floor'];
     final date = (widget.attributes['date'] ?? '').trim();
-    final baseBodyStyle =
-        Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: scheme.onSurfaceVariant,
-          height: 1.45,
-        ) ??
-        TextStyle(color: scheme.onSurfaceVariant, fontSize: 14, height: 1.45);
+    final baseBodyStyle = widget.quoteBodyStyle;
     final headerText =
         '回复 ${author.isEmpty ? '' : author}${floor != null ? '($floor)' : ''}${date.isNotEmpty ? ' · $date' : ''}';
 

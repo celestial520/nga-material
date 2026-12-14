@@ -12,9 +12,11 @@ import '../data/core/nga_dio_configurator.dart';
 import '../data/models/base_url_config.dart';
 import '../data/models/block.dart';
 import '../data/models/forum.dart';
+import '../data/models/saved_topic.dart';
 import '../data/models/user.dart';
 import '../data/repositories/forum_repository.dart';
 import '../data/repositories/message_repository.dart';
+import '../data/repositories/saved_topic_store.dart';
 import '../data/repositories/topic_repository.dart';
 import '../data/repositories/update_repository.dart';
 import '../data/repositories/user_repository.dart';
@@ -36,6 +38,7 @@ class AppSettingsState {
     required this.blockWords,
     required this.followedUsers,
     required this.userNotes,
+    this.blockedTopics = const [],
     this.downloadMirror = DownloadMirror.ghFast,
     this.appIconStyle = AppIconStyle.iconN02,
   });
@@ -51,6 +54,9 @@ class AppSettingsState {
   final List<String> blockWords;
   final Map<String, String> followedUsers;
   final Map<String, String> userNotes;
+
+  /// 已屏蔽的主题规则（已剔除过期项）。
+  final List<BlockedTopicRule> blockedTopics;
   final DownloadMirror downloadMirror;
   final AppIconStyle appIconStyle;
 
@@ -66,6 +72,7 @@ class AppSettingsState {
     List<String>? blockWords,
     Map<String, String>? followedUsers,
     Map<String, String>? userNotes,
+    List<BlockedTopicRule>? blockedTopics,
     DownloadMirror? downloadMirror,
     AppIconStyle? appIconStyle,
   }) => AppSettingsState(
@@ -80,6 +87,7 @@ class AppSettingsState {
         blockWords: blockWords ?? this.blockWords,
         followedUsers: followedUsers ?? this.followedUsers,
         userNotes: userNotes ?? this.userNotes,
+        blockedTopics: blockedTopics ?? this.blockedTopics,
         downloadMirror: downloadMirror ?? this.downloadMirror,
         appIconStyle: appIconStyle ?? this.appIconStyle,
       );
@@ -99,6 +107,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kUserNotes = 'settings_user_notes';
   static const _kDownloadMirror = 'settings_download_mirror';
   static const _kAppIconStyle = 'settings_app_icon_style';
+  static const _kBlockedTopics = 'settings_blocked_topics';
 
   static Map<String, String> _decodeStringMap(String? raw) {
     if (raw == null || raw.isEmpty) return const {};
@@ -131,6 +140,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       blockWords: prefs.getStringList(_kBlockWords) ?? const [],
       followedUsers: _decodeStringMap(prefs.getString(_kFollowedUsers)),
       userNotes: _decodeStringMap(prefs.getString(_kUserNotes)),
+      blockedTopics: decodeBlockedTopicRules(prefs.getString(_kBlockedTopics)),
       downloadMirror: DownloadMirror.fromName(prefs.getString(_kDownloadMirror)),
       appIconStyle: AppIconStyle.fromId(prefs.getString(_kAppIconStyle)),
     );
@@ -254,6 +264,39 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         .setString(_kUserNotes, json.encode(next));
   }
 
+  Future<void> addBlockedTopic(BlockedTopicRule rule) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final next = [
+      for (final r in state.blockedTopics)
+        if (r.tid != rule.tid && r.isActiveAt(now)) r,
+      rule,
+    ];
+    state = state.copyWith(blockedTopics: next);
+    await _persistBlockedTopics(next);
+  }
+
+  Future<void> removeBlockedTopic(int tid) async {
+    final next = state.blockedTopics.where((r) => r.tid != tid).toList();
+    state = state.copyWith(blockedTopics: next);
+    await _persistBlockedTopics(next);
+  }
+
+  /// 清掉所有已过期规则（进入屏蔽管理页时调用）。
+  Future<void> pruneExpiredBlockedTopics() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final next = state.blockedTopics.where((r) => r.isActiveAt(now)).toList();
+    if (next.length == state.blockedTopics.length) return;
+    state = state.copyWith(blockedTopics: next);
+    await _persistBlockedTopics(next);
+  }
+
+  Future<void> _persistBlockedTopics(List<BlockedTopicRule> rules) async {
+    await ref.read(appStorageProvider).prefs.setString(
+          _kBlockedTopics,
+          json.encode([for (final r in rules) r.toJson()]),
+        );
+  }
+
   /// Persist the user's preferred APK download mirror route.
   Future<void> setDownloadMirror(DownloadMirror mirror) async {
     state = state.copyWith(downloadMirror: mirror);
@@ -280,6 +323,20 @@ final settingsProvider =
     NotifierProvider<AppSettingsNotifier, AppSettingsState>(
       AppSettingsNotifier.new,
     );
+
+/// 生效中的主题屏蔽规则，按 tid 索引。
+final blockedTopicRulesProvider = Provider<Map<int, BlockedTopicRule>>((ref) {
+  final rules = ref.watch(settingsProvider.select((s) => s.blockedTopics));
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return {
+    for (final rule in rules)
+      if (rule.isActiveAt(now)) rule.tid: rule,
+  };
+});
+
+final savedTopicStoreProvider = Provider<SavedTopicStore>((ref) {
+  return SavedTopicStore(ref.watch(appStorageProvider).database);
+});
 
 final blockMatcherProvider = Provider<BlockMatcher>((ref) {
   final settings = ref.watch(settingsProvider);

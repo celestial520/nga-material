@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/layout.dart';
+import '../../data/models/saved_topic.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/topic_history.dart';
 import '../../providers/app_providers.dart';
@@ -19,6 +20,7 @@ class FavouritesHistoryPage extends ConsumerStatefulWidget {
 
 class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
   SelectedTopic? _selected;
+  SavedTopicRecord? _selectedOffline;
 
   void _openTopic(bool isTwoPane, int tid, int? fid, String? subject) {
     if (isTwoPane) {
@@ -34,11 +36,31 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
     }
   }
 
+  void _openOffline(bool isTwoPane, SavedTopicRecord record) {
+    if (isTwoPane) {
+      setState(() {
+        _selectedOffline = record;
+        _selected = null;
+      });
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => TopicDetailPage(
+            tid: record.tid,
+            fid: record.fid,
+            subject: record.subject,
+            offlinePages: record.toDetailPages(),
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => DefaultTabController(
-        length: 2,
+        length: 3,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('收藏与历史'),
@@ -46,6 +68,7 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
               tabs: [
                 Tab(text: '收藏帖子'),
                 Tab(text: '浏览历史'),
+                Tab(text: '离线'),
               ],
             ),
           ),
@@ -63,23 +86,42 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
               _HistoryTab(
                 onTap: (h) => _openTopic(isTwoPane, h.tid, h.fid, h.subject),
               ),
+              _OfflineTab(
+                selectedTid: _selectedOffline?.tid,
+                onTap: (record) => _openOffline(isTwoPane, record),
+              ),
             ],
           ),
         ),
       ),
-      detailBuilder: (_) => _selected == null
-          ? const MasterDetailEmptyPlaceholder(
-              icon: Icons.bookmarks_outlined,
-              title: '选择收藏或历史记录中的帖子',
-            )
-          : TopicDetailPage(
-              key: ValueKey('fav-${_selected!.tid}'),
-              tid: _selected!.tid,
-              fid: _selected!.fid,
-              subject: _selected!.subject,
-              embedded: true,
-              onClose: () => setState(() => _selected = null),
-            ),
+      detailBuilder: (_) {
+        final offline = _selectedOffline;
+        if (offline != null) {
+          return TopicDetailPage(
+            key: ValueKey('offline-${offline.tid}'),
+            tid: offline.tid,
+            fid: offline.fid,
+            subject: offline.subject,
+            embedded: true,
+            offlinePages: offline.toDetailPages(),
+            onClose: () => setState(() => _selectedOffline = null),
+          );
+        }
+        if (_selected == null) {
+          return const MasterDetailEmptyPlaceholder(
+            icon: Icons.bookmarks_outlined,
+            title: '选择收藏或历史记录中的帖子',
+          );
+        }
+        return TopicDetailPage(
+          key: ValueKey('fav-${_selected!.tid}'),
+          tid: _selected!.tid,
+          fid: _selected!.fid,
+          subject: _selected!.subject,
+          embedded: true,
+          onClose: () => setState(() => _selected = null),
+        );
+      },
     );
   }
 }
@@ -240,6 +282,115 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+}
+
+class _OfflineTab extends ConsumerStatefulWidget {
+  const _OfflineTab({this.selectedTid, required this.onTap});
+
+  final int? selectedTid;
+  final ValueChanged<SavedTopicRecord> onTap;
+
+  @override
+  ConsumerState<_OfflineTab> createState() => _OfflineTabState();
+}
+
+class _OfflineTabState extends ConsumerState<_OfflineTab> {
+  late Future<List<SavedTopicRecord>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  void _reload() {
+    _future = ref.read(savedTopicStoreProvider).list();
+  }
+
+  Future<void> _delete(SavedTopicRecord record) async {
+    await ref.read(savedTopicStoreProvider).delete(record.tid);
+    if (!mounted) return;
+    setState(_reload);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return FutureBuilder<List<SavedTopicRecord>>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final list = snap.data ?? const <SavedTopicRecord>[];
+        if (list.isEmpty) {
+          return const Center(child: Text('暂无离线帖子\n长按帖子选择「保存整帖」即可离线阅读'));
+        }
+        return RefreshIndicator(
+          onRefresh: () async => setState(_reload),
+          child: ListView.builder(
+            padding: const EdgeInsets.only(top: 4, bottom: 84),
+            itemCount: list.length,
+            itemBuilder: (context, i) {
+              final record = list[i];
+              final savedAt = DateTime.fromMillisecondsSinceEpoch(
+                record.savedAtMs,
+              );
+              return Dismissible(
+                key: ValueKey('offline-${record.tid}'),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 24),
+                  color: scheme.errorContainer,
+                  child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+                ),
+                onDismissed: (_) => _delete(record),
+                child: Card(
+                  color: widget.selectedTid == record.tid
+                      ? scheme.secondaryContainer.withValues(alpha: 0.55)
+                      : scheme.surfaceContainerLow,
+                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    title: Text(
+                      code_utils.unescapeHtml(record.subject),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    subtitle: Text(
+                      [
+                        if (record.author != null && record.author!.isNotEmpty)
+                          record.author!,
+                        '已存 ${record.savedPages}/${record.totalPages} 页'
+                            '${record.capped ? '（上限 50 页）' : ''}',
+                        code_utils.formatDate(savedAt),
+                      ].join(' · '),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    trailing: IconButton(
+                      tooltip: '删除离线帖子',
+                      onPressed: () => _delete(record),
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                    ),
+                    onTap: () => widget.onTap(record),
+                  ),
+                ),
+              );
+            },
+          ),
         );
       },
     );

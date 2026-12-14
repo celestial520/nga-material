@@ -46,6 +46,33 @@ String formatPostDate(int millis) {
   return '${diff.inDays}天前';
 }
 
+/// 贴条日期：`YYYY年M月D日`（月日不补零）。
+///
+/// 优先用秒级时间戳 [seconds]，缺失时回退解析 [fallback] 文本
+/// （支持 `2025-03-08 10:00`、`2025/3/8`、`25-03-08` 等常见 NGA 格式）。
+String formatCommentDate(int? seconds, [String? fallback]) {
+  DateTime? date;
+  if (seconds != null && seconds > 0) {
+    date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  } else if (fallback != null && fallback.trim().isNotEmpty) {
+    final text = fallback.trim();
+    final match = RegExp(r'(\d{2,4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})')
+        .firstMatch(text);
+    if (match != null) {
+      var year = int.tryParse(match.group(1) ?? '') ?? 0;
+      if (year > 0 && year < 100) year += 2000;
+      final month = int.tryParse(match.group(2) ?? '') ?? 0;
+      final day = int.tryParse(match.group(3) ?? '') ?? 0;
+      if (year > 0 && month > 0 && day > 0) {
+        date = DateTime(year, month, day);
+      }
+    }
+    date ??= DateTime.tryParse(text.replaceAll('/', '-'));
+  }
+  if (date == null) return '';
+  return '${date.year}年${date.month}月${date.day}日';
+}
+
 String stripLow(String str, [bool keepNewLines = false]) {
   final chars = keepNewLines
       ? '\x00-\x09\x0B\x0C\x0E-\x1F\x7F'
