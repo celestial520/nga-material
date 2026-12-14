@@ -404,18 +404,20 @@ void main() {
           matching: find.byType(ReplyCard),
         );
         expect(targetFloor, findsOneWidget);
-        double topOffset(Finder floor) {
-          final viewportTop = tester
-              .getTopLeft(
-                find
-                    .ancestor(of: floor, matching: find.byType(Scrollable))
-                    .first,
-              )
-              .dy;
-          return tester.getTopLeft(floor).dy - viewportTop;
-        }
-
-        expect(topOffset(targetFloor), inInclusiveRange(-2, 60));
+        final targetViewportTop = tester
+            .getTopLeft(
+              find
+                  .ancestor(
+                    of: targetFloor,
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .dy;
+        expect(
+          tester.getTopLeft(targetFloor).dy - targetViewportTop,
+          inInclusiveRange(-2, 60),
+        );
         // 不再垂直居中：卡片中心必须明显高于屏幕中线
         expect(tester.getCenter(targetFloor).dy, lessThan(422 - 80));
 
@@ -430,7 +432,20 @@ void main() {
           matching: find.byType(ReplyCard),
         );
         expect(sourceFloor, findsOneWidget);
-        expect(topOffset(sourceFloor), inInclusiveRange(-2, 60));
+        final sourceViewportTop = tester
+            .getTopLeft(
+              find
+                  .ancestor(
+                    of: sourceFloor,
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .dy;
+        expect(
+          tester.getTopLeft(sourceFloor).dy - sourceViewportTop,
+          inInclusiveRange(-2, 60),
+        );
         expect(tester.getCenter(sourceFloor).dy, lessThan(422 - 80));
       },
     );
