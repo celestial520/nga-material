@@ -1014,7 +1014,7 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       );
       expect(
         NgaAppSigner.makeSign(accessUid: '1', ts: ts, secret: 'abc'),
-        NgaAppSigner.md5Hex('${appId}1$tsabc'),
+        NgaAppSigner.md5Hex('${appId}1${ts}abc'),
       );
     });
 
