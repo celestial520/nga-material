@@ -154,7 +154,7 @@ class NgaAppSigner {
 
   static String _resolveTimestamp(String? ts) {
     if (ts != null && ts.isNotEmpty) return ts;
-    return DateTime.now().millisecondsSinceEpoch.toString();
+    return (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
   }
 
   static const List<int> _shifts = [

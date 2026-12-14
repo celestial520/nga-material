@@ -1018,16 +1018,38 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       );
     });
 
+    test('NgaAppSigner buildSignedFields defaults to 10-digit second timestamp', () {
+      final fields = NgaAppSigner.buildSignedFields(params: const {});
+      final value = fields['t'] ?? '';
+      // NGA 协议要求 10 位 Unix 秒级时间戳，13 位毫秒会被服务端判为非法时间。
+      expect(
+        RegExp(r'^\d{10}$').hasMatch(value),
+        isTrue,
+        reason: '期望 10 位秒级时间戳，实际为 $value',
+      );
+      expect(fields['sign'], isNotEmpty);
+      expect(fields['app_id'], '1010');
+      expect(fields['__output'], '17');
+
+      final explicit = NgaAppSigner.buildSignedFields(
+        params: const {'tid': '1'},
+        ts: '1700000000',
+      );
+      expect(explicit['t'], '1700000000');
+      expect(explicit['tid'], '1');
+    });
+
     test(
       'NgaHtmlTopicParser maps recommend/score/score2, attachments, comments and hot replies',
       () {
         const html = '''
 <html><body>
+<script>var __CURRENT_FID=parseInt('-7');var __CURRENT_TID=parseInt('48099999');</script>
 <span id='postcontent0' class='postcontent ubbcode'>楼主正文</span>
 <script>commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0'),null,null,null,null,null,null,0,0,null,'100',1797086600,'8,3,1','10','','','0 /','',null,0);</script>
 <span id='postcontent1' class='postcontent ubbcode'>一楼正文</span>
 <script>commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1'),null,null,null,null,null,null,9001,0,null,'100',1797086700,'2,0,0','10','','','0 /','',null,0);</script>
-<script>ubbcode.attach.load('postattach1','postcontent1',[{"url":"https://img.nga.cn/attachments/mon_202601/01/a.png","name":"a.png","type":"img","size":2048,"dscp":"图片"}]);</script>
+<script>ubbcode.attach.load('postattach1','attachment1','postcontent1',[{url:'mon_202612/14/a.jpg',name:'a.jpg',type:'img',size:'12345',dscp:'说明'}]);</script>
 <div id='comment_for_9001'>
 <span id='commentposterinfo_555'>A</span><span id='postcomment_555' class='comment'>贴条内容 &amp; 符号</span>
 <span id='commentInfo_555'><span title='reply time'>2026-01-01 12:00</span></span>
@@ -1037,7 +1059,7 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
 <span id='commentposterinfo__777'>热评</span><span id='postcomment_777'>热评内容</span>
 </body></html>
 ''';
-        final parsed = NgaHtmlTopicParser.parseTopicHtml(html, tid: 1, page: 1);
+        final parsed = NgaHtmlTopicParser.parseTopicHtml(html, tid: 48099999, page: 1);
         expect(parsed, isNotNull);
         expect(parsed!.replyList.length, 2);
         // 旧版把 args[15] 的首位当成 score，导致推荐值与赞数错位。
@@ -1049,13 +1071,19 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
 
         final attachments = parsed.replyList['1']!.attachmentList;
         expect(attachments.length, 1);
-        expect(attachments.first.name, 'a.png');
-        expect(attachments.first.ext, 'png');
-        expect(attachments.first.size, 2048);
+        expect(attachments.first.attachUrl, 'mon_202612/14/a.jpg');
+        expect(attachments.first.name, 'a.jpg');
+        expect(attachments.first.type, 'img');
+        expect(attachments.first.ext, 'jpg');
+        expect(attachments.first.size, 12345);
+        expect(attachments.first.dscp, '说明');
 
         final comments = parsed.replyList['1']!.commentList;
         expect(comments.length, 1);
         expect(comments.first.content, '贴条内容 & 符号');
+        expect(comments.first.pid, 555);
+        expect(comments.first.tid, 48099999);
+        expect(comments.first.fid, -7);
         expect(comments.first.authorId, 200);
         expect(comments.first.recommend, 4);
         expect(comments.first.score, 2);
@@ -1065,6 +1093,41 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
         expect(parsed.hotReplies, [777]);
       },
     );
+
+    test('NgaHtmlTopicParser parses NGA JS attach literal and standard JSON', () {
+      const jsLiteralHtml = '''
+<html><body>
+<span id='postcontent0' class='postcontent ubbcode'>正文</span>
+<script>commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0'),null,null,null,null,null,null,0,0,null,'100',1797086600,'0,0,0','10','','','0 /','',null,0);</script>
+<script>ubbcode.attach.load('postattach0','attachment0','postcontent0',[{url:'mon_202612/14/a.jpg',name:'a.jpg',type:'img',size:'12345',dscp:'说明'}]);</script>
+</body></html>
+''';
+      final fromJs = NgaHtmlTopicParser.parseTopicHtml(jsLiteralHtml, tid: 1, page: 1);
+      expect(fromJs, isNotNull);
+      final jsAttachments = fromJs!.replyList['0']!.attachmentList;
+      expect(jsAttachments.length, 1);
+      expect(jsAttachments.first.attachUrl, 'mon_202612/14/a.jpg');
+      expect(jsAttachments.first.name, 'a.jpg');
+      expect(jsAttachments.first.ext, 'jpg');
+      expect(jsAttachments.first.size, 12345);
+      expect(jsAttachments.first.dscp, '说明');
+
+      const jsonHtml = '''
+<html><body>
+<span id='postcontent0' class='postcontent ubbcode'>正文</span>
+<script>commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0'),null,null,null,null,null,null,0,0,null,'100',1797086600,'0,0,0','10','','','0 /','',null,0);</script>
+<script>ubbcode.attach.load('postattach0','attachment0','postcontent0',[{"url":"https://img.nga.cn/attachments/mon_202601/01/a.png","name":"a.png","type":"img","size":"2048","dscp":"图片"}]);</script>
+</body></html>
+''';
+      final fromJson = NgaHtmlTopicParser.parseTopicHtml(jsonHtml, tid: 1, page: 1);
+      expect(fromJson, isNotNull);
+      final jsonAttachments = fromJson!.replyList['0']!.attachmentList;
+      expect(jsonAttachments.length, 1);
+      expect(jsonAttachments.first.name, 'a.png');
+      expect(jsonAttachments.first.ext, 'png');
+      expect(jsonAttachments.first.size, 2048);
+      expect(jsonAttachments.first.dscp, '图片');
+    });
 
     test('TopicRepository prefers appSignedHtml and succeeds on first request', () async {
       final db = await databaseFactoryMemory.openDatabase('app_signed_ok.db');

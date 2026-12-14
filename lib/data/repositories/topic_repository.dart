@@ -341,7 +341,13 @@ class TopicRepository {
         tid: tid,
         page: page,
       );
-      if (parsed != null) return parsed;
+      if (parsed != null) {
+        AppLogger.instance.info(
+          'TopicRepo',
+          '帖子详情通过官方 App 通道加载成功 (tid=$tid, pid=$pid, page=$page)',
+        );
+        return parsed;
+      }
       if (pid != null && template == 'read') {
         const text = '目标楼层已删除或不可见';
         throw NgaDioException(

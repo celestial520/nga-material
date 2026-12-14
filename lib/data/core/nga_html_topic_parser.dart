@@ -40,6 +40,28 @@ class NgaHtmlTopicParser {
     r"""title=['"]reply time['"][^>]*>([^<]*)<""",
     caseSensitive: false,
   );
+
+  // 附件对象键值：兼容单引号 / 双引号 / 无引号键名的 JS 字面量与标准 JSON。
+  static final _attachUrlKeyRegex = RegExp(
+    r"""(?:['"]?(?:attachurl|url)['"]?)\s*:\s*['"]([^'"]*)['"]""",
+    caseSensitive: false,
+  );
+  static final _attachNameKeyRegex = RegExp(
+    r"""(?:['"]?name['"]?)\s*:\s*['"]([^'"]*)['"]""",
+    caseSensitive: false,
+  );
+  static final _attachTypeKeyRegex = RegExp(
+    r"""(?:['"]?type['"]?)\s*:\s*['"]([^'"]*)['"]""",
+    caseSensitive: false,
+  );
+  static final _attachSizeKeyRegex = RegExp(
+    r"""(?:['"]?size['"]?)\s*:\s*['"]?(\d+)['"]?""",
+    caseSensitive: false,
+  );
+  static final _attachDscpKeyRegex = RegExp(
+    r"""(?:['"]?dscp['"]?)\s*:\s*['"]([^'"]*)['"]""",
+    caseSensitive: false,
+  );
   static final _unescape = HtmlUnescape();
 
   /// Parse an NGA `read.php` HTML document into [TopicDetailData], or null if invalid.
@@ -146,6 +168,8 @@ class NgaHtmlTopicParser {
         allPostArgs,
         parentPid: parentPid,
         lou: reply.lou ?? 0,
+        tid: parsedTid,
+        fid: fid,
       );
       if (comments.isNotEmpty) reply.commentList = comments;
     }
@@ -175,10 +199,18 @@ class NgaHtmlTopicParser {
     );
   }
 
-  /// 解析 `ubbcode.attach.load('postattach$lou','postcontent$lou',[...])` 附件数组。
+  /// 解析 `ubbcode.attach.load('postattach$lou', ..., 'postcontent$lou', [...])` 附件数组。
+  ///
+  /// 真实 NGA 页面里的数组是 **JS 对象字面量**（单引号、键名无引号）：
+  /// `[{url:'mon_202612/14/a.jpg', name:'a.jpg', type:'img', size:'123', dscp:''}]`，
+  /// 严格 `json.decode` 必然失败，因此改为逐个 `{...}` 对象块做键值正则提取，
+  /// 同时兼容标准双引号 JSON。
   static List<Attachment> _parseAttachments(String html, int lou) {
     final startToken = "ubbcode.attach.load('postattach$lou'";
-    final start = html.indexOf(startToken);
+    var start = html.indexOf(startToken);
+    if (start < 0) {
+      start = html.indexOf('ubbcode.attach.load("postattach$lou"');
+    }
     if (start < 0) return const [];
     final contentToken = "postcontent$lou";
     final contentIdx = html.indexOf(contentToken, start);
@@ -186,31 +218,70 @@ class NgaHtmlTopicParser {
     final rawArray = _extractBalancedArray(html, arrayStart);
     if (rawArray == null || rawArray.isEmpty) return const [];
 
-    dynamic decoded;
-    try {
-      decoded = json.decode(rawArray);
-    } catch (_) {
-      return const [];
-    }
-    if (decoded is! List) return const [];
-
     final result = <Attachment>[];
-    for (final item in decoded) {
-      if (item is! Map) continue;
-      final url = item['url']?.toString() ?? item['attachurl']?.toString();
+    for (final block in _extractObjectBlocks(rawArray)) {
+      final url = _matchJsString(block, _attachUrlKeyRegex);
       if (url == null || url.isEmpty) continue;
       result.add(
         Attachment(
           attachUrl: url,
-          name: item['name']?.toString(),
-          type: item['type']?.toString(),
-          size: int.tryParse(item['size']?.toString() ?? ''),
-          dscp: item['dscp']?.toString(),
+          name: _matchJsString(block, _attachNameKeyRegex),
+          type: _matchJsString(block, _attachTypeKeyRegex),
+          size: int.tryParse(_matchJsString(block, _attachSizeKeyRegex) ?? ''),
+          dscp: _matchJsString(block, _attachDscpKeyRegex),
           ext: _extensionFromUrl(url),
         ),
       );
     }
     return result;
+  }
+
+  /// 从 JS 数组字面量中逐个提取 `{...}` 对象块，字符串内的括号与转义符跳过。
+  static List<String> _extractObjectBlocks(String raw) {
+    final blocks = <String>[];
+    var depth = 0;
+    var start = -1;
+    var inSingle = false;
+    var inDouble = false;
+    var escaped = false;
+    for (var i = 0; i < raw.length; i++) {
+      final c = raw.codeUnitAt(i);
+      if (inSingle || inDouble) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == 0x5C) {
+          escaped = true;
+        } else if (inSingle && c == 0x27) {
+          inSingle = false;
+        } else if (inDouble && c == 0x22) {
+          inDouble = false;
+        }
+        continue;
+      }
+      if (c == 0x27) {
+        inSingle = true;
+      } else if (c == 0x22) {
+        inDouble = true;
+      } else if (c == 0x7B) {
+        if (depth == 0) start = i;
+        depth++;
+      } else if (c == 0x7D) {
+        if (depth > 0) {
+          depth--;
+          if (depth == 0 && start >= 0) {
+            blocks.add(raw.substring(start, i + 1));
+            start = -1;
+          }
+        }
+      }
+    }
+    return blocks;
+  }
+
+  static String? _matchJsString(String block, RegExp pattern) {
+    final m = pattern.firstMatch(block);
+    final value = m?.group(1);
+    return (value == null || value.isEmpty) ? null : value;
   }
 
   /// 从 `[` 起提取括号平衡的数组字面量，字符串内的括号不参与计数。
@@ -266,12 +337,16 @@ class NgaHtmlTopicParser {
     List<List<String>> allPostArgs, {
     required int parentPid,
     required int lou,
+    int? tid,
+    int? fid,
   }) {
     final startIdx = html.indexOf('comment_for_$parentPid');
     if (startIdx < 0) return const [];
+    // 容器边界优先取楼层签名锚点，避免正文里的普通文本被误当作结束位置。
     var endIdx = html.length;
-    final signIdx = html.indexOf('postsign$lou', startIdx);
-    if (signIdx > 0) endIdx = signIdx;
+    var signIdx = html.indexOf("id='postsign$lou'", startIdx);
+    if (signIdx < 0) signIdx = html.indexOf('id="postsign$lou"', startIdx);
+    if (signIdx >= 0) endIdx = signIdx;
     final segment = html.substring(startIdx, endIdx);
 
     final cpids = <int>[];
@@ -313,12 +388,14 @@ class NgaHtmlTopicParser {
       result.add(
         Reply(
           content: content,
-          tid: null,
+          tid: tid,
           score: score,
           score2: score2,
           postDate: replyTime,
           authorId: authorId,
           type: 1,
+          fid: fid,
+          pid: cpid,
           recommend: recommend,
           postDateTimestamp: timestamp,
           commentList: const [],
