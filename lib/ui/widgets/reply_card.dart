@@ -12,6 +12,7 @@ import '../../data/models/vote.dart';
 import '../../providers/app_providers.dart';
 import 'nga_html_view.dart';
 import 'poll_card.dart';
+import 'spring_popup_menu.dart';
 
 class ReplyCard extends ConsumerWidget {
   const ReplyCard({
@@ -479,7 +480,7 @@ class ReplyCard extends ConsumerWidget {
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    PopupMenuButton<String>(
+                    SpringPopupMenuButton<String>(
                       tooltip: '更多操作',
                       padding: EdgeInsets.zero,
                       icon: Icon(
@@ -494,23 +495,28 @@ class ReplyCard extends ConsumerWidget {
                         if (v == 'block') onBlockUser?.call();
                       },
                       itemBuilder: (_) => [
-                        PopupMenuItem(
+                        SpringPopupMenuItem(
                           value: 'like',
-                          child: Text('赞同 (${reply.score})'),
+                          icon: Icons.thumb_up_outlined,
+                          label: '赞同 (${reply.score})',
                         ),
-                        PopupMenuItem(
+                        SpringPopupMenuItem(
                           value: 'dislike',
-                          child: Text('反对 (${reply.score2 ?? 0})'),
+                          icon: Icons.thumb_down_outlined,
+                          label: '反对 (${reply.score2 ?? 0})',
                         ),
                         if (onGenerateCard != null)
-                          const PopupMenuItem(
+                          const SpringPopupMenuItem(
                             value: 'card',
-                            child: Text('生成卡片'),
+                            icon: Icons.share_outlined,
+                            label: '生成卡片',
                           ),
                         if (onBlockUser != null)
-                          const PopupMenuItem(
+                          const SpringPopupMenuItem(
                             value: 'block',
-                            child: Text('屏蔽此人'),
+                            icon: Icons.block,
+                            label: '屏蔽此人',
+                            destructive: true,
                           ),
                       ],
                     ),

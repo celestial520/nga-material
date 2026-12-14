@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
+import '../../core/page_transitions.dart';
 import '../../core/search_paging.dart';
 import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
@@ -70,6 +71,35 @@ class _SearchPageState extends ConsumerState<SearchPage>
     if (!_scrollCtrl.hasClients) return;
     if (_scrollCtrl.position.extentAfter < 350) {
       _loadMore();
+    }
+  }
+
+  void _openSearchTopic(
+    BuildContext context,
+    Topic topic, {
+    required bool isTwoPane,
+    Rect? sourceRect,
+  }) {
+    if (topic.tid == null) return;
+    if (isTwoPane) {
+      setState(() {
+        _selectedTopic = (
+          tid: topic.tid!,
+          fid: topic.fid,
+          subject: topic.subject,
+          authorId: null,
+        );
+      });
+    } else {
+      Navigator.of(context).push(
+        buildTopicRoute<void>(
+          mode: ref.read(settingsProvider).threadReadMode,
+          tid: topic.tid!,
+          fid: topic.fid,
+          subject: topic.subject,
+          sourceRect: sourceRect,
+        ),
+      );
     }
   }
 
@@ -300,21 +330,26 @@ class _SearchPageState extends ConsumerState<SearchPage>
                       itemCount: _forums.length,
                       itemBuilder: (context, i) {
                         final f = _forums[i];
-                        return ListTile(
-                          leading: const Icon(Icons.forum_outlined),
-                          title: Text(f.name),
-                          subtitle: Text('FID: ${f.fid}'),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => ForumDetailPage(
-                                  fid: f.fid,
-                                  title: f.name,
-                                  type: f.type,
+                        return Builder(
+                          builder: (itemCtx) => ListTile(
+                            leading: const Icon(Icons.forum_outlined),
+                            title: Text(f.name),
+                            subtitle: Text('FID: ${f.fid}'),
+                            onTap: () {
+                              final rect = captureWidgetRect(itemCtx);
+                              Navigator.of(context).push(
+                                SourceContainerPageRoute<void>(
+                                  sourceRect: rect,
+                                  sourceBorderRadius: 14.0,
+                                  builder: (_) => ForumDetailPage(
+                                    fid: f.fid,
+                                    title: f.name,
+                                    type: f.type,
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         );
                       },
                     )
@@ -354,32 +389,17 @@ class _SearchPageState extends ConsumerState<SearchPage>
                           isVisited:
                               topic.tid != null &&
                               visitedIds.contains(topic.tid),
-                          onTap: () {
-                            if (topic.tid == null) return;
-                            if (isTwoPane) {
-                              setState(() {
-                                _selectedTopic = (
-                                  tid: topic.tid!,
-                                  fid: topic.fid,
-                                  subject: topic.subject,
-                                  authorId: null,
-                                );
-                              });
-                            } else {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => buildTopicPage(
-                                    mode: ref
-                                        .read(settingsProvider)
-                                        .threadReadMode,
-                                    tid: topic.tid!,
-                                    fid: topic.fid,
-                                    subject: topic.subject,
-                                  ),
-                                ),
-                              );
-                            }
-                          },
+                          onTap: () => _openSearchTopic(
+                            context,
+                            topic,
+                            isTwoPane: isTwoPane,
+                          ),
+                          onTapWithRect: (rect) => _openSearchTopic(
+                            context,
+                            topic,
+                            isTwoPane: isTwoPane,
+                            sourceRect: rect,
+                          ),
                         );
                       },
                     ),

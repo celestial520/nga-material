@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
+import '../../core/page_transitions.dart';
 import '../../data/models/topic.dart';
 import '../../providers/app_providers.dart';
 
@@ -11,6 +12,7 @@ class TopicListTile extends ConsumerWidget {
     super.key,
     required this.topic,
     required this.onTap,
+    this.onTapWithRect,
     this.onLongPress,
     this.isSelected = false,
     this.isVisited = false,
@@ -19,6 +21,9 @@ class TopicListTile extends ConsumerWidget {
 
   final Topic topic;
   final VoidCallback onTap;
+
+  /// 携带条目自身屏幕矩形打开帖子（用于「从哪来，回哪去」转场）。
+  final ValueChanged<Rect?>? onTapWithRect;
 
   /// 长按弹出帖子操作面板（收藏 / 离线保存 / 屏蔽主题）。
   final VoidCallback? onLongPress;
@@ -62,7 +67,13 @@ class TopicListTile extends ConsumerWidget {
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
+          onTap: () {
+            if (onTapWithRect != null) {
+              onTapWithRect!(captureWidgetRect(context));
+            } else {
+              onTap();
+            }
+          },
           onLongPress: onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

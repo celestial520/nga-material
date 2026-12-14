@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
+import '../../core/page_transitions.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
 import '../../parser/content_parser.dart';
@@ -16,6 +17,7 @@ import '../widgets/error_retry_view.dart';
 import '../widgets/favorite_folder_sheet.dart';
 import '../widgets/reply_card.dart';
 import '../widgets/send_message_dialog.dart';
+import '../widgets/spring_popup_menu.dart';
 import 'forum_detail_page.dart';
 import 'publish_page.dart';
 import 'share_card_page.dart';
@@ -626,7 +628,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           '[quote][pid=${quoteReply.pid},${widget.tid},1]Reply[/pid] [b]Post by [uid=${quoteReply.authorId}]$name[/uid]:[/b]\n$snippet[/quote]\n';
     }
     final sent = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
+      SpringOptionPageRoute<bool>(
         builder: (_) => PublishPage(
           fid: fid,
           tid: widget.tid,
@@ -697,7 +699,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       for (final r in replies) (pid: r.pid, content: r.content),
     ]);
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      SpringOptionPageRoute<void>(
         builder: (_) => ShareCardPage(
           subject: subject,
           entries: [
@@ -837,7 +839,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         }
       } else if (path.contains('nuke.php') && q['func'] == 'ucp') {
         Navigator.of(context).push(
-          MaterialPageRoute(
+          SpringOptionPageRoute<void>(
             builder: (_) => UserProfilePage(
               uid: q['uid'],
               username: q['username'],
@@ -1004,24 +1006,46 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           ),
         ),
         actions: [
-          PopupMenuButton<String>(
+          SpringPopupMenuButton<String>(
             tooltip: '帖子选项',
             onSelected: _handleMenuAction,
             itemBuilder: (_) => [
-              PopupMenuItem(
+              SpringPopupMenuItem(
                 value: 'only_op',
-                child: Text(_onlyAuthorId == null ? '只看楼主' : '查看全部楼层'),
+                icon: Icons.person_outline,
+                label: _onlyAuthorId == null ? '只看楼主' : '查看全部楼层',
               ),
-              const PopupMenuItem(value: 'tree', child: Text('切换为递进树阅读')),
-              PopupMenuItem(
+              const SpringPopupMenuItem(
+                value: 'tree',
+                icon: Icons.account_tree_outlined,
+                label: '切换为递进树阅读',
+              ),
+              SpringPopupMenuItem(
                 value: 'fav',
-                child: Text(_isFavourited ? '取消收藏' : '收藏帖子'),
+                icon: _isFavourited ? Icons.bookmark : Icons.bookmark_border,
+                label: _isFavourited ? '取消收藏' : '收藏帖子',
               ),
-              const PopupMenuItem(value: 'card', child: Text('生成主楼卡片')),
-              const PopupMenuItem(value: 'top', child: Text('回到第 1 页主楼')),
+              const SpringPopupMenuItem(
+                value: 'card',
+                icon: Icons.share_outlined,
+                label: '生成主楼卡片',
+              ),
+              const SpringPopupMenuItem(
+                value: 'top',
+                icon: Icons.vertical_align_top,
+                label: '回到第 1 页主楼',
+              ),
               if (_maxPage > 1)
-                const PopupMenuItem(value: 'jump_page', child: Text('跳转页码')),
-              const PopupMenuItem(value: 'browser', child: Text('在浏览器打开')),
+                const SpringPopupMenuItem(
+                  value: 'jump_page',
+                  icon: Icons.find_in_page_outlined,
+                  label: '跳转页码',
+                ),
+              const SpringPopupMenuItem(
+                value: 'browser',
+                icon: Icons.open_in_browser,
+                label: '在浏览器打开',
+              ),
             ],
           ),
         ],
@@ -1217,7 +1241,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         users: _mergedUsers,
                         onTapCommentUser: (uid, username) {
                           Navigator.of(context).push(
-                            MaterialPageRoute(
+                            SpringOptionPageRoute<void>(
                               builder: (_) => UserProfilePage(
                                 uid: '$uid',
                                 username: username,
@@ -1243,7 +1267,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         onViewProfile: reply.authorId != null
                             ? () {
                                 Navigator.of(context).push(
-                                  MaterialPageRoute(
+                                  SpringOptionPageRoute<void>(
                                     builder: (_) => UserProfilePage(
                                       uid: uidStr,
                                       username: user?.username,
@@ -1393,26 +1417,31 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                   )
                                 : const Icon(Icons.refresh, size: 19),
                           ),
-                          PopupMenuButton<String>(
+                          SpringPopupMenuButton<String>(
                             tooltip: '快捷操作',
                             padding: EdgeInsets.zero,
                             icon: const Icon(Icons.more_vert, size: 19),
                             onSelected: _handleMenuAction,
                             itemBuilder: (_) => [
                               if (opId != null)
-                                PopupMenuItem(
+                                SpringPopupMenuItem(
                                   value: 'only_op',
-                                  child: Text(
-                                    _onlyAuthorId == null ? '只看楼主' : '查看全部楼层',
-                                  ),
+                                  icon: Icons.person_outline,
+                                  label: _onlyAuthorId == null
+                                      ? '只看楼主'
+                                      : '查看全部楼层',
                                 ),
-                              PopupMenuItem(
+                              SpringPopupMenuItem(
                                 value: 'fav',
-                                child: Text(_isFavourited ? '取消收藏' : '收藏帖子'),
+                                icon: _isFavourited
+                                    ? Icons.bookmark
+                                    : Icons.bookmark_border,
+                                label: _isFavourited ? '取消收藏' : '收藏帖子',
                               ),
-                              const PopupMenuItem(
+                              const SpringPopupMenuItem(
                                 value: 'top',
-                                child: Text('回到第 1 页主楼'),
+                                icon: Icons.vertical_align_top,
+                                label: '回到第 1 页主楼',
                               ),
                             ],
                           ),

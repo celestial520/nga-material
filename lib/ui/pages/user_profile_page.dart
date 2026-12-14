@@ -405,13 +405,23 @@ class _ProfileTopicListState extends ConsumerState<_ProfileTopicList>
             onTap: () {
               if (topic.tid == null) return;
               Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => buildTopicPage(
-                    mode: ref.read(settingsProvider).threadReadMode,
-                    tid: topic.tid!,
-                    fid: topic.fid,
-                    subject: topic.subject,
-                  ),
+                buildTopicRoute<void>(
+                  mode: ref.read(settingsProvider).threadReadMode,
+                  tid: topic.tid!,
+                  fid: topic.fid,
+                  subject: topic.subject,
+                ),
+              );
+            },
+            onTapWithRect: (rect) {
+              if (topic.tid == null) return;
+              Navigator.of(context).push(
+                buildTopicRoute<void>(
+                  mode: ref.read(settingsProvider).threadReadMode,
+                  tid: topic.tid!,
+                  fid: topic.fid,
+                  subject: topic.subject,
+                  sourceRect: rect,
                 ),
               );
             },

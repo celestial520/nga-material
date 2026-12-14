@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/layout.dart';
+import '../../core/page_transitions.dart';
 import '../../data/models/favorite_folder.dart';
 import '../../data/models/saved_topic.dart';
 import '../../data/models/topic.dart';
@@ -28,26 +29,35 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
   SelectedTopic? _selected;
   SavedTopicRecord? _selectedOffline;
 
-  void _openTopic(bool isTwoPane, int tid, int? fid, String? subject) {
+  void _openTopic(
+    bool isTwoPane,
+    int tid,
+    int? fid,
+    String? subject, {
+    Rect? sourceRect,
+  }) {
     if (isTwoPane) {
       setState(() {
         _selected = (tid: tid, fid: fid, subject: subject, authorId: null);
       });
     } else {
       Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => buildTopicPage(
-            mode: ref.read(settingsProvider).threadReadMode,
-            tid: tid,
-            fid: fid,
-            subject: subject,
-          ),
+        buildTopicRoute<void>(
+          mode: ref.read(settingsProvider).threadReadMode,
+          tid: tid,
+          fid: fid,
+          subject: subject,
+          sourceRect: sourceRect,
         ),
       );
     }
   }
 
-  void _openOffline(bool isTwoPane, SavedTopicRecord record) {
+  void _openOffline(
+    bool isTwoPane,
+    SavedTopicRecord record, {
+    Rect? sourceRect,
+  }) {
     if (isTwoPane) {
       setState(() {
         _selectedOffline = record;
@@ -55,14 +65,13 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
       });
     } else {
       Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => buildTopicPage(
-            mode: ref.read(settingsProvider).threadReadMode,
-            tid: record.tid,
-            fid: record.fid,
-            subject: record.subject,
-            offlinePages: record.toDetailPages(),
-          ),
+        buildTopicRoute<void>(
+          mode: ref.read(settingsProvider).threadReadMode,
+          tid: record.tid,
+          fid: record.fid,
+          subject: record.subject,
+          offlinePages: record.toDetailPages(),
+          sourceRect: sourceRect,
         ),
       );
     }
@@ -89,18 +98,31 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
               _FavouriteTopicsTab(
                 selectedTid: _selected?.tid,
                 isTwoPane: isTwoPane,
-                onTap: (t) {
+                onTap: (t, sourceRect) {
                   if (t.tid != null) {
-                    _openTopic(isTwoPane, t.tid!, t.fid, t.subject);
+                    _openTopic(
+                      isTwoPane,
+                      t.tid!,
+                      t.fid,
+                      t.subject,
+                      sourceRect: sourceRect,
+                    );
                   }
                 },
               ),
               _HistoryTab(
-                onTap: (h) => _openTopic(isTwoPane, h.tid, h.fid, h.subject),
+                onTap: (h, sourceRect) => _openTopic(
+                  isTwoPane,
+                  h.tid,
+                  h.fid,
+                  h.subject,
+                  sourceRect: sourceRect,
+                ),
               ),
               _OfflineTab(
                 selectedTid: _selectedOffline?.tid,
-                onTap: (record) => _openOffline(isTwoPane, record),
+                onTap: (record, sourceRect) =>
+                    _openOffline(isTwoPane, record, sourceRect: sourceRect),
               ),
             ],
           ),
@@ -147,7 +169,7 @@ class _FavouriteTopicsTab extends ConsumerStatefulWidget {
 
   final int? selectedTid;
   final bool isTwoPane;
-  final ValueChanged<Topic> onTap;
+  final void Function(Topic topic, Rect? sourceRect) onTap;
 
   @override
   ConsumerState<_FavouriteTopicsTab> createState() =>
@@ -335,7 +357,9 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
                               isSelected:
                                   widget.isTwoPane &&
                                   widget.selectedTid == topic.tid,
-                              onTap: () => widget.onTap(topic),
+                              onTap: () => widget.onTap(topic, null),
+                              onTapWithRect: (rect) =>
+                                  widget.onTap(topic, rect),
                               onLongPress: () => _showItemActions(topic),
                             ),
                           );
@@ -425,7 +449,7 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
 class _HistoryTab extends ConsumerStatefulWidget {
   const _HistoryTab({required this.onTap});
 
-  final ValueChanged<TopicHistory> onTap;
+  final void Function(TopicHistory history, Rect? sourceRect) onTap;
 
   @override
   ConsumerState<_HistoryTab> createState() => _HistoryTabState();
@@ -479,24 +503,29 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
                   final listScale = ref.watch(
                     settingsProvider.select((s) => s.listFontScale),
                   );
-                  return ListTile(
-                    title: Text(
-                      code_utils.unescapeHtml(item.subject),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15 * listScale),
-                    ),
-                    subtitle: Text(
-                      [
-                        if (item.author != null) item.author!,
-                        if (item.time != null)
-                          code_utils.formatPostDate(item.time!),
-                      ].join(' · '),
-                      style: TextStyle(
-                        fontSize: 12 * listScale.clamp(0.9, 1.25),
+                  return Builder(
+                    builder: (itemCtx) => ListTile(
+                      title: Text(
+                        code_utils.unescapeHtml(item.subject),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 15 * listScale),
+                      ),
+                      subtitle: Text(
+                        [
+                          if (item.author != null) item.author!,
+                          if (item.time != null)
+                            code_utils.formatPostDate(item.time!),
+                        ].join(' · '),
+                        style: TextStyle(
+                          fontSize: 12 * listScale.clamp(0.9, 1.25),
+                        ),
+                      ),
+                      onTap: () => widget.onTap(
+                        item,
+                        captureWidgetRect(itemCtx),
                       ),
                     ),
-                    onTap: () => widget.onTap(item),
                   );
                 },
               ),
@@ -512,7 +541,7 @@ class _OfflineTab extends ConsumerStatefulWidget {
   const _OfflineTab({this.selectedTid, required this.onTap});
 
   final int? selectedTid;
-  final ValueChanged<SavedTopicRecord> onTap;
+  final void Function(SavedTopicRecord record, Rect? sourceRect) onTap;
 
   @override
   ConsumerState<_OfflineTab> createState() => _OfflineTabState();
@@ -571,41 +600,49 @@ class _OfflineTabState extends ConsumerState<_OfflineTab> {
                   child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
                 ),
                 onDismissed: (_) => _delete(record),
-                child: Card(
-                  color: widget.selectedTid == record.tid
-                      ? scheme.secondaryContainer.withValues(alpha: 0.55)
-                      : scheme.surfaceContainerLow,
-                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  child: ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                child: Builder(
+                  builder: (itemCtx) => Card(
+                    color: widget.selectedTid == record.tid
+                        ? scheme.secondaryContainer.withValues(alpha: 0.55)
+                        : scheme.surfaceContainerLow,
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
                     ),
-                    title: Text(
-                      code_utils.unescapeHtml(record.subject),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w500,
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      title: Text(
+                        code_utils.unescapeHtml(record.subject),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      subtitle: Text(
+                        [
+                          if (record.author != null && record.author!.isNotEmpty)
+                            record.author!,
+                          '已存 ${record.savedPages}/${record.totalPages} 页'
+                              '${record.capped ? '（上限 50 页）' : ''}',
+                          code_utils.formatDate(savedAt),
+                        ].join(' · '),
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        tooltip: '删除离线帖子',
+                        onPressed: () => _delete(record),
+                        icon: const Icon(Icons.delete_outline, size: 20),
+                      ),
+                      onTap: () => widget.onTap(
+                        record,
+                        captureWidgetRect(itemCtx),
                       ),
                     ),
-                    subtitle: Text(
-                      [
-                        if (record.author != null && record.author!.isNotEmpty)
-                          record.author!,
-                        '已存 ${record.savedPages}/${record.totalPages} 页'
-                            '${record.capped ? '（上限 50 页）' : ''}',
-                        code_utils.formatDate(savedAt),
-                      ].join(' · '),
-                      style: textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    trailing: IconButton(
-                      tooltip: '删除离线帖子',
-                      onPressed: () => _delete(record),
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                    ),
-                    onTap: () => widget.onTap(record),
                   ),
                 ),
               );

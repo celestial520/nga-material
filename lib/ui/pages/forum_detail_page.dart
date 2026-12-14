@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
+import '../../core/page_transitions.dart';
 import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
@@ -71,6 +72,35 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
   @override
   void onTopicBlocked(BlockedTopicRule rule) {
     setState(() => _expandedBlocked.remove(rule.tid));
+  }
+
+  void _openTopic(
+    BuildContext context,
+    Topic topic, {
+    required bool isTwoPane,
+    Rect? sourceRect,
+  }) {
+    if (topic.tid == null) return;
+    if (isTwoPane) {
+      setState(() {
+        _selectedTopic = (
+          tid: topic.tid!,
+          fid: topic.fid ?? widget.fid,
+          subject: topic.subject,
+          authorId: null,
+        );
+      });
+    } else {
+      Navigator.of(context).push(
+        buildTopicRoute<void>(
+          mode: ref.read(settingsProvider).threadReadMode,
+          tid: topic.tid!,
+          fid: topic.fid ?? widget.fid,
+          subject: topic.subject,
+          sourceRect: sourceRect,
+        ),
+      );
+    }
   }
 
   Future<void> _load({required bool refresh}) async {
@@ -187,19 +217,24 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final sf = _subForums[index];
-                    return ActionChip(
-                      label: Text(sf.name),
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => ForumDetailPage(
-                              fid: sf.fid,
-                              title: sf.name,
-                              type: sf.type,
+                    return Builder(
+                      builder: (itemCtx) => ActionChip(
+                        label: Text(sf.name),
+                        onPressed: () {
+                          final rect = captureWidgetRect(itemCtx);
+                          Navigator.of(context).push(
+                            SourceContainerPageRoute<void>(
+                              sourceRect: rect,
+                              sourceBorderRadius: 14.0,
+                              builder: (_) => ForumDetailPage(
+                                fid: sf.fid,
+                                title: sf.name,
+                                type: sf.type,
+                              ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     );
                   },
                 ),
@@ -256,32 +291,17 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                             isVisited:
                                 topic.tid != null &&
                                 visitedIds.contains(topic.tid),
-                            onTap: () {
-                              if (topic.tid == null) return;
-                              if (isTwoPane) {
-                                setState(() {
-                                  _selectedTopic = (
-                                    tid: topic.tid!,
-                                    fid: topic.fid ?? widget.fid,
-                                    subject: topic.subject,
-                                    authorId: null,
-                                  );
-                                });
-                              } else {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => buildTopicPage(
-                                      mode: ref
-                                          .read(settingsProvider)
-                                          .threadReadMode,
-                                      tid: topic.tid!,
-                                      fid: topic.fid ?? widget.fid,
-                                      subject: topic.subject,
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
+                            onTap: () => _openTopic(
+                              context,
+                              topic,
+                              isTwoPane: isTwoPane,
+                            ),
+                            onTapWithRect: (rect) => _openTopic(
+                              context,
+                              topic,
+                              isTwoPane: isTwoPane,
+                              sourceRect: rect,
+                            ),
                           );
                         },
                       ),

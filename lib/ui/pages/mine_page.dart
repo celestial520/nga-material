@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_logger.dart';
 import '../../core/check_in.dart';
+import '../../core/page_transitions.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/import_cookies_dialog.dart';
 import 'about_page.dart';
@@ -32,7 +33,9 @@ class MinePage extends ConsumerWidget {
           IconButton(
             tooltip: '设置',
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SettingsPage()),
+              SpringOptionPageRoute<void>(
+                builder: (_) => const SettingsPage(),
+              ),
             ),
             icon: const Icon(Icons.settings_outlined),
           ),
@@ -76,7 +79,7 @@ class MinePage extends ConsumerWidget {
                     IconButton(
                       tooltip: '查看我的主页',
                       onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
+                        SpringOptionPageRoute<void>(
                           builder: (_) => UserProfilePage(uid: activeUser.uid),
                         ),
                       ),
@@ -96,7 +99,9 @@ class MinePage extends ConsumerWidget {
               Expanded(
                 child: FilledButton.icon(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const LoginPage()),
+                    SpringOptionPageRoute<bool>(
+                      builder: (_) => const LoginPage(),
+                    ),
                   ),
                   icon: const Icon(Icons.login),
                   label: Text(activeUser == null ? '网页登录 NGA' : '添加其他账号'),
@@ -166,7 +171,9 @@ class MinePage extends ConsumerWidget {
                   title: const Text('主题配色与阅读设置'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsPage()),
+                    SpringOptionPageRoute<void>(
+                      builder: (_) => const SettingsPage(),
+                    ),
                   ),
                 ),
                 const Divider(height: 1),
@@ -183,7 +190,7 @@ class MinePage extends ConsumerWidget {
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
+                    SpringOptionPageRoute<void>(
                       builder: (_) => const FollowedAndNotesPage(),
                     ),
                   ),
@@ -194,7 +201,7 @@ class MinePage extends ConsumerWidget {
                   title: const Text('黑名单屏蔽管理'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
+                    SpringOptionPageRoute<void>(
                       builder: (_) => const BlocklistSettingsPage(),
                     ),
                   ),
@@ -208,7 +215,7 @@ class MinePage extends ConsumerWidget {
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
+                    SpringOptionPageRoute<void>(
                       builder: (_) => const BackupRestorePage(),
                     ),
                   ),
@@ -225,7 +232,9 @@ class MinePage extends ConsumerWidget {
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const LogsPage()),
+                    SpringOptionPageRoute<void>(
+                      builder: (_) => const LogsPage(),
+                    ),
                   ),
                 ),
                 const Divider(height: 1),
@@ -235,7 +244,9 @@ class MinePage extends ConsumerWidget {
                   subtitle: const Text('查看版本信息并从 GitHub 检查更新'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const AboutPage()),
+                    SpringOptionPageRoute<void>(
+                      builder: (_) => const AboutPage(),
+                    ),
                   ),
                 ),
               ],
@@ -285,7 +296,7 @@ class FollowedAndNotesPage extends ConsumerWidget {
                                 notifier.toggleFollowUser(e.key, e.value),
                           ),
                           onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
+                            SpringOptionPageRoute<void>(
                               builder: (_) =>
                                   UserProfilePage(uid: e.key, username: e.value),
                             ),
@@ -308,7 +319,7 @@ class FollowedAndNotesPage extends ConsumerWidget {
                             onPressed: () => notifier.setUserNote(e.key, ''),
                           ),
                           onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
+                            SpringOptionPageRoute<void>(
                               builder: (_) => UserProfilePage(uid: e.key),
                             ),
                           ),

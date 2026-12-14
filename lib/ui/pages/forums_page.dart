@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/page_transitions.dart';
 import '../../data/models/forum.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/add_forum_sheet.dart';
@@ -54,9 +55,11 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   /// 上一次触发让位的时间，用于给 `onMove` 降温。
   DateTime? _lastSwapAt;
 
-  void _openForum(BuildContext context, Forum forum) {
+  void _openForum(BuildContext context, Forum forum, {Rect? sourceRect}) {
     Navigator.of(context).push(
-      MaterialPageRoute(
+      SourceContainerPageRoute<void>(
+        sourceRect: sourceRect,
+        sourceBorderRadius: 18.0,
         builder: (_) => ForumDetailPage(
           fid: forum.fid,
           title: forum.name,
@@ -137,7 +140,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
 
   void _openNotifications(BuildContext context) {
     Navigator.of(context).push(
-      MaterialPageRoute(
+      SpringOptionPageRoute<void>(
         builder: (_) => const NotificationsMessagesPage(),
       ),
     );
@@ -172,6 +175,8 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
             forum: forum,
             enableNetworkIcons: widget.enableNetworkIcons,
             onTap: () => _openForum(context, forum),
+            onTapWithRect: (rect) =>
+                _openForum(context, forum, sourceRect: rect),
             onLongPress: () => _enterEditMode(activeForums),
           );
         }
@@ -361,7 +366,8 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
               ),
               data: (categories) => _AllCategoriesSliverView(
                 categories: categories,
-                onOpenForum: (f) => _openForum(context, f),
+                onOpenForum: (f, rect) =>
+                    _openForum(context, f, sourceRect: rect),
               ),
             ),
           ],
@@ -378,7 +384,7 @@ class _AllCategoriesSliverView extends StatefulWidget {
   });
 
   final List<ForumCategory> categories;
-  final ValueChanged<Forum> onOpenForum;
+  final void Function(Forum forum, Rect? sourceRect) onOpenForum;
 
   @override
   State<_AllCategoriesSliverView> createState() =>
@@ -451,10 +457,15 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
                           childAspectRatio: 2.4,
                         ),
                     itemCount: group.forumList.length,
-                    itemBuilder: (context, i) => _ForumGridCard(
-                      forum: group.forumList[i],
-                      onTap: () => widget.onOpenForum(group.forumList[i]),
-                    ),
+                    itemBuilder: (context, i) {
+                      final forum = group.forumList[i];
+                      return _ForumGridCard(
+                        forum: forum,
+                        onTap: () => widget.onOpenForum(forum, null),
+                        onTapWithRect: (rect) =>
+                            widget.onOpenForum(forum, rect),
+                      );
+                    },
                   ),
                 ),
               ],
@@ -471,6 +482,7 @@ class _ForumGridCard extends StatelessWidget {
   const _ForumGridCard({
     required this.forum,
     required this.onTap,
+    this.onTapWithRect,
     this.onLongPress,
     this.onRemove,
     this.editing = false,
@@ -479,6 +491,7 @@ class _ForumGridCard extends StatelessWidget {
 
   final Forum forum;
   final VoidCallback onTap;
+  final ValueChanged<Rect?>? onTapWithRect;
   final VoidCallback? onLongPress;
   final VoidCallback? onRemove;
   final bool editing;
@@ -495,7 +508,15 @@ class _ForumGridCard extends StatelessWidget {
             child: Card(
               child: InkWell(
                 borderRadius: BorderRadius.circular(16),
-                onTap: editing ? null : onTap,
+                onTap: editing
+                    ? null
+                    : () {
+                        if (onTapWithRect != null) {
+                          onTapWithRect!(captureWidgetRect(context));
+                        } else {
+                          onTap();
+                        }
+                      },
                 onLongPress: editing ? null : onLongPress,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
