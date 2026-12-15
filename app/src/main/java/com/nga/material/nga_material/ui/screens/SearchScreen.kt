@@ -155,7 +155,7 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
             }
             when {
                 loading -> LoadingView()
-                error != null -> ErrorRetryView(error!!, onRetry = { searchTick++ })
+                error != null -> ErrorRetryView(error!!, onRetry = { searchTick++ }, vm = vm)
                 !searched -> EmptyView("输入关键词开始搜索")
                 forumMode && forums.isEmpty() -> EmptyView("未找到匹配版块")
                 !forumMode && topics.isEmpty() -> EmptyView("未找到相关帖子")

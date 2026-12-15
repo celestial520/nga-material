@@ -17,6 +17,7 @@ object Routes {
     const val ABOUT = "about"
     const val BACKUP = "backup"
     const val FAVOURITES = "favourites"
+    const val LOGS = "logs"
     const val SHARE_CARD = "sharecard/{tid}"
     const val PHOTO = "photo?url={url}"
 }

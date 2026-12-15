@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.EditingPostDraft
 import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.nga.BbCodeEditorUtils
 import com.nga.material.nga_material.core.nga.EmoticonRepository
@@ -79,9 +81,18 @@ fun PublishScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 编辑模式：仅当草稿存在且 tid 匹配时进入，避免误用上一次残留草稿。
+    val editDraft: EditingPostDraft? = vm.editingPost?.takeIf { it.tid == tid }
+    val isEditing = editDraft != null
+    val isMainEdit = editDraft?.pid == 0
     val isReply = tid > 0
-    var subject by remember { mutableStateOf("") }
-    var contentValue by remember { mutableStateOf(TextFieldValue(vm.pendingQuote, TextRange(vm.pendingQuote.length))) }
+    // 标题框：新发帖、或编辑主楼时显示；编辑回复时不显示。
+    val showSubjectField = !isReply || isMainEdit
+    var subject by remember { mutableStateOf(editDraft?.subject.orEmpty()) }
+    var contentValue by remember {
+        val initial = if (editDraft != null) editDraft.content else vm.pendingQuote
+        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    }
     var anonymous by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -98,7 +109,14 @@ fun PublishScreen(
     var pendingAttachmentCheck by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        vm.pendingQuote = ""
+        if (!isEditing) vm.pendingQuote = ""
+    }
+
+    // 离开页面时清理编辑草稿，避免下次进入发帖页误入编辑模式。
+    DisposableEffect(Unit) {
+        onDispose {
+            if (vm.editingPost?.tid == tid) vm.editingPost = null
+        }
     }
 
     fun applyResult(newText: String, base: Int, extent: Int) {
@@ -161,7 +179,7 @@ fun PublishScreen(
 
     fun submit() {
         if (submitting) return
-        if (!isReply && subject.isBlank()) {
+        if (showSubjectField && subject.isBlank()) {
             vm.emit("请填写标题")
             return
         }
@@ -176,16 +194,22 @@ fun PublishScreen(
         scope.launch {
             submitting = true
             val result = runCatchingCancellable {
-                if (isReply) {
-                    vm.topicRepo.createReply(
+                when {
+                    editDraft != null -> vm.topicRepo.modifyPost(
+                        tid = tid,
+                        fid = fid,
+                        pid = editDraft.pid,
+                        subject = subject,
+                        content = contentValue.text,
+                    )
+                    isReply -> vm.topicRepo.createReply(
                         tid = tid,
                         fid = fid,
                         subject = subject,
                         content = contentValue.text,
                         isAnonymous = anonymous,
                     )
-                } else {
-                    vm.topicRepo.createTopic(
+                    else -> vm.topicRepo.createTopic(
                         fid = fid,
                         subject = subject,
                         content = contentValue.text,
@@ -195,11 +219,12 @@ fun PublishScreen(
             }.getOrNull()
             submitting = false
             if (result == null) {
-                vm.emit("发布失败，请检查网络")
+                vm.emit("${if (isEditing) "编辑" else "发布"}失败，请检查网络")
             } else if (result.isError) {
-                vm.emit(result.message.ifBlank { "发布失败" })
+                vm.emit(result.message.ifBlank { if (isEditing) "编辑失败" else "发布失败" })
             } else {
-                vm.emit(result.message.ifBlank { "发布成功" })
+                vm.emit(result.message.ifBlank { if (isEditing) "编辑成功" else "发布成功" })
+                if (isEditing && vm.editingPost?.tid == tid) vm.editingPost = null
                 nav.popBackStack()
             }
         }
@@ -213,13 +238,28 @@ fun PublishScreen(
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
                     }
                 },
-                title = { Text(if (isReply) "回复帖子" else "发布新帖") },
+                title = {
+                    Text(
+                        when {
+                            isEditing && isMainEdit -> "编辑主楼"
+                            isEditing -> "编辑回复"
+                            isReply -> "回复帖子"
+                            else -> "发布新帖"
+                        }
+                    )
+                },
                 actions = {
                     TextButton(onClick = { preview = !preview }) {
                         Text(if (preview) "编辑" else "预览")
                     }
                     TextButton(onClick = { submit() }, enabled = !submitting) {
-                        Text(if (submitting) "发布中…" else "发布")
+                        Text(
+                            when {
+                                submitting -> if (isEditing) "保存中…" else "发布中…"
+                                isEditing -> "保存"
+                                else -> "发布"
+                            }
+                        )
                     }
                 },
             )
@@ -233,7 +273,7 @@ fun PublishScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!isReply) {
+            if (showSubjectField) {
                 OutlinedTextField(
                     value = subject,
                     onValueChange = { subject = it },
@@ -358,7 +398,14 @@ fun PublishScreen(
                 enabled = !submitting,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (submitting) "发布中…" else if (isReply) "发表回复" else "发布主题")
+                Text(
+                    when {
+                        submitting -> if (isEditing) "保存中…" else "发布中…"
+                        isEditing -> "保存修改"
+                        isReply -> "发表回复"
+                        else -> "发布主题"
+                    }
+                )
             }
         }
     }

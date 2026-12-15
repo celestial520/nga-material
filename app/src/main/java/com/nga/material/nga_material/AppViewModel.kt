@@ -45,6 +45,15 @@ import kotlinx.serialization.json.intOrNull
 import java.time.Instant
 import java.time.LocalDate
 
+/** 编辑已发表帖子/回复的草稿。pid=0 表示主楼（可改标题），否则为回复楼层。 */
+data class EditingPostDraft(
+    val tid: Int,
+    val fid: Int,
+    val pid: Int,
+    val subject: String,
+    val content: String,
+)
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
     val storage = AppStorage(app)
@@ -72,6 +81,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var offlineOverride by mutableStateOf<List<TopicDetailData>?>(null)
     /** 发帖/回复页预填的引用文本。 */
     var pendingQuote by mutableStateOf("")
+    /** 待编辑的帖子/回复草稿；PublishScreen 检测非空且 tid 匹配时进入编辑模式。 */
+    var editingPost by mutableStateOf<EditingPostDraft?>(null)
 
     var unreadCount by mutableStateOf(0)
     var checkingUpdate by mutableStateOf(false)

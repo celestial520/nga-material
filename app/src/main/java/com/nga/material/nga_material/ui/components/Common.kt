@@ -1,5 +1,8 @@
 package com.nga.material.nga_material.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,11 +12,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.nga.material.nga_material.AppViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,7 +32,13 @@ fun LoadingView(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ErrorRetryView(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun ErrorRetryView(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    vm: AppViewModel? = null,
+) {
+    val context = LocalContext.current
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.Center,
@@ -38,6 +50,14 @@ fun ErrorRetryView(message: String, onRetry: () -> Unit, modifier: Modifier = Mo
         )
         Spacer(Modifier.height(12.dp))
         Button(onClick = onRetry) { Text("重试") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("错误信息", message))
+                vm?.emit("已复制错误信息")
+            },
+        ) { Text("复制错误信息") }
     }
 }
 

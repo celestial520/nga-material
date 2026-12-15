@@ -550,6 +550,65 @@ class TopicRepository(
         return parsePostResultHtml(html)
     }
 
+    /** 发贴条（针对某个楼层 pid 的简短回复）。 */
+    suspend fun createComment(
+        tid: Int,
+        fid: Int,
+        pid: Int,
+        content: String,
+        isAnonymous: Boolean = false,
+    ): PostResult {
+        val form = linkedMapOf(
+            "step" to "2",
+            "action" to "reply",
+            "comment" to "1",
+            "tid" to tid.toString(),
+            "fid" to fid.toString(),
+            "pid" to pid.toString(),
+            "post_content" to content,
+        )
+        if (isAnonymous) form["anony"] = "1"
+        val html = client.postForm(
+            "post.php",
+            form,
+            charset = gbk,
+            headers = mapOf("Referer" to client.resolveUrl("read.php?tid=$tid")),
+            decodeCharset = gbk,
+        )
+        return parsePostResultHtml(html)
+    }
+
+    /** 编辑已发表的帖子/回复。主楼 pid=0，附带标题；回复 pid>0。 */
+    suspend fun modifyPost(
+        tid: Int,
+        fid: Int,
+        pid: Int,
+        subject: String,
+        content: String,
+        attachments: String = "",
+        attachmentsCheck: String = "",
+    ): PostResult {
+        val form = linkedMapOf(
+            "step" to "2",
+            "action" to "modify",
+            "tid" to tid.toString(),
+            "fid" to fid.toString(),
+            "pid" to pid.toString(),
+            "post_subject" to subject,
+            "post_content" to content,
+        )
+        if (attachments.isNotEmpty()) form["attachments"] = attachments
+        if (attachmentsCheck.isNotEmpty()) form["attachments_check"] = attachmentsCheck
+        val html = client.postForm(
+            "post.php",
+            form,
+            charset = gbk,
+            headers = mapOf("Referer" to client.resolveUrl("post.php?action=modify&tid=$tid&pid=$pid")),
+            decodeCharset = gbk,
+        )
+        return parsePostResultHtml(html)
+    }
+
     fun parsePostResultHtml(html: String): PostResult {
         val clean = html.replace(Regex("<!--[\\s\\S]*?-->|<[^>]+>"), "").trim()
         val msgInfo = Regex("<!--msginfostart-->([\\s\\S]*?)<!--msginfoend-->", RegexOption.IGNORE_CASE)

@@ -208,7 +208,7 @@ fun ForumDetailScreen(
             }
             when {
                 loading -> LoadingView()
-                error != null -> ErrorRetryView(error!!, onRetry = { refreshTick++ })
+                error != null -> ErrorRetryView(error!!, onRetry = { refreshTick++ }, vm = vm)
                 topics.isEmpty() -> EmptyView("暂无帖子")
                 else -> {
                     val now = System.currentTimeMillis()

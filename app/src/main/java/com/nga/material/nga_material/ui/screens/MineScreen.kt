@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
@@ -123,6 +124,9 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                     }
                     MineEntry(Icons.Default.Info, "关于与检查更新", "版本信息、更新线路与应用内更新") {
                         nav.navigate(Routes.ABOUT)
+                    }
+                    MineEntry(Icons.Default.BugReport, "诊断日志", "查看与复制网络或解析异常日志") {
+                        nav.navigate(Routes.LOGS)
                     }
                 }
             }

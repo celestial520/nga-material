@@ -1,5 +1,6 @@
 package com.nga.material.nga_material.core.nga
 
+import com.nga.material.nga_material.core.AppLogger
 import com.nga.material.nga_material.data.Account
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,6 +59,18 @@ class NgaHttpClient(
 
     fun currentAccount(): Account? = accountProvider()
 
+    /** 统一执行请求：网络异常与非 2xx 响应写入诊断日志。 */
+    private fun executeLogged(request: Request, url: String): okhttp3.Response? = try {
+        val resp = client.newCall(request).execute()
+        if (!resp.isSuccessful) {
+            AppLogger.error("HTTP", "HTTP ${resp.code} · $url")
+        }
+        resp
+    } catch (e: Exception) {
+        AppLogger.error("HTTP", "请求异常 · $url", e)
+        null
+    }
+
     private fun isNgaHost(url: String): Boolean {
         val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return false
         val suffixes = listOf("nga.cn", "nga.178.com", "ngabbs.com", "ngabbs.cn", "ngacn.cc")
@@ -89,10 +102,10 @@ class NgaHttpClient(
         if (withCookie && isNgaHost(url)) {
             cookieHeader()?.let { builder.header("Cookie", it) }
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        executeLogged(builder.build(), url)?.use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
             decodeBytes(bytes, resp.header("Content-Type"), preferGbk = gbk)
-        }
+        } ?: ""
     }
 
     suspend fun getBytes(
@@ -108,7 +121,8 @@ class NgaHttpClient(
         if (withCookie && isNgaHost(url)) {
             cookieHeader()?.let { builder.header("Cookie", it) }
         }
-        client.newCall(builder.build()).execute().use { resp -> resp.body?.bytes() ?: ByteArray(0) }
+        executeLogged(builder.build(), url)?.use { resp -> resp.body?.bytes() ?: ByteArray(0) }
+            ?: ByteArray(0)
     }
 
     suspend fun postForm(
@@ -128,14 +142,14 @@ class NgaHttpClient(
         if (withCookie && isNgaHost(url)) {
             cookieHeader()?.let { builder.header("Cookie", it) }
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        executeLogged(builder.build(), url)?.use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
             decodeBytes(
                 bytes,
                 resp.header("Content-Type"),
                 preferGbk = decodeCharset == this@NgaHttpClient.gbk,
             )
-        }
+        } ?: ""
     }
 
     suspend fun postRawForm(
@@ -154,14 +168,14 @@ class NgaHttpClient(
         if (withCookie && isNgaHost(url)) {
             cookieHeader()?.let { builder.header("Cookie", it) }
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        executeLogged(builder.build(), url)?.use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
             decodeBytes(
                 bytes,
                 resp.header("Content-Type"),
                 preferGbk = decodeCharset == this@NgaHttpClient.gbk,
             )
-        }
+        } ?: ""
     }
 
     /** 官方 App 签名接口 POST：UTF-8 表单 + 官方头。 */
@@ -174,10 +188,10 @@ class NgaHttpClient(
         if (isNgaHost(url)) {
             cookieHeader()?.let { builder.header("Cookie", it) }
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        executeLogged(builder.build(), url)?.use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
             decodeBytes(bytes, resp.header("Content-Type"), preferGbk = false)
-        }
+        } ?: ""
     }
 
     suspend fun uploadMultipart(
@@ -200,8 +214,8 @@ class NgaHttpClient(
         if (isNgaHost(url)) {
             cookieHeader()?.let { builder.header("Cookie", it) }
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        executeLogged(builder.build(), url)?.use { resp ->
             String(resp.body?.bytes() ?: ByteArray(0), Charsets.UTF_8)
-        }
+        } ?: ""
     }
 }

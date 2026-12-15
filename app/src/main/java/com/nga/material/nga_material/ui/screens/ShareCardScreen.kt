@@ -114,7 +114,7 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             when {
                 loading && detail == null -> LoadingView()
-                error != null && detail == null -> ErrorRetryView(error ?: "加载失败", onRetry = { refreshTick++ })
+                error != null && detail == null -> ErrorRetryView(error ?: "加载失败", onRetry = { refreshTick++ }, vm = vm)
                 detail == null -> EmptyView("暂无内容")
                 else -> {
                     val data = detail!!

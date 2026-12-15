@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.EditingPostDraft
 import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.nga.VoteParser
 import com.nga.material.nga_material.data.Reply
@@ -67,8 +68,10 @@ import com.nga.material.nga_material.data.TopicDetailData
 import com.nga.material.nga_material.ui.components.BbBlocksView
 import com.nga.material.nga_material.ui.components.EmptyView
 import com.nga.material.nga_material.ui.components.ErrorRetryView
+import com.nga.material.nga_material.ui.components.FavoriteFolderSheet
 import com.nga.material.nga_material.ui.components.LoadingView
 import com.nga.material.nga_material.ui.components.PollCard
+import com.nga.material.nga_material.ui.components.SaveTopicDialog
 import com.nga.material.nga_material.ui.components.SendMessageDialog
 import com.nga.material.nga_material.ui.components.UserAvatar
 import com.nga.material.nga_material.ui.components.formatPostDate
@@ -107,6 +110,13 @@ fun TopicDetailScreen(
     var messageRecipient by remember { mutableStateOf<String?>(null) }
     var noteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var noteText by remember { mutableStateOf("") }
+    // 贴条：目标楼层 pid（null 表示未打开），内容输入。
+    var commentTargetPid by remember { mutableStateOf<Int?>(null) }
+    var commentText by remember { mutableStateOf("") }
+    var commentSending by remember { mutableStateOf(false) }
+    // 收藏夹选择弹窗、离线保存进度弹窗。
+    var showFolderSheet by remember { mutableStateOf(false) }
+    var showSaveDialog by remember { mutableStateOf(false) }
 
     val fid = detail?.fid?.takeIf { it != 0 } ?: fidArg.takeIf { it > 0 } ?: 0
     val offlineMode = remember(tid) { vm.offlineOverride?.firstOrNull()?.tid == tid }
@@ -229,19 +239,26 @@ fun TopicDetailScreen(
                                     menuExpanded = false
                                     if (vm.defaultAccount == null) {
                                         vm.emit("请先登录账号")
-                                    } else {
+                                    } else if (isFavourited) {
                                         scope.launch {
-                                            if (isFavourited) {
-                                                runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
-                                                    .onSuccess { isFavourited = false; vm.emit("已取消收藏") }
-                                                    .onFailure { vm.emit("操作失败：${it.message}") }
-                                            } else {
-                                                runCatchingCancellable { vm.topicRepo.addFavoriteTopic(tid, "0") }
-                                                    .onSuccess { isFavourited = true; vm.emit("已收藏帖子") }
-                                                    .onFailure { vm.emit("收藏失败：${it.message}") }
-                                            }
+                                            runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
+                                                .onSuccess {
+                                                    isFavourited = false
+                                                    vm.emit("已取消收藏")
+                                                }
+                                                .onFailure { vm.emit("操作失败：${it.message}") }
                                         }
+                                    } else {
+                                        // 弹出完整收藏夹选择/管理弹窗，不再硬编码写入 "0"。
+                                        showFolderSheet = true
                                     }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("离线保存整帖") },
+                                onClick = {
+                                    menuExpanded = false
+                                    showSaveDialog = true
                                 },
                             )
                             DropdownMenuItem(
@@ -331,7 +348,7 @@ fun TopicDetailScreen(
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
             when {
                 loading && detail == null -> LoadingView()
-                error != null && detail == null -> ErrorRetryView(error!!, onRetry = { refreshTick++ })
+                error != null && detail == null -> ErrorRetryView(error!!, onRetry = { refreshTick++ }, vm = vm)
                 detail == null -> EmptyView("暂无内容")
                 else -> {
                     LazyColumn(
@@ -452,6 +469,29 @@ fun TopicDetailScreen(
                                         nav.openPublish(fid, tid)
                                     }
                                 },
+                                onComment = {
+                                    if (vm.defaultAccount == null) {
+                                        vm.emit("请先登录账号")
+                                    } else if (reply.pid != null) {
+                                        commentTargetPid = reply.pid
+                                        commentText = ""
+                                    }
+                                },
+                                onEdit = {
+                                    if (vm.defaultAccount == null) {
+                                        vm.emit("请先登录账号")
+                                    } else {
+                                        val pid = reply.pid ?: 0
+                                        vm.editingPost = EditingPostDraft(
+                                            tid = tid,
+                                            fid = fid,
+                                            pid = pid,
+                                            subject = if (reply.lou == 0) detail?.subject.orEmpty() else "",
+                                            content = reply.content,
+                                        )
+                                        nav.openPublish(fid, tid)
+                                    }
+                                },
                             )
                         }
                     }
@@ -527,6 +567,67 @@ fun TopicDetailScreen(
             dismissButton = { TextButton(onClick = { noteTarget = null }) { Text("取消") } },
         )
     }
+
+    // 贴条输入框：提交后刷新当前页使新贴条可见。
+    commentTargetPid?.let { targetPid ->
+        AlertDialog(
+            onDismissRequest = { if (!commentSending) commentTargetPid = null },
+            title = { Text("发贴条") },
+            text = {
+                OutlinedTextField(
+                    value = commentText,
+                    onValueChange = { commentText = it },
+                    label = { Text("贴条内容（支持 BBCode）") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !commentSending && commentText.isNotBlank(),
+                    onClick = {
+                        commentSending = true
+                        scope.launch {
+                            runCatchingCancellable {
+                                vm.topicRepo.createComment(tid, fid, targetPid, commentText)
+                            }.onSuccess { result ->
+                                if (result.isError) {
+                                    vm.emit(result.message.ifBlank { "贴条失败" })
+                                } else {
+                                    vm.emit(result.message.ifBlank { "贴条成功" })
+                                    commentTargetPid = null
+                                    commentText = ""
+                                    refreshTick++
+                                }
+                            }.onFailure { vm.emit("贴条失败：${it.message}") }
+                            commentSending = false
+                        }
+                    },
+                ) { Text(if (commentSending) "发送中…" else "发送") }
+            },
+            dismissButton = { TextButton(onClick = { commentTargetPid = null }) { Text("取消") } },
+        )
+    }
+
+    if (showFolderSheet) {
+        FavoriteFolderSheet(
+            vm = vm,
+            tid = tid,
+            onDismiss = { showFolderSheet = false },
+            onChanged = { changed -> if (changed) isFavourited = true },
+        )
+    }
+
+    if (showSaveDialog) {
+        SaveTopicDialog(
+            vm = vm,
+            tid = tid,
+            fid = fid.takeIf { it > 0 },
+            subject = detail?.subject.orEmpty(),
+            author = detail?.authorName,
+            onDismiss = { showSaveDialog = false },
+        )
+    }
 }
 
 private fun updateReplyScore(
@@ -562,6 +663,8 @@ private fun ReplyFloorCard(
     onLike: () -> Unit,
     onDislike: () -> Unit,
     onReply: () -> Unit,
+    onComment: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val contentFontScale = vm.settings.fontScale
@@ -714,7 +817,11 @@ private fun ReplyFloorCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = onComment) { Text("贴条", fontSize = 12.sp) }
                 TextButton(onClick = onReply) { Text("回复", fontSize = 12.sp) }
+                if (reply.authorId != null && reply.authorId.toString() == vm.defaultAccount?.uid) {
+                    TextButton(onClick = onEdit) { Text("编辑", fontSize = 12.sp) }
+                }
             }
             // 贴条：扁平展开样式
             if (reply.comments.isNotEmpty()) {

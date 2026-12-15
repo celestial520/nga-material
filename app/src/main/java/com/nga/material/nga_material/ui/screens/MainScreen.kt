@@ -174,6 +174,7 @@ private fun MainScreen(vm: AppViewModel) {
             composable(Routes.ABOUT) { AboutScreen(vm, nav) }
             composable(Routes.BACKUP) { BackupRestoreScreen(vm, nav) }
             composable(Routes.FAVOURITES) { FavouritesHistoryScreen(vm, nav) }
+            composable(Routes.LOGS) { LogsScreen(vm, nav) }
 
             composable(
                 route = Routes.SHARE_CARD,

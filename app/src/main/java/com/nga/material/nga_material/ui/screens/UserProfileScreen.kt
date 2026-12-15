@@ -112,7 +112,7 @@ fun UserProfileScreen(
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             when {
                 loading && info == null -> LoadingView()
-                error != null && info == null -> ErrorRetryView(error!!, onRetry = { refreshTick++ })
+                error != null && info == null -> ErrorRetryView(error!!, onRetry = { refreshTick++ }, vm = vm)
                 else -> {
                     val u = info
                     Card(
