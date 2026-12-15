@@ -43,6 +43,7 @@ import com.nga.material.nga_material.data.UserInfo
 import com.nga.material.nga_material.ui.components.EmptyView
 import com.nga.material.nga_material.ui.components.ErrorRetryView
 import com.nga.material.nga_material.ui.components.LoadingView
+import com.nga.material.nga_material.ui.components.UserAvatar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -129,7 +130,12 @@ fun UserProfileScreen(
                                     nav.openPhoto(url)
                                 },
                             ) {
-                                AvatarBadge(uid = uid, name = u?.username ?: initialName, size = 56)
+                                UserAvatar(
+                                    uid = uid,
+                                    name = u?.username ?: initialName,
+                                    avatarUrl = u?.avatarUrl,
+                                    size = 56,
+                                )
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {

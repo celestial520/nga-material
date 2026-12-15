@@ -52,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -73,6 +72,7 @@ import com.nga.material.nga_material.ui.components.ErrorRetryView
 import com.nga.material.nga_material.ui.components.LoadingView
 import com.nga.material.nga_material.ui.components.PollCard
 import com.nga.material.nga_material.ui.components.SendMessageDialog
+import com.nga.material.nga_material.ui.components.UserAvatar
 import com.nga.material.nga_material.ui.components.formatPostDate
 import kotlinx.coroutines.launch
 
@@ -388,8 +388,11 @@ fun TopicDetailScreen(
                                     }
                                 },
                                 onAvatarViewOriginal = {
-                                    reply.authorId?.let { uid ->
-                                        nav.openPhoto("https://img4.nga.cn/ngabbs/nga_classic/avatar/$uid")
+                                    val avatar = reply.authorAvatar
+                                    if (avatar.isNullOrBlank()) {
+                                        vm.emit("该用户未设置头像")
+                                    } else {
+                                        nav.openPhoto(avatar)
                                     }
                                 },
                                 onToggleOnlyAuthor = {
@@ -580,7 +583,7 @@ private fun ReplyFloorCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 var menuExpanded by remember { mutableStateOf(false) }
                 Box {
-                    AvatarBadge(uid = uid, name = displayName, size = 32)
+                    UserAvatar(uid = uid, name = displayName, avatarUrl = reply.authorAvatar, size = 32)
                     // 头像点击弹出菜单
                     Box(
                         modifier = Modifier
@@ -730,7 +733,7 @@ private fun ReplyFloorCard(
                         val cUid = comment.authorId?.toString() ?: ""
                         val cName = comment.authorName.ifBlank { "匿名" }
                         Row(verticalAlignment = Alignment.Top) {
-                            AvatarBadge(uid = cUid, name = cName, size = 18)
+                            UserAvatar(uid = cUid, name = cName, avatarUrl = comment.authorAvatar, size = 18)
                             Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 val inline: AnnotatedString = buildAnnotatedString {
@@ -754,28 +757,5 @@ private fun ReplyFloorCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun AvatarBadge(uid: String, name: String, size: Int) {
-    val palette = listOf(
-        Color(0xFF8D6E63), Color(0xFF5C6BC0), Color(0xFF26A69A),
-        Color(0xFFEF6C00), Color(0xFFAB47BC), Color(0xFF43A047),
-    )
-    val idx = (uid.hashCode() and 0x7fffffff) % palette.size
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            .clip(CircleShape)
-            .background(palette[idx]),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = name.take(1).ifBlank { "N" },
-            color = Color.White,
-            fontSize = (size * 0.45).sp,
-            fontWeight = FontWeight.Bold,
-        )
     }
 }

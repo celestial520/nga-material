@@ -46,6 +46,7 @@ import com.nga.material.nga_material.core.nga.ThreadTreeBuilder
 import com.nga.material.nga_material.core.nga.ThreadTreeData
 import com.nga.material.nga_material.data.Reply
 import com.nga.material.nga_material.ui.components.BbBlocksView
+import com.nga.material.nga_material.ui.components.UserAvatar
 import com.nga.material.nga_material.ui.components.formatPostDate
 import kotlinx.coroutines.launch
 
@@ -247,9 +248,10 @@ fun ThreadTreeScreen(
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            AvatarBadge(
+                                            UserAvatar(
                                                 uid = row.reply.authorId?.toString() ?: "",
                                                 name = row.reply.authorName,
+                                                avatarUrl = row.reply.authorAvatar,
                                                 size = 22,
                                             )
                                             Spacer(Modifier.width(6.dp))
@@ -375,9 +377,10 @@ private fun TreeFloorCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AvatarBadge(
+                UserAvatar(
                     uid = reply.authorId?.toString() ?: "",
                     name = reply.authorName,
+                    avatarUrl = reply.authorAvatar,
                     size = 28,
                 )
                 Spacer(Modifier.width(8.dp))

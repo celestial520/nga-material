@@ -48,6 +48,7 @@ data class Reply(
     val lou: Int? = null,
     val authorId: Int? = null,
     val authorName: String = "",
+    val authorAvatar: String? = null,
     val content: String = "",
     val postDate: String? = null,
     val score: Int = 0,
@@ -62,6 +63,7 @@ data class Comment(
     val pid: Int? = null,
     val authorId: Int? = null,
     val authorName: String = "",
+    val authorAvatar: String? = null,
     val content: String = "",
     val postDate: String? = null,
 )
@@ -87,6 +89,7 @@ data class Account(
     val cid: String,
     val username: String = "",
     val isDefault: Boolean = false,
+    val avatarUrl: String? = null,
 )
 
 @Serializable

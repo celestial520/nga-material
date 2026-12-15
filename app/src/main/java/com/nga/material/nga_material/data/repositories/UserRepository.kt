@@ -1,6 +1,8 @@
 package com.nga.material.nga_material.data.repositories
 
+import com.nga.material.nga_material.core.nga.NameUtils
 import com.nga.material.nga_material.core.nga.NgaHttpClient
+import com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml
 import com.nga.material.nga_material.data.UserInfo
 import com.nga.material.nga_material.data.intOrNull
 import com.nga.material.nga_material.data.obj
@@ -19,7 +21,9 @@ class UserRepository(private val client: NgaHttpClient) {
         val avatar = parseAvatar(obj["avatar"])
         return UserInfo(
             uid = uid.toIntOrNull() ?: obj.intOrNull("uid") ?: 0,
-            username = obj.str("username").ifEmpty { "UID $uid" },
+            username = NameUtils.formatDisplayName(
+                unescapeHtml(obj.str("username").ifEmpty { "UID $uid" })
+            ),
             signature = obj.str("signature").ifEmpty { obj.str("sign") },
             postCount = obj.intOrNull("postnum") ?: 0,
             regDate = obj.str("regdate"),
@@ -28,13 +32,17 @@ class UserRepository(private val client: NgaHttpClient) {
     }
 
     private fun parseAvatar(element: kotlinx.serialization.json.JsonElement?): String? {
+        fun normalize(value: String): String? {
+            // NGA 多头像格式为 "a|b|c"，取首个非空段
+            val first = value.split('|').map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
+            return if (first.startsWith("http")) first
+            else "https://img4.nga.cn/ngabbs/nga_classic/avatar/$first"
+        }
         return when (element) {
             null -> null
-            is JsonPrimitive -> {
-                val v = element.content.trim()
-                if (v.startsWith("http")) v else if (v.isNotEmpty()) "https://img4.nga.cn/ngabbs/nga_classic/avatar/$v" else null
-            }
-            is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { s -> s.startsWith("http") } }.firstOrNull()
+            is JsonPrimitive -> normalize(element.content)
+            is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content }
+                .asSequence().mapNotNull { normalize(it) }.firstOrNull()
             else -> null
         }
     }

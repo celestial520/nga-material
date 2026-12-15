@@ -1,12 +1,19 @@
 package com.nga.material.nga_material.ui.theme
 
+import android.graphics.Color as AndroidColor
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import com.nga.material.nga_material.data.AppSettings
 
 enum class AppColorPreset(val label: String, val seed: Long) {
@@ -108,6 +115,26 @@ fun NgaTheme(settings: AppSettings, content: @Composable () -> Unit) {
         else -> isSystemInDarkTheme()
     }
     val scheme = buildScheme(AppColorPreset.fromIndex(settings.colorPreset), dark)
+
+    // 主题明暗切换时同步系统栏为透明，避免顶部状态栏黑条
+    val view = LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(dark) {
+        (context as? ComponentActivity)?.enableEdgeToEdge(
+            statusBarStyle = if (dark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+            navigationBarStyle = if (dark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+        )
+        onDispose { }
+    }
+
     MaterialTheme(
         colorScheme = scheme,
         content = content,

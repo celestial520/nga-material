@@ -97,7 +97,7 @@ fun ForumDetailScreen(
         }.onSuccess {
             if (it.forumName.isNotBlank() && selectedSub == null) title = it.forumName
             subForums = it.subForums
-            topics = it.topics
+            topics = it.topics.distinctBy { t -> t.tid }
             page = 1
             maxPage = it.maxPage
         }.onFailure {
@@ -122,7 +122,7 @@ fun ForumDetailScreen(
                         recommend = essential,
                     )
                 }.onSuccess {
-                    topics = topics + it.topics
+                    topics = (topics + it.topics).distinctBy { t -> t.tid }
                     page = nextPage
                     maxPage = it.maxPage
                 }

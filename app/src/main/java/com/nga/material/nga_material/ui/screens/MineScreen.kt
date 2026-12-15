@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.ui.components.UserAvatar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,7 +83,7 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                         Button(onClick = { nav.navigate(Routes.LOGIN) }) { Text("登录 NGA") }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AvatarBadge(uid = acc.uid, name = acc.username, size = 48)
+                            UserAvatar(uid = acc.uid, name = acc.username, avatarUrl = acc.avatarUrl, size = 48)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(acc.username.ifBlank { "UID ${acc.uid}" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)

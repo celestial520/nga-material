@@ -1,5 +1,6 @@
 package com.nga.material.nga_material.data.repositories
 
+import com.nga.material.nga_material.core.nga.NameUtils
 import com.nga.material.nga_material.core.nga.NgaAppSigner
 import com.nga.material.nga_material.core.nga.NgaHtmlTopicParser
 import com.nga.material.nga_material.core.nga.NgaHttpClient
@@ -105,7 +106,7 @@ class TopicRepository(
         val root = parseJsonObject(raw) ?: return TopicListData()
         val data = root.obj("data") ?: root
         val forumObj = data.obj("__F") ?: root.obj("__F") ?: JsonObject(emptyMap())
-        val forumName = forumObj.str("name")
+        val forumName = NgaHtmlTopicParser.unescapeHtml(forumObj.str("name"))
         val subForums = parseSubForums(forumObj, fallbackFid)
         val topicContainer = data["__T"] ?: root["__T"]
         val topics = ArrayList<Topic>()
@@ -138,13 +139,15 @@ class TopicRepository(
 
     private fun parseTopic(obj: JsonObject, fallbackTid: Int?, fallbackFid: Int?): Topic? {
         val tid = obj.intOrNull("tid") ?: fallbackTid ?: return null
-        val subject = obj.str("subject")
+        val subject = NgaHtmlTopicParser.unescapeHtml(obj.str("subject"))
         if (subject.isEmpty() && obj.intOrNull("tid") == null) return null
         return Topic(
             tid = tid,
             fid = obj.intOrNull("fid") ?: fallbackFid,
             subject = subject,
-            author = obj.strOrNull("author"),
+            author = obj.strOrNull("author")?.let {
+                NameUtils.formatDisplayName(NgaHtmlTopicParser.unescapeHtml(it))
+            },
             authorId = obj.intOrNull("authorid"),
             replyCount = obj.intOrNull("replies"),
             lastReplyDate = obj.strOrNull("lastposter") ?: obj.strOrNull("last_postdate"),
@@ -185,6 +188,20 @@ class TopicRepository(
         authorId: Int? = null,
         fid: Int? = null,
     ): TopicDetailData {
+        // 优先网页 JSON 通道：数据完整（贴条、真实头像、发帖时间、赞踩与投票）
+        val raw = runCatching {
+            client.getText(
+                "read.php?__output=8&tid=$tid&page=$page" +
+                    (authorId?.let { "&authorid=$it" } ?: "") +
+                    (pid?.let { "&pid=$it" } ?: ""),
+                gbk = true,
+            )
+        }.getOrDefault("")
+        if (raw.isNotBlank()) {
+            val parsed = parseTopicDetailJson(raw, tid, fid, page)
+            if (parsed != null && parsed.replies.isNotEmpty()) return parsed
+        }
+        // 降级：官方 App 签名 __output=17 + HTML 解析
         val signed = runCatching {
             val fields = signedFields(
                 params = mapOf(
@@ -208,13 +225,6 @@ class TopicRepository(
                 return parsed.copy(tid = tid, fid = fid ?: parsed.fid, currentPage = page)
             }
         }
-        // 降级：网页 JSON 通道（GBK）
-        val raw = client.getText(
-            "read.php?__output=8&tid=$tid&page=$page" + (authorId?.let { "&authorid=$it" } ?: ""),
-            gbk = true,
-        )
-        val parsed = parseTopicDetailJson(raw, tid, fid, page)
-        if (parsed != null) return parsed
         throw IllegalStateException("帖子详情加载失败，请检查网络或稍后重试")
     }
 
@@ -246,7 +256,7 @@ class TopicRepository(
         return TopicDetailData(
             tid = tid,
             fid = fid ?: topicObj.intOrNull("fid") ?: 0,
-            subject = topicObj.str("subject").ifEmpty { "帖子 #$tid" },
+            subject = NgaHtmlTopicParser.unescapeHtml(topicObj.str("subject")).ifEmpty { "帖子 #$tid" },
             authorId = main?.authorId ?: topicObj.intOrNull("authorid"),
             authorName = main?.authorName ?: topicObj.str("author"),
             replies = sorted,
@@ -269,18 +279,40 @@ class TopicRepository(
         return null
     }
 
-    private fun parseUsers(container: JsonObject?): Map<Int, String> {
-        val result = HashMap<Int, String>()
+    private data class ParsedUser(val username: String, val avatarUrl: String?)
+
+    private fun parseUsers(container: JsonObject?): Map<Int, ParsedUser> {
+        val result = HashMap<Int, ParsedUser>()
         if (container == null) return result
         for ((key, value) in container) {
             val uid = key.toIntOrNull() ?: continue
             val obj = value as? JsonObject ?: continue
-            result[uid] = obj.str("username").ifEmpty { "UID $uid" }
+            val name = NameUtils.formatDisplayName(
+                NgaHtmlTopicParser.unescapeHtml(obj.str("username").ifEmpty { "UID $uid" })
+            )
+            result[uid] = ParsedUser(name, parseUserAvatar(obj["avatar"]))
         }
         return result
     }
 
-    private fun parseReply(obj: JsonObject, users: Map<Int, String>, tid: Int): Reply? {
+    /** 头像可为字符串或数组；支持 "a|b" 多段格式与相对路径补全。 */
+    private fun parseUserAvatar(element: kotlinx.serialization.json.JsonElement?): String? {
+        fun normalize(value: String): String? {
+            val first = value.split('|').map { it.trim() }
+                .firstOrNull { it.isNotEmpty() && (it.contains('.') || it.startsWith("http")) }
+                ?: return null
+            return if (first.startsWith("http")) first
+            else "https://img4.nga.cn/ngabbs/nga_classic/avatar/$first"
+        }
+        return when (element) {
+            is JsonPrimitive -> normalize(element.content)
+            is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content }
+                .asSequence().mapNotNull { normalize(it) }.firstOrNull()
+            else -> null
+        }
+    }
+
+    private fun parseReply(obj: JsonObject, users: Map<Int, ParsedUser>, tid: Int): Reply? {
         val pid = obj.intOrNull("pid") ?: return null
         val authorId = obj.intOrNull("authorid")
         val comments = ArrayList<Comment>()
@@ -296,8 +328,11 @@ class TopicRepository(
                 Comment(
                     pid = c.intOrNull("pid"),
                     authorId = cUid,
-                    authorName = c.str("author").ifEmpty { users[cUid] ?: "" },
-                    content = c.str("content"),
+                    authorName = NameUtils.formatDisplayName(
+                        NgaHtmlTopicParser.unescapeHtml(c.str("author").ifEmpty { users[cUid]?.username ?: "" })
+                    ),
+                    authorAvatar = cUid?.let { users[it]?.avatarUrl },
+                    content = NgaHtmlTopicParser.unescapeHtml(c.str("content")),
                     postDate = c.strOrNull("postdate"),
                 )
             )
@@ -319,7 +354,10 @@ class TopicRepository(
             pid = pid,
             lou = obj.intOrNull("lou"),
             authorId = authorId,
-            authorName = obj.str("author").ifEmpty { authorId?.let { users[it] } ?: "匿名用户" },
+            authorName = NameUtils.formatDisplayName(
+                NgaHtmlTopicParser.unescapeHtml(obj.str("author").ifEmpty { authorId?.let { users[it]?.username } ?: "" })
+            ),
+            authorAvatar = authorId?.let { users[it]?.avatarUrl },
             content = obj.str("content"),
             postDate = obj.strOrNull("postdate"),
             score = obj.int("score"),

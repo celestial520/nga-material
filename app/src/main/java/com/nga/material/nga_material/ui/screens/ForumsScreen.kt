@@ -1,16 +1,20 @@
 package com.nga.material.nga_material.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -31,6 +36,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -49,15 +55,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import coil.compose.AsyncImage
 import com.nga.material.nga_material.AppViewModel
 import com.nga.material.nga_material.data.Forum
 import com.nga.material.nga_material.data.ForumCategory
+import com.nga.material.nga_material.ui.components.normalizeImageUrl
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,21 +197,51 @@ private fun ForumGridCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1f)
+            .aspectRatio(0.95f)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
     ) {
-        Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            // 官方版块图标：底层首字徽章，上层真实图标（加载失败自然露出底层）
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = forum.name.take(1).ifBlank { "N" },
+                    color = scheme.onPrimaryContainer,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                AsyncImage(
+                    model = normalizeImageUrl("https://img4.nga.cn/ngabbs/nga_classic/f/app/${forum.fid}.png"),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize().clip(RoundedCornerShape(10.dp)),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = forum.name,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center),
             )
+        }
+        Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
             if (editMode) {
                 Row(
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -236,6 +275,7 @@ private fun AddForumDialog(
     var categories by remember { mutableStateOf<List<ForumCategory>>(vm.forumRepo.cachedCategoryList()) }
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(categories.isEmpty()) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val fetched = runCatching { vm.forumRepo.fetchCategories() }.getOrDefault(emptyList())
@@ -245,10 +285,16 @@ private fun AddForumDialog(
 
     val allForums = remember(categories) { categories.flatMap { it.forums } }
     val fidInput = query.trim().toIntOrNull()
-    val filtered = remember(allForums, query) {
+    // 搜索框为空时按所选分类展示；非空时全局匹配版块名或 FID
+    val filtered = remember(allForums, query, selectedCategory, categories) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) allForums
-        else allForums.filter { it.name.lowercase().contains(q) || it.fid.toString() == q }
+        if (q.isNotEmpty()) {
+            allForums.filter { it.name.lowercase().contains(q) || it.fid.toString() == q }
+        } else if (selectedCategory == null) {
+            allForums
+        } else {
+            categories.firstOrNull { it.name == selectedCategory }?.forums ?: emptyList()
+        }
     }
 
     AlertDialog(
@@ -263,6 +309,26 @@ private fun AddForumDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text("全部") },
+                    )
+                    categories.forEach { category ->
+                        FilterChip(
+                            selected = selectedCategory == category.name,
+                            onClick = { selectedCategory = category.name },
+                            label = { Text(category.name) },
+                        )
+                    }
+                }
                 if (fidInput != null) {
                     TextButton(
                         onClick = {

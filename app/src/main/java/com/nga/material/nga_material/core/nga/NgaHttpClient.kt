@@ -24,7 +24,25 @@ class NgaHttpClient(
     private val accountProvider: () -> Account?,
     private val userAgentProvider: () -> String,
 ) {
-    val gbk: Charset = runCatching { Charset.forName("GBK") }.getOrDefault(Charsets.UTF_8)
+    /** 中文字符集：优先 GB18030（兼容生僻字），失败回退 GBK，再回退 UTF-8。 */
+    val gbk: Charset = runCatching { Charset.forName("GB18030") }
+        .recoverCatching { Charset.forName("GBK") }
+        .getOrDefault(Charsets.UTF_8)
+
+    /**
+     * 统一响应体解码：
+     * - Content-Type 明确声明 GBK/GB2312/GB18030 时直接用中文字符集；
+     * - 否则 preferGbk=true 时直接用中文字符集；
+     * - 否则先按 UTF-8 解码，出现 U+FFFD 替换符时自动回退中文字符集。
+     */
+    private fun decodeBytes(bytes: ByteArray, contentType: String?, preferGbk: Boolean): String {
+        val ct = contentType?.lowercase().orEmpty()
+        val declaredGbk = ct.contains("gbk") || ct.contains("gb2312") || ct.contains("gb18030")
+        if (declaredGbk || preferGbk) return String(bytes, gbk)
+        val utf8 = String(bytes, Charsets.UTF_8)
+        if (utf8.indexOf('\uFFFD') >= 0) return String(bytes, gbk)
+        return utf8
+    }
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -73,7 +91,7 @@ class NgaHttpClient(
         }
         client.newCall(builder.build()).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            String(bytes, if (gbk) this@NgaHttpClient.gbk else Charsets.UTF_8)
+            decodeBytes(bytes, resp.header("Content-Type"), preferGbk = gbk)
         }
     }
 
@@ -112,7 +130,11 @@ class NgaHttpClient(
         }
         client.newCall(builder.build()).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            String(bytes, decodeCharset)
+            decodeBytes(
+                bytes,
+                resp.header("Content-Type"),
+                preferGbk = decodeCharset == this@NgaHttpClient.gbk,
+            )
         }
     }
 
@@ -134,7 +156,11 @@ class NgaHttpClient(
         }
         client.newCall(builder.build()).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            String(bytes, decodeCharset)
+            decodeBytes(
+                bytes,
+                resp.header("Content-Type"),
+                preferGbk = decodeCharset == this@NgaHttpClient.gbk,
+            )
         }
     }
 
@@ -150,7 +176,7 @@ class NgaHttpClient(
         }
         client.newCall(builder.build()).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            String(bytes, Charsets.UTF_8)
+            decodeBytes(bytes, resp.header("Content-Type"), preferGbk = false)
         }
     }
 

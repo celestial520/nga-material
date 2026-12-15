@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.nga.material.nga_material.core.ApkInstaller
 import com.nga.material.nga_material.core.AppIconManager
 import com.nga.material.nga_material.core.DownloadMirror
+import com.nga.material.nga_material.core.nga.NameUtils
 import com.nga.material.nga_material.core.nga.NgaHttpClient
 import com.nga.material.nga_material.core.backup.BackupPayload
 import com.nga.material.nga_material.core.backup.BackupService
@@ -41,7 +42,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import java.net.URLDecoder
 import java.time.Instant
 import java.time.LocalDate
 
@@ -112,6 +112,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             settings = storage.settingsFlow.first()
             AppIconManager.reconcileAliasOnUpgrade(app)
             accounts = storage.loadAccounts()
+            // 清洗旧版本遗留的 URL 编码用户名（如 %D4%F8%BE%AD...）
+            val cleaned = accounts.map { acc ->
+                if (acc.username.contains('%')) {
+                    acc.copy(username = NameUtils.decodeCookieUsername(acc.username))
+                } else acc
+            }
+            if (cleaned != accounts) {
+                accounts = cleaned
+                storage.saveAccounts(cleaned)
+            }
             favouriteForums = forumRepo.loadFavouriteForums()
             history = storage.loadHistory()
             savedTopics = storage.loadSavedTopics()
@@ -236,6 +246,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             accounts = next
             storage.saveAccounts(next)
             emit("登录成功：$name")
+            refreshAccountProfile(uid)
+        }
+    }
+
+    /** 登录/启动后按 UID 拉取真实用户名与头像并落盘，失败静默。 */
+    private fun refreshAccountProfile(uid: String) {
+        viewModelScope.launch {
+            val info = runCatching { userRepo.getUserInfo(uid) }.getOrNull() ?: return@launch
+            val current = accounts.firstOrNull { it.uid == uid } ?: return@launch
+            val refreshedName = info.username.trim()
+                .takeIf { it.isNotEmpty() && !it.startsWith("UID ") }
+                ?.let { NameUtils.formatDisplayName(it) }
+            val updated = current.copy(
+                username = refreshedName ?: current.username,
+                avatarUrl = info.avatarUrl?.takeIf { it.isNotBlank() } ?: current.avatarUrl,
+            )
+            if (updated != current) {
+                accounts = accounts.map { if (it.uid == uid) updated else it }
+                storage.saveAccounts(accounts)
+            }
         }
     }
 
@@ -251,7 +281,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             when (key) {
                 "ngaPassportUid" -> uid = value
                 "ngaPassportCid" -> cid = value
-                "ngaPassportUrlencodedUname" -> uname = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+                "ngaPassportUrlencodedUname" -> uname = NameUtils.decodeCookieUsername(value)
             }
         }
         if (uid.isNullOrBlank() || cid.isNullOrBlank()) {
@@ -300,6 +330,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val acc = defaultAccount
             if (acc != null) {
+                refreshAccountProfile(acc.uid)
                 runCatching { messageRepo.getNotifications() }
                     .onSuccess { unreadCount = it.unread }
                     .onFailure { /* 静默 */ }

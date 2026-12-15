@@ -1,6 +1,7 @@
 package com.nga.material.nga_material.data.repositories
 
 import com.nga.material.nga_material.core.nga.NgaHttpClient
+import com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml
 import com.nga.material.nga_material.data.AppStorage
 import com.nga.material.nga_material.data.Forum
 import com.nga.material.nga_material.data.ForumCategory
@@ -25,6 +26,7 @@ class ForumRepository(
         val raw = client.postForm(
             "app_api.php?__lib=home&__act=category&__inchst=UTF8&__output=8",
             emptyMap(),
+            decodeCharset = client.gbk,
         )
         val parsed = parseCategories(raw)
         if (parsed.isNotEmpty()) cachedCategories = parsed
@@ -41,7 +43,7 @@ class ForumRepository(
         val categories = ArrayList<ForumCategory>()
         for (categoryObj in rootData.values.filterIsInstance<JsonObject>().ifEmpty { root.values.filterIsInstance<JsonObject>() }) {
             val id = categoryObj.str("_id", categoryObj.str("id"))
-            val name = categoryObj.str("name")
+            val name = unescapeHtml(categoryObj.str("name"))
             if (id.isEmpty() || name.isEmpty()) continue
             val forums = ArrayList<Forum>()
             val groups = categoryObj.arr("groups")?.asObjList()
@@ -54,7 +56,7 @@ class ForumRepository(
                 for (f in groupForums) {
                     val stid = f.intOrNull("stid")?.takeIf { it != 0 }
                     val fid = stid ?: f.intOrNull("fid") ?: continue
-                    val forumName = f.str("name")
+                    val forumName = unescapeHtml(f.str("name"))
                     if (forumName.isEmpty()) continue
                     forums.add(Forum(fid, forumName, if (stid != null) 1 else f.intOrNull("type") ?: 0))
                 }
