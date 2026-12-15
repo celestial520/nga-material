@@ -107,6 +107,7 @@ object NgaHtmlTopicParser {
             val replySubject = subjectByIdx[idx] ?: ""
 
             val userIdInt = authorId
+            val userObj = userIdInt?.let { usersPayload.users[it.toString()] }
             val reply = Reply(
                 content = content,
                 alterInfo = alterInfo,
@@ -114,8 +115,8 @@ object NgaHtmlTopicParser {
                 score = score,
                 score2 = score2 ?: 0,
                 authorId = userIdInt,
-                authorName = userIdInt?.let { usersPayload.users[it.toString()]?.username } ?: "",
-                authorAvatar = userIdInt?.let { usersPayload.users[it.toString()]?.avatarUrl },
+                authorName = userObj?.username?.takeIf { it.isNotEmpty() }?.let { NameUtils.formatDisplayName(it) } ?: "",
+                authorAvatar = userObj?.avatarUrl,
                 subject = replySubject,
                 type = type,
                 fid = fid,
@@ -140,7 +141,7 @@ object NgaHtmlTopicParser {
         // 贴条（楼中楼评论）。
         for (reply in replyMap.values.toList()) {
             val parentPid = reply.pid ?: continue
-            val comments = parseComments(html, allPostArgs, parentPid, reply.lou ?: 0, parsedTid, fid)
+            val comments = parseComments(html, allPostArgs, parentPid, reply.lou ?: 0, usersPayload.users)
             if (comments.isNotEmpty()) {
                 replyMap[reply.lou.toString()] = reply.copy(comments = comments)
             }
@@ -152,7 +153,6 @@ object NgaHtmlTopicParser {
 
         val maxPage = pageInfo.maxPage
         val perPage = pageInfo.perPage
-        val rows = maxPage * perPage
         val mainAuthorId = replyMap["0"]?.authorId ?: replyMap.values.firstOrNull()?.authorId
         val sortedReplies = replyMap.values.sortedBy { it.lou ?: Int.MAX_VALUE }
 
@@ -161,13 +161,15 @@ object NgaHtmlTopicParser {
             fid = fid ?: 0,
             subject = subject,
             authorId = mainAuthorId,
-            authorName = mainAuthorId?.let { usersPayload.users[it.toString()]?.username } ?: "",
+            authorName = mainAuthorId?.let { usersPayload.users[it.toString()]?.username }
+                ?.takeIf { it.isNotEmpty() }?.let { NameUtils.formatDisplayName(it) } ?: "",
             replies = sortedReplies,
             totalPage = maxOf(maxPage, page),
             currentPage = page,
             voteRaw = replyMap["0"]?.voteRaw,
             forumName = forumName,
             userList = usersPayload.users,
+            groupList = usersPayload.groups,
             hotReplies = hotReplies,
             perPage = perPage,
         )
@@ -309,8 +311,7 @@ object NgaHtmlTopicParser {
         allPostArgs: List<List<String>>,
         parentPid: Int,
         lou: Int,
-        tid: Int?,
-        fid: Int?,
+        users: Map<String, TopicUser>,
     ): List<Comment> {
         val startIdx = html.indexOf("comment_for_$parentPid")
         if (startIdx < 0) return emptyList()
@@ -343,24 +344,27 @@ object NgaHtmlTopicParser {
 
             var authorId: Int? = null
             var timestamp: Long? = null
-            var recommend: Int? = null
-            var score = 0
-            var score2: Int? = null
             if (arg != null && arg.size > 15) {
                 authorId = stripQuotes(arg[13]).toIntOrNull()
                 timestamp = stripQuotes(arg[14]).toLongOrNull()
-                val parts = stripQuotes(arg[15]).split(',')
-                recommend = parts.getOrNull(0)?.trim()?.toIntOrNull()
-                score = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
-                score2 = parts.getOrNull(2)?.trim()?.toIntOrNull()
+            }
+            val userObj = authorId?.let { users[it.toString()] }
+            val displayAuthor = userObj?.username?.takeIf { it.isNotEmpty() }
+                ?.let { NameUtils.formatDisplayName(it) }
+                ?: authorId?.let { "UID $it" }
+                ?: ""
+            val postDateText = replyTime ?: timestamp?.let { ts ->
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(ts * 1000L))
             }
 
             result.add(
                 Comment(
                     content = content,
-                    postDate = replyTime,
+                    postDate = postDateText,
                     authorId = authorId,
-                    authorName = authorId?.let { arg?.let { a -> stripQuotes(a[13]) } } ?: "",
+                    authorName = displayAuthor,
+                    authorAvatar = userObj?.avatarUrl,
                     pid = cpid,
                 )
             )
@@ -415,10 +419,22 @@ object NgaHtmlTopicParser {
         val rawObj = NgaJsonFix.extractOuterJsonObject(html.substring(m.range.last + 1))
         val parsed = NgaJsonFix.parseCleanObject(rawObj) ?: return UsersPayload(emptyMap())
         val users = LinkedHashMap<String, TopicUser>()
+        val groups = LinkedHashMap<String, String>()
         for ((key, value) in parsed) {
+            if (key == "__GROUPS" && value is JsonObject) {
+                for ((gid, gVal) in value) {
+                    val gName = when (gVal) {
+                        is JsonObject -> gVal.str("0").ifEmpty { gVal.str("name") }
+                        is kotlinx.serialization.json.JsonArray -> (gVal.firstOrNull() as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                        else -> ""
+                    }
+                    if (gName.isNotEmpty()) groups[gid] = unescapeHtml(gName)
+                }
+                continue
+            }
             val uid = key.toIntOrNull() ?: continue
             if (value !is JsonObject) continue
-            val username = value.str("username")
+            val username = unescapeHtml(value.str("username"))
             val avatar = value.str("avatar")
             val reputation = value.str("reputation").toIntOrNull() ?: 0
             val postCount = value.intOrNull("postnum") ?: 0
@@ -432,9 +448,15 @@ object NgaHtmlTopicParser {
                 postCount = postCount,
                 regDate = regDate,
                 signature = signature,
+                groupId = value.intOrNull("groupid") ?: 0,
+                memberId = value.intOrNull("memberid") ?: 0,
+                credit = value.intOrNull("credit") ?: 0,
+                medal = value.str("medal"),
+                honor = value.str("honor"),
+                money = value.intOrNull("money") ?: 0,
             )
         }
-        return UsersPayload(users)
+        return UsersPayload(users = users, groups = groups)
     }
 
     private data class PageInfo(val maxPage: Int, val currentPage: Int, val perPage: Int)

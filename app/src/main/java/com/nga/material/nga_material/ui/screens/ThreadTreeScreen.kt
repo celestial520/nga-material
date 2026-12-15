@@ -1,5 +1,6 @@
 package com.nga.material.nga_material.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,18 +20,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,29 +48,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
-import com.nga.material.nga_material.core.runCatchingCancellable
+import com.nga.material.nga_material.EditingPostDraft
+import com.nga.material.nga_material.core.nga.BbCodeParser
+import com.nga.material.nga_material.core.nga.BbParseContext
 import com.nga.material.nga_material.core.nga.ThreadTreeBuilder
 import com.nga.material.nga_material.core.nga.ThreadTreeData
+import com.nga.material.nga_material.core.nga.VoteParser
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.Reply
-import com.nga.material.nga_material.ui.components.BbBlocksView
-import com.nga.material.nga_material.ui.components.UserAvatar
-import com.nga.material.nga_material.ui.components.formatPostDate
+import com.nga.material.nga_material.data.TopicDetailData
+import com.nga.material.nga_material.data.TopicUser
+import com.nga.material.nga_material.ui.components.PollCard
+import com.nga.material.nga_material.ui.components.ReplyFloorCard
+import com.nga.material.nga_material.ui.components.SendMessageDialog
 import kotlinx.coroutines.launch
 
 private sealed class TreeRow {
     data class Main(val reply: Reply) : TreeRow()
-    data class Root(val reply: Reply, val childCount: Int) : TreeRow()
+    data class Root(val reply: Reply, val descendantCount: Int) : TreeRow()
     data class Child(
         val reply: Reply,
         val parentPid: Int?,
         val parentAuthor: Int?,
         val displayName: String,
     ) : TreeRow()
-    data class ExpandToggle(val rootPid: Int?, val hidden: Int, val expanded: Boolean) : TreeRow()
+    data class ExpandToggle(val rootPid: Int?, val hiddenCount: Int, val expanded: Boolean) : TreeRow()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +92,10 @@ fun ThreadTreeScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var allReplies by remember { mutableStateOf<List<Reply>>(emptyList()) }
+    var mergedUsers by remember { mutableStateOf<Map<String, TopicUser>>(emptyMap()) }
+    var mergedGroups by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var voteRaw by remember { mutableStateOf<String?>(null) }
+    var hotPids by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var tree by remember { mutableStateOf<ThreadTreeData?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -95,6 +107,13 @@ fun ThreadTreeScreen(
     var highlightPid by remember { mutableStateOf<Int?>(null) }
     var subject by remember { mutableStateOf("帖子 #$tid") }
 
+    var messageRecipient by remember { mutableStateOf<String?>(null) }
+    var noteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var noteText by remember { mutableStateOf("") }
+    var commentTargetPid by remember { mutableStateOf<Int?>(null) }
+    var commentText by remember { mutableStateOf("") }
+    var commentSending by remember { mutableStateOf(false) }
+
     LaunchedEffect(tid, onlyAuthorId, refreshTick) {
         loading = true
         error = null
@@ -102,6 +121,10 @@ fun ThreadTreeScreen(
         progressText = "正在加载第 1 页…"
         val collected = ArrayList<Reply>()
         val seenPids = HashSet<Int>()
+        val usersAcc = LinkedHashMap<String, TopicUser>()
+        val groupsAcc = LinkedHashMap<String, String>()
+        val hotAcc = LinkedHashSet<Int>()
+
         val first = runCatchingCancellable { vm.topicRepo.getTopicDetail(tid, page = 1, authorId = onlyAuthorId) }
             .getOrElse {
                 error = it.message ?: "加载失败"
@@ -109,7 +132,12 @@ fun ThreadTreeScreen(
                 return@LaunchedEffect
             }
         subject = first.subject.ifBlank { "帖子 #$tid" }
-        fun addPage(page: com.nga.material.nga_material.data.TopicDetailData) {
+        voteRaw = first.voteRaw
+
+        fun addPage(page: TopicDetailData) {
+            usersAcc.putAll(page.userList)
+            groupsAcc.putAll(page.groupList)
+            hotAcc.addAll(page.hotReplies)
             for (r in page.replies) {
                 val pid = r.pid ?: continue
                 if (seenPids.add(pid)) collected.add(r)
@@ -117,17 +145,28 @@ fun ThreadTreeScreen(
         }
         addPage(first)
         allReplies = collected.toList()
+        mergedUsers = usersAcc.toMap()
+        mergedGroups = groupsAcc.toMap()
+        hotPids = hotAcc.toSet()
         tree = ThreadTreeBuilder.buildThreadTree(collected, tid, onlyAuthorId)
+
         for (p in 2..first.totalPage.coerceAtMost(50)) {
             if (cancelRequested) break
             progressText = "正在加载第 $p / ${first.totalPage} 页…"
             val page = runCatchingCancellable { vm.topicRepo.getTopicDetail(tid, page = p, authorId = onlyAuthorId) }.getOrNull() ?: break
             addPage(page)
             allReplies = collected.toList()
+            mergedUsers = usersAcc.toMap()
+            mergedGroups = groupsAcc.toMap()
+            hotPids = hotAcc.toSet()
             tree = ThreadTreeBuilder.buildThreadTree(collected, tid, onlyAuthorId)
         }
         progressText = ""
         loading = false
+    }
+
+    val quoteBodyByPid = remember(allReplies) {
+        BbCodeParser.buildQuoteBodyCache(allReplies.map { it.pid to it.content })
     }
 
     val rows = ArrayList<TreeRow>()
@@ -159,6 +198,7 @@ fun ThreadTreeScreen(
     }
 
     fun jumpToPid(pid: Int) {
+        val base = if (voteRaw != null) 1 else 0
         val idx = rows.indexOfFirst { row ->
             when (row) {
                 is TreeRow.Main -> row.reply.pid == pid
@@ -169,9 +209,14 @@ fun ThreadTreeScreen(
         }
         if (idx >= 0) {
             highlightPid = pid
-            scope.launch { listState.animateScrollToItem(idx) }
+            scope.launch { listState.animateScrollToItem(base + idx) }
+        } else {
+            vm.emit("未找到目标楼层")
         }
     }
+
+    val effectiveFid = fidArg.takeIf { it > 0 } ?: 0
+    val topicAuthorId = data?.mainFloor?.authorId
 
     Scaffold(
         topBar = {
@@ -185,6 +230,7 @@ fun ThreadTreeScreen(
                     Text(
                         "递进树 · $subject",
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable {
                             scope.launch { listState.animateScrollToItem(0) }
                         },
@@ -198,11 +244,7 @@ fun ThreadTreeScreen(
                     }) { Text(if (onlyAuthorId == null) "只看楼主" else "全部") }
                     TextButton(onClick = {
                         vm.setThreadReadMode("list")
-                        nav.navigate(
-                            "topic/$tid?fid=$fidArg&page=1&pid=0&authorId=${authorIdArg}"
-                        ) {
-                            popUpTo(Routes.THREAD_TREE) { inclusive = true }
-                        }
+                        nav.openTopicReplace(tid, effectiveFid.takeIf { it > 0 }, onlyAuthorId)
                     }) { Text("切回列表") }
                 },
             )
@@ -215,7 +257,7 @@ fun ThreadTreeScreen(
                             vm.emit("请先登录账号")
                         } else {
                             vm.pendingQuote = ""
-                            nav.openPublish(fidArg.takeIf { it > 0 } ?: 0, tid)
+                            nav.openPublish(effectiveFid, tid)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -247,137 +289,303 @@ fun ThreadTreeScreen(
                     TextButton(onClick = { refreshTick++ }) { Text("重试") }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(rows.size, key = { idx -> rowKey(rows[idx], idx) }) { idx ->
-                        when (val row = rows[idx]) {
-                            is TreeRow.Main -> TreeFloorCard(
-                                vm = vm, nav = nav, tid = tid, fid = fidArg.takeIf { it > 0 } ?: 0,
-                                reply = row.reply,
-                                badge = "主楼",
-                                highlighted = highlightPid != null && row.reply.pid == highlightPid,
-                                onOpenImage = { nav.openPhoto(it) },
-                                onOpenPid = { jumpToPid(it) },
-                                onToggleOnlyAuthor = { onlyAuthorId = it },
-                                onRefresh = { refreshTick++ },
-                            )
-                            is TreeRow.Root -> TreeFloorCard(
-                                vm = vm, nav = nav, tid = tid, fid = fidArg.takeIf { it > 0 } ?: 0,
-                                reply = row.reply,
-                                badge = if (row.childCount > 0) "顶层根 · ${row.childCount} 条回复" else "顶层回复",
-                                highlighted = highlightPid != null && row.reply.pid == highlightPid,
-                                onOpenImage = { nav.openPhoto(it) },
-                                onOpenPid = { jumpToPid(it) },
-                                onToggleOnlyAuthor = { onlyAuthorId = it },
-                                onRefresh = { refreshTick++ },
-                            )
-                            is TreeRow.Child -> {
-                                Card(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 18.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (highlightPid != null && row.reply.pid == highlightPid) {
-                                            MaterialTheme.colorScheme.secondaryContainer
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (progressText.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LinearProgressIndicator(modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Text(progressText, fontSize = 11.sp)
+                            TextButton(onClick = { cancelRequested = true }) { Text("停止", fontSize = 11.sp) }
+                        }
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (voteRaw != null) {
+                            item(key = "tree_poll") {
+                                PollCard(
+                                    voteRaw = voteRaw ?: "",
+                                    onSubmitVotes = { ids ->
+                                        if (vm.defaultAccount == null) {
+                                            vm.emit("请先登录账号")
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLow
-                                        },
-                                    ),
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            UserAvatar(
-                                                uid = row.reply.authorId?.toString() ?: "",
-                                                name = row.reply.authorName,
-                                                avatarUrl = row.reply.authorAvatar,
-                                                size = 22,
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                row.reply.authorName.ifBlank { "匿名用户" },
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                "#${row.reply.lou ?: 0} ${formatPostDate(row.reply.postDate)}",
-                                                fontSize = 10.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (row.parentPid != null) {
-                                            val targetName = row.displayName.ifBlank {
-                                                row.parentAuthor?.let { "UID $it" } ?: "上级楼层"
-                                            }
-                                            Text(
-                                                "回复 @$targetName →",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier
-                                                    .padding(vertical = 2.dp)
-                                                    .clickable { jumpToPid(row.parentPid) },
-                                            )
-                                        }
-                                        BbBlocksView(
-                                            raw = com.nga.material.nga_material.core.nga.BbCodeParser.cleanCommentContent(row.reply.content),
-                                            fontScale = vm.settings.fontScale * 0.95,
-                                            lineHeightMult = vm.settings.lineHeight,
-                                            onOpenImage = { nav.openPhoto(it) },
-                                            onOpenPid = { jumpToPid(it) },
-                                            compact = true,
-                                        )
-                                        Row {
-                                            Text(
-                                                "赞同 ${row.reply.score} · 反对 ${row.reply.score2}",
-                                                fontSize = 10.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            is TreeRow.ExpandToggle -> {
-                                TextButton(
-                                    onClick = {
-                                        val rootPid = row.rootPid
-                                        if (rootPid != null) {
-                                            expandedRoots = if (row.expanded) {
-                                                expandedRoots - rootPid
-                                            } else {
-                                                expandedRoots + rootPid
+                                            scope.launch {
+                                                val ok = runCatchingCancellable { vm.topicRepo.submitVote(tid, ids) }.getOrDefault(false)
+                                                if (ok) {
+                                                    voteRaw = VoteParser.mergeVotes(voteRaw, ids)
+                                                    vm.emit("投票成功")
+                                                } else {
+                                                    vm.emit("投票失败，请稍后重试")
+                                                }
                                             }
                                         }
                                     },
-                                    modifier = Modifier.padding(start = 18.dp),
-                                ) {
-                                    Text(if (row.expanded) "收起回复" else "展开剩余 ${row.hidden} 条回复")
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        items(rows.size, key = { idx -> rowKey(rows[idx], idx) }) { idx ->
+                            val scheme = MaterialTheme.colorScheme
+                            when (val row = rows[idx]) {
+                                is TreeRow.ExpandToggle -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                row.rootPid?.let { rootPid ->
+                                                    expandedRoots = if (row.expanded) expandedRoots - rootPid else expandedRoots + rootPid
+                                                }
+                                            }
+                                            .padding(start = 32.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (row.expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (row.expanded) "收起子回复" else "展开其余 ${row.hiddenCount} 条回复",
+                                            color = scheme.primary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                    HorizontalDivider(thickness = 0.5.dp, color = scheme.outlineVariant.copy(alpha = 0.4f))
+                                }
+
+                                is TreeRow.Main, is TreeRow.Root, is TreeRow.Child -> {
+                                    val reply = when (row) {
+                                        is TreeRow.Main -> row.reply
+                                        is TreeRow.Root -> row.reply
+                                        is TreeRow.Child -> row.reply
+                                        else -> error("unreachable")
+                                    }
+                                    val isChild = row is TreeRow.Child
+                                    val userObj = reply.authorId?.let { mergedUsers[it.toString()] }
+                                    val groupName = userObj?.groupId?.takeIf { it != 0 }?.let { mergedGroups[it.toString()] }
+                                    val parseCtx = remember(reply.pid, reply.authorId, reply.postDateTimestamp, quoteBodyByPid) {
+                                        BbParseContext(
+                                            authorId = reply.authorId,
+                                            tid = tid,
+                                            pid = reply.pid,
+                                            postDateTimestamp = reply.postDateTimestamp,
+                                            quoteBodyByPid = quoteBodyByPid,
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (isChild) {
+                                                    Modifier
+                                                        .padding(start = 22.dp)
+                                                        .background(scheme.surfaceContainerLow.copy(alpha = 0.45f))
+                                                } else Modifier
+                                            ),
+                                    ) {
+                                        if (row is TreeRow.Child && (row.displayName.isNotBlank() || row.parentPid != null)) {
+                                            Text(
+                                                text = buildString {
+                                                    append("↳ 回复 ")
+                                                    if (row.displayName.isNotBlank()) append("@${row.displayName} ")
+                                                    row.parentPid?.let { append("#pid:$it") }
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = scheme.primary,
+                                                modifier = Modifier
+                                                    .clickable(enabled = row.parentPid != null) { row.parentPid?.let { jumpToPid(it) } }
+                                                    .padding(start = 14.dp, top = 8.dp),
+                                            )
+                                        }
+                                        ReplyFloorCard(
+                                            vm = vm,
+                                            reply = reply,
+                                            user = userObj,
+                                            groupName = groupName,
+                                            topicAuthorId = topicAuthorId,
+                                            tid = tid,
+                                            users = mergedUsers,
+                                            isHot = reply.pid != null && reply.pid in hotPids && reply.lou != 0,
+                                            highlighted = highlightPid != null && reply.pid == highlightPid,
+                                            isFilteringAuthor = onlyAuthorId != null && reply.authorId == onlyAuthorId,
+                                            parseContext = parseCtx,
+                                            onOpenImage = { url -> nav.openPhoto(url) },
+                                            onOpenPid = { pid -> jumpToPid(pid) },
+                                            onOpenTid = { t -> nav.openTopic(t) },
+                                            onOpenFid = { f, t -> nav.openForum(f, if (t == 1) "合集 $f" else "版块 $f", t) },
+                                            onOpenUser = { uId, uName ->
+                                                when {
+                                                    uId != null && uId > 0 -> nav.openProfile(uId.toString(), uName ?: "")
+                                                    !uName.isNullOrBlank() -> nav.openProfile("", uName)
+                                                }
+                                            },
+                                            onAvatarMenuOpenProfile = {
+                                                reply.authorId?.let { u -> nav.openProfile(u.toString(), userObj?.username ?: reply.authorName) }
+                                            },
+                                            onAvatarViewOriginal = {
+                                                val av = userObj?.avatarUrl ?: reply.authorAvatar
+                                                if (av.isNullOrBlank()) vm.emit("该用户未设置头像") else nav.openPhoto(av)
+                                            },
+                                            onToggleOnlyAuthor = {
+                                                onlyAuthorId = if (onlyAuthorId == reply.authorId) null else reply.authorId
+                                            },
+                                            onSendMessage = { u -> messageRecipient = u },
+                                            onToggleFollow = { u, name ->
+                                                val followed = vm.settings.followedUsers.containsKey(u)
+                                                vm.setFollowedUser(u, name, !followed)
+                                                vm.emit(if (followed) "已取消关注" else "已关注 $name")
+                                            },
+                                            onEditNote = { u, current ->
+                                                noteText = current
+                                                noteTarget = u to current
+                                            },
+                                            onBlockUser = { u ->
+                                                vm.addBlockUser(u)
+                                                vm.emit("已屏蔽用户 $u")
+                                            },
+                                            onLike = {
+                                                val pid = reply.pid ?: return@ReplyFloorCard
+                                                scope.launch {
+                                                    runCatchingCancellable { vm.topicRepo.likeReply(tid, pid) }
+                                                        .onSuccess { (msg, change) ->
+                                                            allReplies = allReplies.map { r ->
+                                                                if (r.pid == pid) r.copy(score = (r.score + change).coerceAtLeast(0)) else r
+                                                            }
+                                                            tree = ThreadTreeBuilder.buildThreadTree(allReplies, tid, onlyAuthorId)
+                                                            vm.emit(msg.ifBlank { if (change > 0) "已赞同" else "已取消赞同" })
+                                                        }
+                                                }
+                                            },
+                                            onDislike = {
+                                                val pid = reply.pid ?: return@ReplyFloorCard
+                                                scope.launch {
+                                                    runCatchingCancellable { vm.topicRepo.dislikeReply(tid, pid) }
+                                                        .onSuccess { (msg, change) ->
+                                                            allReplies = allReplies.map { r ->
+                                                                if (r.pid == pid) r.copy(score2 = (r.score2 + change).coerceAtLeast(0)) else r
+                                                            }
+                                                            tree = ThreadTreeBuilder.buildThreadTree(allReplies, tid, onlyAuthorId)
+                                                            vm.emit(msg.ifBlank { if (change > 0) "已反对" else "已取消反对" })
+                                                        }
+                                                }
+                                            },
+                                            onReply = {
+                                                val pid = reply.pid ?: 0
+                                                val snippet = BbCodeParser.extractQuoteSnippet(reply.content)
+                                                vm.pendingQuote = "[quote][pid=$pid,$tid,${reply.lou ?: 0}]Reply[/pid] ${reply.authorName}: $snippet[/quote]\n"
+                                                nav.openPublish(effectiveFid, tid)
+                                            },
+                                            onComment = {
+                                                if (vm.defaultAccount == null) vm.emit("请先登录账号")
+                                                else {
+                                                    commentTargetPid = reply.pid
+                                                    commentText = ""
+                                                }
+                                            },
+                                            onEdit = {
+                                                val pid = reply.pid ?: 0
+                                                vm.editingPost = EditingPostDraft(
+                                                    tid = tid,
+                                                    fid = effectiveFid,
+                                                    pid = pid,
+                                                    subject = if (reply.lou == 0) subject else reply.subject,
+                                                    content = reply.content,
+                                                )
+                                                nav.openPublish(effectiveFid, tid)
+                                            },
+                                            onShareCard = { nav.openShareCard(tid, reply.pid ?: 0) },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-            if (loading && data != null) {
-                Card(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(progressText.ifBlank { "加载中…" }, fontSize = 12.sp)
-                        TextButton(onClick = { cancelRequested = true }) { Text("查看已加载") }
-                    }
-                }
-            }
         }
+    }
+
+    messageRecipient?.let { toUid ->
+        SendMessageDialog(vm = vm, initialRecipient = toUid, onDismiss = { messageRecipient = null })
+    }
+
+    noteTarget?.let { (uid, _) ->
+        AlertDialog(
+            onDismissRequest = { noteTarget = null },
+            title = { Text("设置用户备注（UID $uid）") },
+            text = {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("备注名（留空可清除）") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setUserNote(uid, noteText.trim())
+                    vm.emit("已保存备注")
+                    noteTarget = null
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { noteTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (commentTargetPid != null) {
+        AlertDialog(
+            onDismissRequest = { if (!commentSending) commentTargetPid = null },
+            title = { Text("发贴条") },
+            text = {
+                OutlinedTextField(
+                    value = commentText,
+                    onValueChange = { commentText = it },
+                    label = { Text("贴条内容") },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !commentSending && commentText.isNotBlank(),
+                    onClick = {
+                        val pid = commentTargetPid ?: return@TextButton
+                        commentSending = true
+                        scope.launch {
+                            runCatchingCancellable {
+                                vm.topicRepo.createComment(tid, effectiveFid, pid, commentText.trim())
+                            }.onSuccess { r ->
+                                vm.emit(r.message)
+                                if (!r.isError) {
+                                    commentTargetPid = null
+                                    refreshTick++
+                                }
+                            }.onFailure { vm.emit("发贴条失败：${it.message}") }
+                            commentSending = false
+                        }
+                    },
+                ) { Text(if (commentSending) "发送中…" else "发送") }
+            },
+            dismissButton = {
+                TextButton(enabled = !commentSending, onClick = { commentTargetPid = null }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -398,172 +606,4 @@ private fun ThreadTreeData.repliesAuthorNames(): Map<Int, String> {
         }
     }
     return map
-}
-
-@Composable
-private fun TreeFloorCard(
-    vm: AppViewModel,
-    nav: NavController,
-    tid: Int,
-    fid: Int,
-    reply: Reply,
-    badge: String,
-    highlighted: Boolean,
-    onOpenImage: (String) -> Unit,
-    onOpenPid: (Int) -> Unit,
-    onToggleOnlyAuthor: (Int?) -> Unit,
-    onRefresh: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
-    var menuExpanded by remember { mutableStateOf(false) }
-    var scoreDelta by remember(reply.pid) { mutableStateOf(0) }
-    var commentText by remember { mutableStateOf<String?>(null) }
-    val pid = reply.pid ?: 0
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp)),
-        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
-        border = if (highlighted) androidx.compose.foundation.BorderStroke(1.5.dp, scheme.primary) else null,
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                UserAvatar(
-                    uid = reply.authorId?.toString() ?: "",
-                    name = reply.authorName,
-                    avatarUrl = reply.authorAvatar,
-                    size = 28,
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        reply.authorName.ifBlank { "匿名用户" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.primary,
-                    )
-                    Text(
-                        "$badge · ${formatPostDate(reply.postDate)}",
-                        fontSize = 10.5.sp,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "更多", tint = scheme.onSurfaceVariant)
-                    }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("复制内容") }, onClick = {
-                            menuExpanded = false
-                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("楼层内容", reply.content))
-                            vm.emit("已复制楼层内容")
-                        })
-                        DropdownMenuItem(text = { Text("引用回复") }, onClick = {
-                            menuExpanded = false
-                            vm.pendingQuote = "[quote][pid=$pid,$tid,${reply.lou ?: 0}]Reply[/pid] ${reply.authorName}: ${reply.content.take(250)}[/quote]\n"
-                            nav.openPublish(fid, tid)
-                        })
-                        DropdownMenuItem(text = { Text("贴条") }, onClick = {
-                            menuExpanded = false
-                            commentText = ""
-                        })
-                        if (reply.authorId != null && reply.authorId.toString() == vm.defaultAccount?.uid) {
-                            DropdownMenuItem(text = { Text("编辑自己楼层") }, onClick = {
-                                menuExpanded = false
-                                vm.editingPost = com.nga.material.nga_material.EditingPostDraft(
-                                    tid, fid, pid, if (reply.lou == 0) "" else "", reply.content,
-                                )
-                                nav.openPublish(fid, tid)
-                            })
-                        }
-                        DropdownMenuItem(text = { Text("只看此人") }, onClick = {
-                            menuExpanded = false
-                            reply.authorId?.let { onToggleOnlyAuthor(it) }
-                        })
-                        DropdownMenuItem(text = { Text("查看主页") }, onClick = {
-                            menuExpanded = false
-                            reply.authorId?.let { nav.openProfile(it.toString(), reply.authorName) }
-                        })
-                        DropdownMenuItem(text = { Text("备注") }, onClick = {
-                            menuExpanded = false
-                            reply.authorId?.let { uid ->
-                                vm.setUserNote(uid.toString(), vm.settings.userNotes[uid.toString()] ?: "")
-                                vm.emit("可在设置中编辑 ${reply.authorName} 的备注")
-                            }
-                        })
-                        DropdownMenuItem(text = { Text("屏蔽用户") }, onClick = {
-                            menuExpanded = false
-                            reply.authorId?.let { vm.addBlockUser(it.toString()); vm.emit("已屏蔽该用户") }
-                        })
-                        DropdownMenuItem(text = { Text("生成分享卡片") }, onClick = {
-                            menuExpanded = false
-                            nav.navigate("sharecard/$tid")
-                        })
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            BbBlocksView(
-                raw = reply.content,
-                fontScale = vm.settings.fontScale,
-                lineHeightMult = vm.settings.lineHeight,
-                onOpenImage = onOpenImage,
-                onOpenPid = onOpenPid,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    scope.launch {
-                        val r = runCatchingCancellable { vm.topicRepo.likeReply(tid, pid) }.getOrNull()
-                        if (r != null) scoreDelta = r.second
-                    }
-                }) { Text("赞同 ${reply.score + scoreDelta}", fontSize = 12.sp) }
-                TextButton(onClick = {
-                    scope.launch {
-                        val r = runCatchingCancellable { vm.topicRepo.dislikeReply(tid, pid) }.getOrNull()
-                        if (r != null) scoreDelta = r.second
-                    }
-                }) { Text("反对 ${reply.score2 + scoreDelta}", fontSize = 12.sp) }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = {
-                    vm.pendingQuote = "[quote][pid=$pid,$tid,${reply.lou ?: 0}]Reply[/pid] ${reply.authorName}: ${reply.content.take(250)}[/quote]\n"
-                    nav.openPublish(fid, tid)
-                }) { Text("回复", fontSize = 12.sp) }
-            }
-        }
-    }
-    commentText?.let { text ->
-        var input by remember { mutableStateOf(text) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { commentText = null },
-            title = { Text("发贴条") },
-            text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    label = { Text("贴条内容") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        val r = runCatchingCancellable { vm.topicRepo.createComment(tid, fid, pid, input) }.getOrNull()
-                        if (r != null && !r.isError) {
-                            vm.emit("贴条成功")
-                            commentText = null
-                            onRefresh()
-                        } else {
-                            vm.emit(r?.message ?: "贴条失败")
-                        }
-                    }
-                }) { Text("发送") }
-            },
-            dismissButton = { TextButton(onClick = { commentText = null }) { Text("取消") } },
-        )
-    }
 }

@@ -177,12 +177,17 @@ fun NotificationsMessagesScreen(vm: AppViewModel, nav: NavController) {
                                     item = item,
                                     onClick = {
                                         if (item.kind == "pm" || item.kind == "message") {
-                                            tab = 1
+                                            if (item.aboutId > 0) nav.openMessage(item.aboutId) else tab = 1
                                         } else if (item.aboutId > 0) {
+                                            val targetPid = when {
+                                                item.aboutId2 > 0 -> item.aboutId2
+                                                item.aboutId3 > 0 -> item.aboutId3
+                                                else -> null
+                                            }
                                             nav.openTopic(
                                                 tid = item.aboutId,
                                                 page = if (item.aboutId4 > 0) item.aboutId4 else 1,
-                                                pid = if (item.aboutId2 > 0) item.aboutId2 else null,
+                                                pid = targetPid,
                                             )
                                         } else {
                                             vm.emit(item.text.ifBlank { "系统通知" })
@@ -218,7 +223,7 @@ fun NotificationsMessagesScreen(vm: AppViewModel, nav: NavController) {
                                                 listOfNotNull(
                                                     conv.lastFromUsername.ifBlank { conv.fromUsername }.takeIf { it.isNotBlank() },
                                                     "${conv.postsNum} 条",
-                                                    formatTimestamp(conv.lastModify).takeIf { it.isNotBlank() },
+                                                    formatTimestamp(conv.lastModify * 1000L).takeIf { it.isNotBlank() },
                                                 ).joinToString(" · "),
                                                 fontSize = 11.sp,
                                             )

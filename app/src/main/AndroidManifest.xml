@@ -25,6 +25,7 @@
     </queries>
 
     <application
+        android:name=".NgaApplication"
         android:label="NGA Material"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"

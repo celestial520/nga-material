@@ -100,6 +100,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var updateSpeedBytesPerSec by mutableStateOf(0L)
         private set
     var updateStatus by mutableStateOf<String?>(null)
+    var downloadedApkFile by mutableStateOf<java.io.File?>(null)
+        private set
+    var needsInstallPermission by mutableStateOf(false)
+        private set
 
     private var downloadJob: Job? = null
     private var startupDone = false
@@ -265,14 +269,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addBlockedTopic(tid: Int, subject: String, mode: String) {
+    fun addBlockedTopic(
+        tid: Int,
+        subject: String,
+        mode: String,
+        durationMs: Long = 7L * 24 * 3600 * 1000,
+    ) {
         val now = System.currentTimeMillis()
         val rule = BlockedTopicRule(
             tid = tid,
             subject = subject,
             mode = if (mode == "hide") "hide" else "collapse",
             createdAtMs = now,
-            expireAtMs = now + 7L * 24 * 3600 * 1000,
+            expireAtMs = if (durationMs <= 0L) 0L else now + durationMs,
         )
         updateSettings { s ->
             s.copy(blockedTopics = (s.blockedTopics.filter { it.tid != tid } + rule).takeLast(200))
@@ -449,6 +458,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         updateDownloadedBytes = 0L
         updateTotalBytes = release.apkSize ?: 0L
         updateSpeedBytesPerSec = 0L
+        downloadedApkFile = null
+        needsInstallPermission = false
         updateStatus = null
         downloadJob = viewModelScope.launch {
             val scope = this
@@ -458,16 +469,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     mirror = mirror,
                     onProgress = { downloaded, total, speed ->
                         updateDownloadedBytes = downloaded
-                        if (total > 0) updateTotalBytes = total
+                        val effectiveTotal = when {
+                            total > 0L -> total
+                            updateTotalBytes > 0L -> updateTotalBytes
+                            else -> release.apkSize ?: -1L
+                        }
+                        if (effectiveTotal > 0L) updateTotalBytes = effectiveTotal
                         updateSpeedBytesPerSec = speed
-                        updateProgress = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
+                        updateProgress = if (effectiveTotal > 0L) {
+                            (downloaded.toFloat() / effectiveTotal.toFloat()).coerceIn(0f, 1f)
+                        } else -1f
                     },
                     isCancelled = { !scope.isActive },
                 )
                 if (file != null) {
-                    updateStatus = "下载完成，正在调起安装"
-                    val started = ApkInstaller.installApk(app, file)
-                    if (!started) updateStatus = "请允许安装未知来源应用后再试"
+                    downloadedApkFile = file
+                    if (!ApkInstaller.canRequestPackageInstalls(app)) {
+                        needsInstallPermission = true
+                        updateStatus = "已下载完成，请先允许“安装未知应用”权限"
+                    } else {
+                        needsInstallPermission = false
+                        updateStatus = "下载完成，正在调起安装"
+                        val started = ApkInstaller.installApk(app, file)
+                        if (!started) updateStatus = "调起系统安装失败，请重试"
+                    }
                 } else {
                     updateStatus = "已取消下载"
                 }
@@ -477,6 +502,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 updateDownloading = false
             }
         }
+    }
+
+    fun openInstallPermissionSettings() {
+        ApkInstaller.openUnknownSourcesSettings(app)
+    }
+
+    fun installDownloadedApk() {
+        val file = downloadedApkFile ?: return
+        if (!ApkInstaller.canRequestPackageInstalls(app)) {
+            needsInstallPermission = true
+            updateStatus = "请先授予“安装未知应用”权限"
+            ApkInstaller.openUnknownSourcesSettings(app)
+            return
+        }
+        needsInstallPermission = false
+        val started = ApkInstaller.installApk(app, file)
+        updateStatus = if (started) "正在调起安装程序" else "调起安装失败，请稍后重试"
     }
 
     fun cancelUpdateDownload() {
@@ -494,9 +536,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val msg = runCatching { userRepo.checkIn() }.getOrElse { "签到失败：${it.message}" }
-            markCheckedIn(acc.uid)
-            emit(msg.ifBlank { "签到完成" })
+            if (isCheckInSuccessMessage(msg)) {
+                markCheckedIn(acc.uid)
+            }
+            emit(msg.ifBlank { "签到失败，请稍后重试" })
         }
+    }
+
+    private fun isCheckInSuccessMessage(message: String): Boolean {
+        if (message.isBlank()) return false
+        return message.contains("签到成功") ||
+            message.contains("已经签到") ||
+            message.contains("已签到") ||
+            message.contains("签到已完成") ||
+            message.contains("今天已")
     }
 
     private fun markCheckedIn(uid: String) {

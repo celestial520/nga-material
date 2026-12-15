@@ -160,21 +160,5 @@ fun parseTitleFont(raw: String?): TitleFontStyle {
  * 规范化 NGA 图片地址 —— 严格对标 v1.1.22 normalizeImageUrl。
  * 修复帖子图片不显示：旧域名替换为有效 CDN，相对路径补全。
  */
-fun normalizeImageUrl(url: String): String {
-    var stripped = url.trim()
-    if (stripped.isEmpty()) return stripped
-    if (stripped.startsWith("//")) stripped = "https:$stripped"
-
-    // 统一旧域名（在补全路径之前处理 absolute URL）
-    stripped = stripped
-        .replace("img.ngacn.cc", "img.nga.178.com")
-        .replace("img4.ngacn.cc", "img4.nga.cn")
-
-    if (stripped.startsWith("http://") || stripped.startsWith("https://")) return stripped
-
-    if (stripped.startsWith("./")) stripped = stripped.removePrefix("./")
-    if (stripped.startsWith("mon_")) return "https://img.nga.178.com/attachments/$stripped"
-    if (stripped.startsWith("/attachments/")) return "https://img.nga.178.com$stripped"
-    if (stripped.startsWith("/")) return "https://bbs.nga.cn$stripped"
-    return "https://img.nga.178.com/attachments/$stripped"
-}
+fun normalizeImageUrl(url: String): String =
+    com.nga.material.nga_material.core.nga.NgaDomains.normalizeImageUrl(url)

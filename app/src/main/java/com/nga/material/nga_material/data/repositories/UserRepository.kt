@@ -23,36 +23,63 @@ class UserRepository(private val client: NgaHttpClient) {
         }
     }
 
-    suspend fun getUserInfo(uid: String): UserInfo {
-        val raw = client.getText("nuke.php?__lib=ucp&__act=get&__output=8&uid=$uid", gbk = true)
-        val root = parseJsonObject(raw) ?: return UserInfo(uid = uid.toIntOrNull() ?: 0)
+    suspend fun getUserInfo(uid: String): UserInfo =
+        parseUserInfoRaw(
+            client.getText("nuke.php?__lib=ucp&__act=get&__output=8&uid=$uid", gbk = true),
+            fallbackUid = uid.toIntOrNull() ?: 0,
+        )
+
+    suspend fun getUserInfoByName(username: String): UserInfo {
+        val encoded = runCatching { java.net.URLEncoder.encode(username, client.gbk.name()) }.getOrDefault(username)
+        val raw = client.getText("nuke.php?__lib=ucp&__act=get&__output=8&username=$encoded", gbk = true)
+        return parseUserInfoRaw(raw, fallbackUid = 0)
+    }
+
+    private fun parseUserInfoRaw(raw: String, fallbackUid: Int): UserInfo {
+        val root = parseJsonObject(raw) ?: return UserInfo(uid = fallbackUid)
         // Dio 拦截器（原版 Flutter）会剥离顶层 data；原生端需手动解包 data -> 0。
         val obj = unwrapDataObject(root)
+        val uid = obj.intOrNull("uid") ?: fallbackUid
         val avatar = parseAvatar(obj["avatar"])
+        val reps = ArrayList<com.nga.material.nga_material.data.ForumReputation>()
+        val repEl = obj["reputation"]
+        if (repEl is kotlinx.serialization.json.JsonObject) {
+            for ((k, v) in repEl) {
+                val rObj = v as? kotlinx.serialization.json.JsonObject ?: continue
+                reps.add(
+                    com.nga.material.nga_material.data.ForumReputation(
+                        id = k.toIntOrNull(),
+                        name = unescapeHtml(rObj.str("0")),
+                        value = rObj.intOrNull("1") ?: 0,
+                        description = unescapeHtml(rObj.str("2")),
+                    ),
+                )
+            }
+        }
         return UserInfo(
-            uid = uid.toIntOrNull() ?: obj.intOrNull("uid") ?: 0,
+            uid = uid,
             username = NameUtils.formatDisplayName(
-                unescapeHtml(obj.str("username").ifEmpty { "UID $uid" })
+                unescapeHtml(obj.str("username").ifEmpty { if (uid > 0) "UID $uid" else "" })
             ),
             signature = obj.str("signature").ifEmpty { obj.str("sign") },
-            postCount = obj.intOrNull("postnum") ?: 0,
+            postCount = obj.intOrNull("postnum") ?: obj.intOrNull("posts") ?: 0,
             regDate = obj.str("regdate"),
             avatarUrl = avatar,
+            group = unescapeHtml(obj.str("group")),
+            fame = obj.intOrNull("fame"),
+            money = obj.intOrNull("money"),
+            reputation = reps,
         )
     }
 
     private fun parseAvatar(element: kotlinx.serialization.json.JsonElement?): String? {
-        fun normalize(value: String): String? {
-            // NGA 多头像格式为 "a|b|c"，取首个非空段
-            val first = value.split('|').map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-            return if (first.startsWith("http")) first
-            else "https://img4.nga.cn/ngabbs/nga_classic/avatar/$first"
-        }
         return when (element) {
             null -> null
-            is JsonPrimitive -> normalize(element.content)
+            is JsonPrimitive -> com.nga.material.nga_material.core.nga.NgaDomains.parseAvatarUrl(element.content)
             is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content }
-                .asSequence().mapNotNull { normalize(it) }.firstOrNull()
+                .asSequence()
+                .mapNotNull { com.nga.material.nga_material.core.nga.NgaDomains.parseAvatarUrl(it) }
+                .firstOrNull()
             else -> null
         }
     }

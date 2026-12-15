@@ -1,5 +1,6 @@
 package com.nga.material.nga_material.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -172,12 +174,27 @@ fun MessageDetailScreen(vm: AppViewModel, nav: NavController, did: Int) {
                 ) {
                     if (nextPage > page) {
                         item {
-                            Text(
-                                "点击底部刷新拉取最新；更多历史消息请下拉刷新",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(4.dp),
-                            )
+                            TextButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !loading,
+                                onClick = {
+                                    scope.launch {
+                                        loading = true
+                                        runCatchingCancellable { vm.messageRepo.getMessageDetail(did, page + 1) }
+                                            .onSuccess { older ->
+                                                val seenIds = messages.map { it.id }.toSet()
+                                                val prepend = older.messages.filterNot { it.id in seenIds }
+                                                messages = prepend + messages
+                                                page = older.currentPage
+                                                nextPage = older.nextPage
+                                            }
+                                            .onFailure { vm.emit("加载历史消息失败：${it.message}") }
+                                        loading = false
+                                    }
+                                },
+                            ) {
+                                Text(if (loading) "正在加载…" else "加载更早消息（第 ${page + 1} 页）", fontSize = 12.sp)
+                            }
                         }
                     }
                     items(messages.size, key = { messages[it].id * 31 + it.hashCode() }) { idx ->
@@ -207,6 +224,9 @@ fun MessageDetailScreen(vm: AppViewModel, nav: NavController, did: Int) {
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.clickable(enabled = msg.fromUid > 0) {
+                                                nav.openProfile(msg.fromUid.toString(), msg.fromUsername)
+                                            },
                                         )
                                         Text(
                                             text = msg.content,

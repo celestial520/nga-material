@@ -45,6 +45,7 @@ data class UploadResult(
     val url: String = "",
     val attachUrl: String = "",
     val name: String = "",
+    val attachments: String = "",
     val check: String = "",
     val raw: String = "",
 )
@@ -144,6 +145,12 @@ class TopicRepository(
         val tid = obj.intOrNull("tid") ?: fallbackTid ?: return null
         val subject = NgaHtmlTopicParser.unescapeHtml(obj.str("subject"))
         if (subject.isEmpty() && obj.intOrNull("tid") == null) return null
+        val parentEl = obj["parent"]
+        val parentName = when (parentEl) {
+            is JsonObject -> NgaHtmlTopicParser.unescapeHtml(parentEl.str("2")).ifEmpty { null }
+            is JsonPrimitive -> parentEl.content.takeIf { it.isNotBlank() }?.let { NgaHtmlTopicParser.unescapeHtml(it) }
+            else -> null
+        }
         return Topic(
             tid = tid,
             fid = obj.intOrNull("fid") ?: fallbackFid,
@@ -160,8 +167,13 @@ class TopicRepository(
             typeFlags = obj.intOrNull("type") ?: 0,
             hasAttachment = obj.intOrNull("attachs")?.let { it != 0 }
                 ?: obj.strOrNull("attachs")?.let { it.isNotBlank() && it != "0" }
-                ?: (obj["attachs"] as? kotlinx.serialization.json.JsonArray)?.isNotEmpty()
+                ?: (obj["attachs"] as? JsonArray)?.isNotEmpty()
                 ?: false,
+            topicMisc = obj.strOrNull("topic_misc"),
+            lastPoster = obj.strOrNull("lastposter")?.let {
+                NameUtils.formatDisplayName(NgaHtmlTopicParser.unescapeHtml(it))
+            },
+            parentName = parentName,
         )
     }
 
@@ -384,7 +396,10 @@ class TopicRepository(
         val root = parseJsonObject(raw) ?: return null
         val data = root.obj("data") ?: root
         val topicObj = data.obj("__T") ?: root.obj("__T") ?: JsonObject(emptyMap())
-        val users = parseUsers(data.obj("__U") ?: root.obj("__U"))
+        val usersObj = data.obj("__U") ?: root.obj("__U")
+        val users = parseUsers(usersObj)
+        val groupList = parseGroups(usersObj)
+        val topicUsers = users.entries.associate { (uid, u) -> uid.toString() to u }
         val replyContainer = data["__R"] ?: root["__R"]
         val replies = ArrayList<Reply>()
         when (replyContainer) {
@@ -405,16 +420,23 @@ class TopicRepository(
         val totalPage = if (pageRows <= 0) 1 else ((rows + pageRows - 1) / pageRows).coerceAtLeast(1)
         val main = sorted.firstOrNull { it.lou == 0 }
         val voteRaw = main?.let { extractVoteRaw(data, it.pid) } ?: data.obj("__T")?.strOrNull("vote")
+        val hotReplies = topicObj.obj("post_misc_var")?.strOrNull("17")
+            ?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList()
         return TopicDetailData(
-            tid = tid,
+            tid = topicObj.intOrNull("tid") ?: tid,
             fid = fid ?: topicObj.intOrNull("fid") ?: 0,
             subject = NgaHtmlTopicParser.unescapeHtml(topicObj.str("subject")).ifEmpty { "帖子 #$tid" },
             authorId = main?.authorId ?: topicObj.intOrNull("authorid"),
-            authorName = main?.authorName ?: topicObj.str("author"),
+            authorName = NameUtils.formatDisplayName(main?.authorName ?: topicObj.str("author")),
             replies = sorted,
             totalPage = totalPage,
             currentPage = page,
             voteRaw = voteRaw,
+            forumName = NgaHtmlTopicParser.unescapeHtml(data.obj("__F")?.str("name") ?: "").ifEmpty { null },
+            userList = topicUsers,
+            groupList = groupList,
+            hotReplies = hotReplies,
+            perPage = pageRows,
         )
     }
 
@@ -431,10 +453,22 @@ class TopicRepository(
         return null
     }
 
-    private data class ParsedUser(val username: String, val avatarUrl: String?)
+    private fun parseGroups(usersContainer: JsonObject?): Map<String, String> {
+        val groupsEl = usersContainer?.get("__GROUPS") as? JsonObject ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((gid, gVal) in groupsEl) {
+            val gName = when (gVal) {
+                is JsonObject -> gVal.str("0").ifEmpty { gVal.str("name") }
+                is JsonArray -> (gVal.firstOrNull() as? JsonPrimitive)?.content.orEmpty()
+                else -> ""
+            }
+            if (gName.isNotEmpty()) out[gid] = NgaHtmlTopicParser.unescapeHtml(gName)
+        }
+        return out
+    }
 
-    private fun parseUsers(container: JsonObject?): Map<Int, ParsedUser> {
-        val result = HashMap<Int, ParsedUser>()
+    private fun parseUsers(container: JsonObject?): Map<Int, com.nga.material.nga_material.data.TopicUser> {
+        val result = HashMap<Int, com.nga.material.nga_material.data.TopicUser>()
         if (container == null) return result
         for ((key, value) in container) {
             val uid = key.toIntOrNull() ?: continue
@@ -442,29 +476,39 @@ class TopicRepository(
             val name = NameUtils.formatDisplayName(
                 NgaHtmlTopicParser.unescapeHtml(obj.str("username").ifEmpty { "UID $uid" })
             )
-            result[uid] = ParsedUser(name, parseUserAvatar(obj["avatar"]))
+            result[uid] = com.nga.material.nga_material.data.TopicUser(
+                uid = uid,
+                username = name,
+                avatar = extractRawAvatarString(obj["avatar"]),
+                reputation = obj.str("reputation").toIntOrNull() ?: 0,
+                postCount = obj.intOrNull("postnum") ?: 0,
+                regDate = obj.intOrNull("regdate")?.toString() ?: "",
+                signature = obj.str("signature"),
+                groupId = obj.intOrNull("groupid") ?: 0,
+                memberId = obj.intOrNull("memberid") ?: 0,
+                credit = obj.intOrNull("credit") ?: 0,
+                medal = obj.str("medal"),
+                honor = obj.str("honor"),
+                money = obj.intOrNull("money") ?: 0,
+            )
         }
         return result
     }
 
-    /** 头像可为字符串或数组；支持 "a|b" 多段格式与相对路径补全。 */
-    private fun parseUserAvatar(element: kotlinx.serialization.json.JsonElement?): String? {
-        fun normalize(value: String): String? {
-            val first = value.split('|').map { it.trim() }
-                .firstOrNull { it.isNotEmpty() && (it.contains('.') || it.startsWith("http")) }
-                ?: return null
-            return if (first.startsWith("http")) first
-            else "https://img4.nga.cn/ngabbs/nga_classic/avatar/$first"
-        }
-        return when (element) {
-            is JsonPrimitive -> normalize(element.content)
+    private fun extractRawAvatarString(element: kotlinx.serialization.json.JsonElement?): String =
+        when (element) {
+            is JsonPrimitive -> element.content
             is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.content }
-                .asSequence().mapNotNull { normalize(it) }.firstOrNull()
-            else -> null
+                .firstOrNull { com.nga.material.nga_material.core.nga.NgaDomains.parseAvatarUrl(it) != null }
+                .orEmpty()
+            else -> ""
         }
-    }
 
-    private fun parseReply(obj: JsonObject, users: Map<Int, ParsedUser>, tid: Int): Reply? {
+    private fun parseReply(
+        obj: JsonObject,
+        users: Map<Int, com.nga.material.nga_material.data.TopicUser>,
+        tid: Int,
+    ): Reply? {
         val pid = obj.intOrNull("pid") ?: return null
         val authorId = obj.intOrNull("authorid")
         val comments = ArrayList<Comment>()
@@ -499,7 +543,17 @@ class TopicRepository(
         for (a in attachObjs) {
             val url = a.str("attachurl").ifEmpty { a.str("url") }
             if (url.isNotEmpty()) {
-                attachments.add(Attachment(url = url, name = a.str("name"), size = a.str("size")))
+                attachments.add(
+                    Attachment(
+                        url = url,
+                        attachUrl = a.str("attachurl").ifEmpty { url },
+                        name = a.str("name"),
+                        size = a.str("size"),
+                        type = a.str("type"),
+                        dscp = a.str("dscp"),
+                        ext = a.str("ext"),
+                    )
+                )
             }
         }
         return Reply(
@@ -517,6 +571,13 @@ class TopicRepository(
             tid = obj.intOrNull("tid") ?: tid,
             comments = comments,
             attachments = attachments,
+            subject = NgaHtmlTopicParser.unescapeHtml(obj.str("subject")),
+            type = obj.intOrNull("type"),
+            fid = obj.intOrNull("fid"),
+            recommend = obj.intOrNull("recommend"),
+            alterInfo = obj.strOrNull("alterinfo")?.takeIf { it.isNotEmpty() },
+            postDateTimestamp = obj.longOrNull("postdatetimestamp"),
+            voteRaw = obj.strOrNull("vote")?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -563,22 +624,31 @@ class TopicRepository(
     suspend fun renameFavoriteFolder(folderId: String, newName: String, isDefault: Boolean = false): String? {
         val map = postFolderApi(
             "modify_folder",
-            mapOf("id" to folderId, "name" to newName, "opt" to if (isDefault) "0" else "1"),
+            mapOf("folder" to folderId, "name" to newName, "opt" to if (isDefault) "0" else "1"),
             "14",
         )
         return map.strOrNull("0") ?: map.strOrNull("result")
     }
 
     suspend fun deleteFavoriteFolder(folderId: String): String? {
-        val map = postFolderApi("del_folder", mapOf("id" to folderId), "14")
+        val map = postFolderApi("del_folder", mapOf("folder" to folderId), "14")
+        return map.strOrNull("0") ?: map.strOrNull("result")
+    }
+
+    suspend fun addTopicToFolder(tid: Int, folderId: String? = null): String? {
+        val params = linkedMapOf("tid" to tid.toString(), "pid" to "0")
+        if (!folderId.isNullOrBlank()) params["folder"] = folderId
+        val map = postFolderApi("add", params, "12")
+        return map.strOrNull("0") ?: map.strOrNull("result")
+    }
+
+    suspend fun removeTopicFromFolder(tid: Int, folderId: String): String? {
+        val map = postFolderApi("del", mapOf("folder" to folderId, "del" to tid.toString()), "14")
         return map.strOrNull("0") ?: map.strOrNull("result")
     }
 
     suspend fun addFavoriteTopic(tid: Int, folderId: String = "0") {
-        client.getText(
-            "nuke.php?__lib=topic_favor&__output=8&__act=topic_favor&action=add&tid=$tid&folder=$folderId",
-            gbk = true,
-        )
+        addTopicToFolder(tid, folderId)
     }
 
     suspend fun removeFavoriteTopic(tid: Int) {
@@ -597,16 +667,47 @@ class TopicRepository(
         )
     }
 
+    suspend fun getTopicTagList(fid: Int): List<com.nga.material.nga_material.data.TopicTag> {
+        val raw = runCatching {
+            client.getText("nuke.php?fid=$fid&__output=8&__lib=topic_key&__act=get", gbk = true)
+        }.getOrDefault("")
+        val root = parseJsonObject(raw) ?: return emptyList()
+        val data = root.obj("data") ?: root
+        val tagContainer = data["0"] ?: return emptyList()
+        val list = ArrayList<com.nga.material.nga_material.data.TopicTag>()
+        if (tagContainer is JsonObject) {
+            for ((k, v) in tagContainer) {
+                val id = k.toIntOrNull() ?: continue
+                val text = when (v) {
+                    is JsonObject -> v.str("0")
+                    is JsonArray -> (v.firstOrNull() as? JsonPrimitive)?.content.orEmpty()
+                    is JsonPrimitive -> v.content
+                    else -> ""
+                }
+                if (text.isNotBlank()) {
+                    list.add(com.nga.material.nga_material.data.TopicTag(id, NgaHtmlTopicParser.unescapeHtml(text)))
+                }
+            }
+        }
+        return list
+    }
+
     // ---------------- 发帖 / 回复 / 上传 ----------------
 
     suspend fun getAuthCode(fid: Int?, tid: Int?, action: String): String? {
         val path = "post.php?__output=8&fid=${fid ?: 0}${tid?.let { "&tid=$it" } ?: ""}&action=$action"
         val raw = client.getText(path, gbk = true)
-        return parseJsonObject(raw)?.strOrNull("auth")
+        val root = parseJsonObject(raw) ?: return null
+        return root.obj("data")?.strOrNull("auth") ?: root.strOrNull("auth")
     }
 
-    suspend fun uploadAttachment(fid: Int?, file: File): UploadResult {
-        val auth = runCatching { getAuthCode(fid, null, "new") }.getOrNull() ?: ""
+    suspend fun uploadAttachment(
+        fid: Int?,
+        file: File,
+        tid: Int? = null,
+        action: String = "new",
+    ): UploadResult {
+        val auth = runCatching { getAuthCode(fid, tid, action) }.getOrNull() ?: ""
         val bytes = file.readBytes()
         val fields = mapOf(
             "fid" to (fid?.toString() ?: "0"),
@@ -624,12 +725,18 @@ class TopicRepository(
         val raw = runCatching {
             client.uploadMultipart("https://img8.nga.cn/attach.php", fields, "attachment_file1", bytes, file.name)
         }.getOrDefault("")
-        val map = parseJsonObject(raw)
-        val url = map?.str("url") ?: map?.str("attachurl") ?: map?.str("0") ?: ""
+        val root = parseJsonObject(raw)
+        val map = root?.obj("data") ?: root
+        val url = map?.str("url")?.takeIf { it.isNotEmpty() }
+            ?: map?.str("attachurl")?.takeIf { it.isNotEmpty() }
+            ?: map?.str("attachments")?.takeIf { it.isNotEmpty() }
+            ?: map?.str("0")
+            ?: ""
         return UploadResult(
             url = url,
             attachUrl = map?.str("attachurl") ?: "",
-            name = map?.str("name") ?: file.name,
+            name = map?.str("name")?.takeIf { it.isNotEmpty() } ?: file.name,
+            attachments = map?.str("attachments") ?: "",
             check = map?.str("attachments_check") ?: "",
             raw = raw,
         )
@@ -753,18 +860,31 @@ class TopicRepository(
     }
 
     fun parsePostResultHtml(html: String): PostResult {
-        val clean = html.replace(Regex("<!--[\\s\\S]*?-->|<[^>]+>"), "").trim()
-        val msgInfo = Regex("<!--msginfostart-->([\\s\\S]*?)<!--msginfoend-->", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.get(1)?.replace(Regex("<!--[\\s\\S]*?-->|<[^>]+>"), "")?.trim()
+        fun clean(raw: String?): String? {
+            if (raw == null) return null
+            val s = NgaHtmlTopicParser.unescapeHtml(raw.replace(Regex("<!--[\\s\\S]*?-->|<[^>]+>"), "")).trim()
+            return s.takeIf { it.isNotEmpty() }
+        }
+        val msgInfo = clean(
+            Regex("<!--msginfostart-->([\\s\\S]*?)<!--msginfoend-->", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1),
+        )
+        val spanMsg = clean(
+            Regex("<span[^>]*>&gt;</span>\\s*([\\s\\S]*?)<br\\s*/?>", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1),
+        )
+        val titleMsg = clean(
+            Regex("<title>([\\s\\S]*?)</title>", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1),
+        )
+        val message = msgInfo ?: spanMsg ?: titleMsg ?: return PostResult(true, "发帖失败")
         val code = Regex("<!--msgcodestart-->\\s*(-?\\d+)\\s*<!--msgcodeend-->", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1)
-        val title = Regex("<title>([\\s\\S]*?)</title>", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.get(1)?.trim()
-        val message = msgInfo?.takeIf { it.isNotEmpty() }
-            ?: clean.takeIf { it.isNotEmpty() }?.take(200)
-            ?: title
-            ?: "操作完成"
-        val hasError = html.contains("(ERROR:") || (code != null && code != "0")
+        val hasErrorPrefix = html.contains("(ERROR:")
+        val hasVerifiedSuccess = msgInfo != null || code == "0"
+        val titleSuccessPattern = Regex("(?<![未不没无非])(发[贴帖]完毕|发表成功|修改完毕|回复成功|操作成功)")
+        val unverified = !hasVerifiedSuccess && !titleSuccessPattern.containsMatchIn(message)
+        val hasError = hasErrorPrefix || (code != null && code != "0") || unverified
         return PostResult(hasError, message)
     }
 
@@ -811,9 +931,10 @@ class TopicRepository(
             charset = gbk,
             decodeCharset = gbk,
         )
-        val map = parseJsonObject(raw)
-        val message = map?.str("0") ?: ""
-        val change = map?.int("1") ?: 0
+        val root = parseJsonObject(raw)
+        val data = root?.obj("data") ?: root
+        val message = data?.strOrNull("0") ?: root?.strOrNull("0") ?: data?.strOrNull("error") ?: ""
+        val change = data?.intOrNull("1") ?: root?.intOrNull("1") ?: 0
         return message to change
     }
 

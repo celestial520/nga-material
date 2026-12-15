@@ -1,10 +1,16 @@
 package com.nga.material.nga_material.ui.screens
 
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,17 +22,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -46,8 +57,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
-import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.NativeShareHelper
+import com.nga.material.nga_material.core.nga.BbBlock
+import com.nga.material.nga_material.core.nga.BbCodeParser
+import com.nga.material.nga_material.core.nga.BbParseContext
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.Reply
 import com.nga.material.nga_material.data.TopicDetailData
 import com.nga.material.nga_material.ui.components.EmptyView
@@ -58,6 +72,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,7 +80,12 @@ import kotlin.math.sqrt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
+fun ShareCardScreen(
+    vm: AppViewModel,
+    nav: NavController,
+    tid: Int,
+    floorPid: Int = 0,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
@@ -75,20 +95,34 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
     var generating by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
 
-    LaunchedEffect(tid, refreshTick) {
+    LaunchedEffect(tid, floorPid, refreshTick) {
         loading = true
         error = null
         val offline = runCatchingCancellable { vm.loadSavedTopic(tid)?.pages?.firstOrNull() }.getOrNull()
-        if (offline != null && offline.replies.isNotEmpty()) {
-            detail = offline
-            selected = setOf(0)
+        val data: TopicDetailData? = if (offline != null && offline.replies.isNotEmpty() &&
+            (floorPid <= 0 || offline.replies.any { it.pid == floorPid })
+        ) {
+            offline
         } else {
-            val result = runCatchingCancellable { vm.topicRepo.getTopicDetail(tid, page = 1) }
-            result.onSuccess { data ->
-                detail = data
-                selected = if (data.replies.isEmpty()) emptySet() else setOf(0)
-            }.onFailure {
-                error = it.message ?: "加载帖子失败"
+            runCatchingCancellable {
+                val p1 = vm.topicRepo.getTopicDetail(tid, page = 1)
+                if (floorPid > 0 && p1.replies.none { it.pid == floorPid }) {
+                    val target = runCatchingCancellable { vm.topicRepo.getTopicByPid(floorPid) }.getOrNull()
+                    val extra = target?.replies?.firstOrNull { it.pid == floorPid }
+                    if (extra != null) p1.copy(replies = (p1.replies + extra).distinctBy { it.pid ?: -1 })
+                    else p1
+                } else {
+                    p1
+                }
+            }.onFailure { error = it.message ?: "加载帖子失败" }.getOrNull()
+        }
+        if (data != null) {
+            detail = data
+            val targetIdx = if (floorPid > 0) data.replies.indexOfFirst { it.pid == floorPid } else 0
+            selected = when {
+                data.replies.isEmpty() -> emptySet()
+                targetIdx >= 0 -> setOf(targetIdx)
+                else -> setOf(0)
             }
         }
         loading = false
@@ -123,7 +157,7 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 data.subject.ifBlank { "帖子 #$tid" },
                                 fontWeight = FontWeight.SemiBold,
@@ -131,12 +165,44 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "作者：${data.authorName.ifBlank { "匿名" }} · 共 ${data.totalPage} 页 · 已加载 ${data.replies.size} 层",
+                                "作者：${data.authorName.ifBlank { "匿名" }} · 共 ${data.totalPage} 页 · 已加载 ${data.replies.size} 层 · 已选 ${selected.size} 层",
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (floorPid > 0) {
+                                    val targetIdx = data.replies.indexOfFirst { it.pid == floorPid }
+                                    if (targetIdx >= 0) {
+                                        FilterChip(
+                                            selected = selected == setOf(targetIdx),
+                                            onClick = { selected = setOf(targetIdx) },
+                                            label = { Text("仅当前楼层") },
+                                        )
+                                    }
+                                }
+                                FilterChip(
+                                    selected = selected == setOf(0),
+                                    onClick = { selected = setOf(0) },
+                                    label = { Text("仅主楼") },
+                                )
+                                FilterChip(
+                                    selected = selected == (0 until minOf(5, data.replies.size)).toSet(),
+                                    onClick = { selected = (0 until minOf(5, data.replies.size)).toSet() },
+                                    label = { Text("前 5 层") },
+                                )
+                                FilterChip(
+                                    selected = selected == (data.replies.indices).toSet(),
+                                    onClick = { selected = data.replies.indices.toSet() },
+                                    label = { Text("全选已加载") },
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 Button(
                                     enabled = selected.isNotEmpty() && !generating,
                                     onClick = {
@@ -147,21 +213,7 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
                                             generating = true
                                             scope.launch {
                                                 val file = withContext(Dispatchers.Default) {
-                                                    try {
-                                                        val bitmap = renderShareCard(data, chosen)
-                                                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-                                                        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-                                                        val out = File(dir, "share_card_${tid}_$stamp.png")
-                                                        out.outputStream().use { stream ->
-                                                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-                                                        }
-                                                        bitmap.recycle()
-                                                        out
-                                                    } catch (e: OutOfMemoryError) {
-                                                        null
-                                                    } catch (e: Exception) {
-                                                        null
-                                                    }
+                                                    renderShareCardFile(context, data, chosen)
                                                 }
                                                 generating = false
                                                 if (file != null) {
@@ -173,65 +225,58 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
                                             }
                                         }
                                     },
+                                    modifier = Modifier.weight(1f),
                                 ) {
                                     if (generating) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.width(16.dp).height(16.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                        Spacer(Modifier.width(8.dp))
+                                        CircularProgressIndicator(modifier = Modifier.width(16.dp).height(16.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(6.dp))
                                         Text("生成中…")
                                     } else {
-                                        Text("生成并分享长图")
+                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.width(16.dp).height(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("分享长图")
                                     }
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "已选 ${selected.size} 层",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                OutlinedButton(
+                                    enabled = selected.isNotEmpty() && !generating,
+                                    onClick = {
+                                        val chosen = data.replies.filterIndexed { idx, _ -> idx in selected }
+                                        if (chosen.isEmpty()) return@OutlinedButton
+                                        generating = true
+                                        scope.launch {
+                                            val msg = withContext(Dispatchers.IO) {
+                                                saveShareCardToGallery(context, data, chosen)
+                                            }
+                                            generating = false
+                                            vm.emit(msg)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.width(16.dp).height(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("保存相册")
+                                }
                             }
                         }
                     }
 
                     Text(
-                        "生成范围（勾选楼层）",
+                        "勾选楼层列表",
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text("当前层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable {
-                                selected = (selected.firstOrNull() ?: 0).let { setOf(it) }
-                            }.padding(4.dp))
-                        Text("前3层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { selected = (0 until 3.coerceAtMost(data.replies.size)).toSet() }.padding(4.dp))
-                        Text("前5层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { selected = (0 until 5.coerceAtMost(data.replies.size)).toSet() }.padding(4.dp))
-                        Text("前10层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { selected = (0 until 10.coerceAtMost(data.replies.size)).toSet() }.padding(4.dp))
-                        Text("全选", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { selected = data.replies.indices.toSet() }.padding(4.dp))
-                        Text("清空", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { selected = emptySet() }.padding(4.dp))
-                    }
-
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
                         items(data.replies.size, key = { idx -> data.replies[idx].pid ?: idx }) { idx ->
                             val reply = data.replies[idx]
                             val checked = idx in selected
+                            val previewText = remember(reply.content) { renderReadableBody(reply, tid) }
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -240,27 +285,24 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
                                     },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Checkbox(
                                         checked = checked,
-                                        onCheckedChange = { now ->
-                                            selected = if (now) selected + idx else selected - idx
+                                        onCheckedChange = { c ->
+                                            selected = if (c) selected + idx else selected - idx
                                         },
                                     )
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            "${reply.authorName.ifBlank { "匿名" }} · #${reply.lou ?: 0}" +
-                                                formatPostDate(reply.postDate).let { if (it.isBlank()) "" else " · $it" },
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            "#${reply.lou ?: 0} · ${reply.authorName.ifBlank { "匿名" }}",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
                                         )
                                         Text(
-                                            stripBbCode(reply.content).ifBlank { "（无正文）" },
-                                            fontSize = 11.5.sp,
+                                            previewText.ifBlank { "（纯图片 / 附件楼层）" },
+                                            fontSize = 12.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -276,12 +318,110 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
     }
 }
 
-private fun stripBbCode(raw: String): String {
-    var s = raw
-    s = Regex("\\[img\\].*?\\[/img\\]", RegexOption.DOT_MATCHES_ALL).replace(s, "[图片]")
-    s = Regex("\\[s:[^\\]]+\\]").replace(s, "[表情]")
-    s = Regex("\\[/?(?:b|i|u|del|s|h|color|size|font|align|list|quote|collapse|code|url|pid|tid|uid|span|table|tr|td|br|comment|flash|media)[^\\]]*\\]", RegexOption.IGNORE_CASE).replace(s, "")
-    return s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").trim()
+private fun renderReadableBody(reply: Reply, tid: Int): String {
+    val ctx = BbParseContext(
+        authorId = reply.authorId,
+        tid = tid,
+        pid = reply.pid,
+        postDateTimestamp = reply.postDateTimestamp,
+    )
+    val blocks = BbCodeParser.parse(reply.content, ctx)
+    if (blocks.isEmpty()) return reply.content.trim()
+    val sb = StringBuilder()
+    fun appendBlocks(list: List<BbBlock>, prefix: String = "") {
+        for (b in list) {
+            when (b) {
+                is BbBlock.Rich -> if (b.text.isNotBlank()) sb.append(prefix).append(b.text).append('\n')
+                is BbBlock.Image -> sb.append(prefix).append("[图片]").append('\n')
+                is BbBlock.Code -> sb.append(prefix).append(b.text.trim()).append('\n')
+                is BbBlock.Divider -> sb.append("──────────\n")
+                is BbBlock.Crypt -> sb.append(prefix).append("[加密内容]").append('\n')
+                is BbBlock.Collapse -> {
+                    sb.append(prefix).append("▸ ").append(b.title).append('\n')
+                }
+                is BbBlock.Quote -> {
+                    sb.append(prefix).append("「引用 ").append(b.author.ifBlank { "原帖" }).append("」\n")
+                    appendBlocks(b.blocks, "$prefix  ")
+                }
+                is BbBlock.ListBlock -> b.items.forEachIndexed { i, item ->
+                    val mark = if (b.ordered) "${i + 1}. " else "• "
+                    appendBlocks(item, "$prefix$mark")
+                }
+                is BbBlock.TableBlock -> {
+                    b.rows.forEach { row ->
+                        val rowText = row.cells.joinToString(" | ") { c ->
+                            c.blocks.filterIsInstance<BbBlock.Rich>().joinToString(" ") { it.text }.trim()
+                        }
+                        if (rowText.isNotBlank()) sb.append(prefix).append(rowText).append('\n')
+                    }
+                }
+                is BbBlock.Album -> {
+                    sb.append(prefix).append("📷 ${b.title}\n")
+                    appendBlocks(b.blocks, prefix)
+                }
+                is BbBlock.Headline -> b.items.forEach { appendBlocks(it, prefix) }
+                is BbBlock.Spoiler -> sb.append(prefix).append("[隐藏内容]").append('\n')
+            }
+        }
+    }
+    appendBlocks(blocks)
+    return sb.toString().trim()
+}
+
+private fun renderShareCardFile(context: Context, data: TopicDetailData, chosen: List<Reply>): File? {
+    return try {
+        val bitmap = renderShareCard(data, chosen)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val out = File(dir, "share_card_${data.tid}_$stamp.png")
+        out.outputStream().use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        bitmap.recycle()
+        out
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun saveShareCardToGallery(context: Context, data: TopicDetailData, chosen: List<Reply>): String {
+    return try {
+        val bitmap = renderShareCard(data, chosen)
+        val buffer = java.io.ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer)
+        bitmap.recycle()
+        val pngBytes = buffer.toByteArray()
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val fileName = "nga_card_${data.tid}_$stamp.png"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/NGA Material")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return "保存失败：无法创建图片"
+            resolver.openOutputStream(uri)?.use { it.write(pngBytes) } ?: return "保存失败：无法写入"
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            "已保存到相册 Pictures/NGA Material"
+        } else {
+            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "NGA Material")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, fileName)
+            FileOutputStream(file).use { it.write(pngBytes) }
+            "已保存到 ${file.absolutePath}"
+        }
+    } catch (e: OutOfMemoryError) {
+        "保存失败：内容过长，请减少勾选楼层"
+    } catch (e: Exception) {
+        "保存失败：${e.message ?: "未知错误"}"
+    }
 }
 
 private data class ShareDrawLine(
@@ -289,43 +429,40 @@ private data class ShareDrawLine(
     val sizePx: Float,
     val color: Int,
     val bold: Boolean,
-    val topGap: Float,
+    val topGap: Float = 0f,
 )
 
 private fun renderShareCard(detail: TopicDetailData, replies: List<Reply>): Bitmap {
-    val maxBytes = 32 * 1024 * 1024L
-    var scale = 1f
-    var layout: Pair<List<ShareDrawLine>, Float> = emptyList<ShareDrawLine>() to 0f
-
-    while (true) {
+    var scale = 1.0f
+    var layout = buildShareLayout(detail, replies, scale)
+    val maxPixels = 20_000_000.0
+    val maxHeight = 16000f
+    val width = (1080 * scale).toInt()
+    val estPixels = width.toDouble() * layout.second
+    if (layout.second > maxHeight || estPixels > maxPixels) {
+        val factorHeight = maxHeight / layout.second
+        val factorPixels = sqrt(maxPixels / (1080.0 * layout.second)).toFloat()
+        scale = minOf(factorHeight, factorPixels).coerceIn(0.4f, 1.0f)
         layout = buildShareLayout(detail, replies, scale)
-        val width = (1080 * scale).toInt().coerceAtLeast(360)
-        val height = layout.second.toInt().coerceAtLeast(1)
-        val bytes = width.toLong() * height.toLong() * 4L
-        if (bytes <= maxBytes || scale <= 0.35f) break
-        val next = (scale * sqrt(maxBytes.toDouble() / bytes.toDouble()) * 0.96f).toFloat()
-        scale = next.coerceAtLeast(0.35f)
-        if (scale < 0.36f) {
-            layout = buildShareLayout(detail, replies, scale)
-            break
-        }
     }
 
-    val width = (1080 * scale).toInt().coerceAtLeast(360)
-    val height = layout.second.toInt().coerceAtLeast(1)
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    canvas.drawColor(0xFFFFF8E5.toInt())
-
+    val widthPx = (1080 * scale).toInt().coerceAtLeast(360)
+    val heightPx = layout.second.toInt().coerceAtLeast(300)
     val padding = 44f * scale
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    // 亮色卡片背景（对齐 v1.1.22 share_card_page）
+    canvas.drawColor(0xFFFFF8F0.toInt())
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     var y = padding
     for (line in layout.first) {
+        y += line.topGap
         if (line.text.isEmpty()) {
             y += line.sizePx * 0.6f
             continue
         }
-        y += line.topGap
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        paint.apply {
             color = line.color
             textSize = line.sizePx
             typeface = if (line.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
@@ -349,6 +486,7 @@ private fun buildShareLayout(
     val metaSize = 26f * scale
     val authorSize = 30f * scale
     val bodySize = 32f * scale
+    val footerSize = 24f * scale
     val titleColor = 0xFF2B2118.toInt()
     val metaColor = 0xFF7A6A58.toInt()
     val authorColor = 0xFF7D5700.toInt()
@@ -366,26 +504,28 @@ private fun buildShareLayout(
         lines.add(ShareDrawLine(line, titleSize, titleColor, true, 0f))
     }
     lines.add(ShareDrawLine("", metaSize, metaColor, false, 0f))
-    val meta = "NGA Material · ${detail.forumName.orEmpty().ifBlank { "帖子" }} · " +
-        "作者 ${detail.authorName.ifBlank { "匿名" }}"
+    val meta = "NGA Material · ${detail.forumName.orEmpty().ifBlank { "帖子" }} · 作者 ${detail.authorName.ifBlank { "匿名" }}"
     for (line in wrapText(meta, measurePaint(metaSize, false), contentWidth)) {
         lines.add(ShareDrawLine(line, metaSize, metaColor, false, 0f))
     }
     lines.add(ShareDrawLine("", bodySize, bodyColor, false, 0f))
 
     for (reply in replies) {
-        val authorText = "${reply.authorName.ifBlank { "匿名" }} · #${reply.lou ?: 0}" +
+        val louText = if ((reply.lou ?: 0) == 0) "主楼" else "#${reply.lou}"
+        val authorText = "${reply.authorName.ifBlank { "匿名" }} · $louText" +
             formatPostDate(reply.postDate).let { if (it.isBlank()) "" else " · $it" }
         lines.add(ShareDrawLine("", authorSize, authorColor, true, 10f * scale))
         for (line in wrapText(authorText, measurePaint(authorSize, true), contentWidth)) {
             lines.add(ShareDrawLine(line, authorSize, authorColor, true, 0f))
         }
-        val body = stripBbCode(reply.content)
+        val body = renderReadableBody(reply, detail.tid).ifBlank { "（纯图片 / 附件楼层）" }
         for (line in wrapText(body, bodyPaint, contentWidth)) {
             lines.add(ShareDrawLine(line, bodySize, bodyColor, false, 4f * scale))
         }
         lines.add(ShareDrawLine("", bodySize, bodyColor, false, 0f))
     }
+
+    lines.add(ShareDrawLine("—— NGA Material · https://bbs.nga.cn/read.php?tid=${detail.tid} ——", footerSize, metaColor, false, 14f * scale))
 
     var totalHeight = padding * 2
     for (line in lines) {

@@ -31,7 +31,71 @@ data class Topic(
     val titleFont: String? = null,
     val typeFlags: Int = 0,
     val hasAttachment: Boolean = false,
-)
+    val topicMisc: String? = null,
+    val lastPoster: String? = null,
+    val parentName: String? = null,
+) {
+    val effectiveHasAttachment: Boolean
+        get() = hasAttachment || (typeFlags and MASK_TYPE_ATTACHMENT) == MASK_TYPE_ATTACHMENT
+
+    val isLocked: Boolean
+        get() = (typeFlags and MASK_TYPE_LOCK) == MASK_TYPE_LOCK
+
+    val isAssemble: Boolean
+        get() = (typeFlags and MASK_TYPE_ASSEMBLE) == MASK_TYPE_ASSEMBLE
+
+    /** 解码 `topic_misc` Base64 第 5 字节（对齐 v1.1.22 Topic._getLastMiscByte）。 */
+    val miscByte: Int
+        get() {
+            val raw = topicMisc?.trim().orEmpty()
+            if (raw.isEmpty()) return 0
+            return runCatching {
+                var misc = raw
+                while ((misc.length * 6) % 8 != 0) misc += "A"
+                val bytes = java.util.Base64.getDecoder().decode(misc)
+                if (bytes.size > 4 && (bytes[0].toInt() and 0xFF) == 1) {
+                    bytes[4].toInt() and 0xFF
+                } else 0
+            }.getOrDefault(0)
+        }
+
+    /** 合并 `titlefont` 与 `topic_misc` 位图样式为统一的 `color|BIU` 串供 `parseTitleFont` 渲染。 */
+    val effectiveTitleFont: String?
+        get() {
+            if (!titleFont.isNullOrBlank()) return titleFont
+            val b = miscByte
+            if (b == 0) return null
+            val color = when {
+                (b and MASK_FONT_RED) == MASK_FONT_RED -> "red"
+                (b and MASK_FONT_BLUE) == MASK_FONT_BLUE -> "blue"
+                (b and MASK_FONT_GREEN) == MASK_FONT_GREEN -> "green"
+                (b and MASK_FONT_ORANGE) == MASK_FONT_ORANGE -> "orange"
+                (b and MASK_FONT_SILVER) == MASK_FONT_SILVER -> "silver"
+                else -> ""
+            }
+            val flags = buildString {
+                if ((b and MASK_FONT_BOLD) == MASK_FONT_BOLD) append('B')
+                if ((b and MASK_FONT_ITALIC) == MASK_FONT_ITALIC) append('I')
+                if ((b and MASK_FONT_UNDERLINE) == MASK_FONT_UNDERLINE) append('U')
+            }
+            return if (color.isEmpty() && flags.isEmpty()) null else "$color|$flags"
+        }
+
+    companion object {
+        const val MASK_FONT_RED = 1
+        const val MASK_FONT_BLUE = 2
+        const val MASK_FONT_GREEN = 4
+        const val MASK_FONT_ORANGE = 8
+        const val MASK_FONT_SILVER = 16
+        const val MASK_FONT_BOLD = 32
+        const val MASK_FONT_ITALIC = 64
+        const val MASK_FONT_UNDERLINE = 128
+
+        const val MASK_TYPE_LOCK = 1024
+        const val MASK_TYPE_ATTACHMENT = 8192
+        const val MASK_TYPE_ASSEMBLE = 32768
+    }
+}
 
 @Serializable
 data class TopicUser(
@@ -42,14 +106,15 @@ data class TopicUser(
     val postCount: Int = 0,
     val regDate: String = "",
     val signature: String = "",
+    val groupId: Int = 0,
+    val memberId: Int = 0,
+    val credit: Int = 0,
+    val medal: String = "",
+    val honor: String = "",
+    val money: Int = 0,
 ) {
     val avatarUrl: String?
-        get() {
-            val first = avatar.split('|').map { it.trim() }
-                .firstOrNull { it.isNotEmpty() } ?: return null
-            return if (first.startsWith("http")) first
-            else "https://img4.nga.cn/ngabbs/nga_classic/avatar/$first"
-        }
+        get() = com.nga.material.nga_material.core.nga.NgaDomains.parseAvatarUrl(avatar)
 }
 
 @Serializable
@@ -65,6 +130,7 @@ data class TopicDetailData(
     val voteRaw: String? = null,
     val forumName: String? = null,
     val userList: Map<String, TopicUser> = emptyMap(),
+    val groupList: Map<String, String> = emptyMap(),
     val hotReplies: List<Int> = emptyList(),
     val perPage: Int = 20,
 )
@@ -199,6 +265,20 @@ data class SavedTopicRecord(
 )
 
 @Serializable
+data class ForumReputation(
+    val id: Int? = null,
+    val name: String = "",
+    val value: Int = 0,
+    val description: String = "",
+)
+
+@Serializable
+data class TopicTag(
+    val id: Int,
+    val content: String,
+)
+
+@Serializable
 data class UserInfo(
     val uid: Int = 0,
     val username: String = "",
@@ -206,6 +286,10 @@ data class UserInfo(
     val postCount: Int = 0,
     val regDate: String = "",
     val avatarUrl: String? = null,
+    val group: String = "",
+    val fame: Int? = null,
+    val money: Int? = null,
+    val reputation: List<ForumReputation> = emptyList(),
 )
 
 @Serializable
@@ -217,6 +301,7 @@ data class NotificationItem(
     val time: Long = 0L,
     val aboutId: Int = 0,
     val aboutId2: Int = 0,
+    val aboutId3: Int = 0,
     val aboutId4: Int = 0,
     val text: String = "",
 )

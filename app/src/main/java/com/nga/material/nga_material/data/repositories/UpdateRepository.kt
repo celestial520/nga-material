@@ -69,7 +69,8 @@ class UpdateRepository(private val context: Context) {
             downloadClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) throw IllegalStateException("下载失败（HTTP ${resp.code}）")
                 val body = resp.body ?: throw IllegalStateException("响应为空")
-                val total = body.contentLength()
+                val rawTotal = body.contentLength()
+                val total = if (rawTotal > 0L) rawTotal else (release.apkSize ?: -1L)
                 var downloaded = 0L
                 var lastReportMs = System.currentTimeMillis()
                 var lastReportBytes = 0L

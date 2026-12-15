@@ -70,60 +70,88 @@ fun SearchScreen(
     var maxPage by remember { mutableStateOf(1) }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
     var searchTick by remember { mutableStateOf(0) }
+    var searchGen by remember { mutableStateOf(0) }
     var longPressTopic by remember { mutableStateOf<Topic?>(null) }
 
+    fun filterTopics(raw: List<Topic>): List<Topic> {
+        val now = System.currentTimeMillis()
+        val s = vm.settings
+        val hiddenTids = s.blockedTopics
+            .filter { it.mode == "hide" && (it.expireAtMs == 0L || it.expireAtMs > now) }
+            .map { it.tid }
+            .toSet()
+        return raw.filter { t ->
+            if (t.tid != null && t.tid in hiddenTids) return@filter false
+            val uidStr = t.authorId?.toString()
+            if (uidStr != null && uidStr in s.blockUsers) return@filter false
+            if (!t.author.isNullOrBlank() && t.author in s.blockUsers) return@filter false
+            if (s.blockWords.any { w -> w.isNotBlank() && t.subject.contains(w, ignoreCase = true) }) return@filter false
+            true
+        }
+    }
+
     LaunchedEffect(searchTick) {
-        // searchTick==0 是首次进入页面，不能触发空关键词搜索与 Snackbar。
         if (searchTick <= 0) return@LaunchedEffect
         val keyword = query.trim()
         if (keyword.isEmpty()) {
             vm.emit("请输入搜索关键词")
             return@LaunchedEffect
         }
+        val myGen = ++searchGen
         loading = true
         error = null
+        loadMoreFailed = false
         searched = true
         topics = emptyList()
         forums = emptyList()
         page = 1
         maxPage = 1
-        if (forumMode) {
+        if (forumMode && initialFid == null) {
             runCatchingCancellable { vm.forumRepo.searchForums(keyword) }
-                .onSuccess { forums = it }
-                .onFailure { error = it.message ?: "搜索失败" }
+                .onSuccess { if (searchGen == myGen) forums = it }
+                .onFailure { if (searchGen == myGen) error = it.message ?: "搜索失败" }
         } else {
             runCatchingCancellable {
                 vm.topicRepo.searchTopics(keyword, fid = initialFid, page = 1, content = includeContent)
             }
                 .onSuccess {
-                    topics = it.topics
-                    maxPage = it.maxPage
+                    if (searchGen == myGen) {
+                        topics = filterTopics(it.topics).distinctBy { t -> t.tid }
+                        maxPage = it.maxPage
+                    }
                 }
-                .onFailure { error = it.message ?: "搜索失败" }
+                .onFailure { if (searchGen == myGen) error = it.message ?: "搜索失败" }
         }
-        loading = false
+        if (searchGen == myGen) loading = false
     }
 
-    LaunchedEffect(listState, forumMode) {
+    LaunchedEffect(listState, forumMode, loadMoreFailed) {
         snapshotFlow {
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             last to topics.size
         }.distinctUntilChanged().collect { (last, count) ->
-            if (!forumMode && searched && count > 0 && last >= count - 3 && page < maxPage && !loading && !loadingMore) {
+            if (!forumMode && searched && count > 0 && last >= count - 3 && page < maxPage && !loading && !loadingMore && !loadMoreFailed) {
+                val myGen = searchGen
                 loadingMore = true
                 val nextPage = page + 1
                 runCatchingCancellable {
                     vm.topicRepo.searchTopics(query.trim(), fid = initialFid, page = nextPage, content = includeContent)
                 }
                     .onSuccess {
-                        topics = topics + it.topics
-                        page = nextPage
-                        maxPage = it.maxPage
+                        if (searchGen == myGen) {
+                            topics = (topics + filterTopics(it.topics)).distinctBy { t -> t.tid }
+                            page = nextPage
+                            maxPage = it.maxPage
+                        }
                     }
-                loadingMore = false
+                    .onFailure {
+                        if (searchGen == myGen) loadMoreFailed = true
+                    }
+                if (searchGen == myGen) loadingMore = false
             }
         }
     }
@@ -132,7 +160,6 @@ fun SearchScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    // 作为底部 Tab（initialFid==null 且无上一页）时隐藏多余返回箭头。
                     if (initialFid != null || nav.previousBackStackEntry != null) {
                         IconButton(onClick = {
                             if (nav.previousBackStackEntry != null) nav.popBackStack()
@@ -155,7 +182,7 @@ fun SearchScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text(if (forumMode) "搜索版块名称或 FID" else "搜索帖子关键词") },
+                    label = { Text(if (forumMode && initialFid == null) "搜索版块名称或 FID" else "搜索帖子关键词") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -166,9 +193,11 @@ fun SearchScreen(
                 modifier = Modifier.padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ModeChip("搜索帖子", selected = !forumMode) { forumMode = false }
-                ModeChip("搜索版块", selected = forumMode) { forumMode = true }
-                if (!forumMode) {
+                ModeChip("搜索帖子", selected = !forumMode || initialFid != null) { forumMode = false }
+                if (initialFid == null) {
+                    ModeChip("搜索版块", selected = forumMode) { forumMode = true }
+                }
+                if (!forumMode || initialFid != null) {
                     FilterChip(
                         selected = includeContent,
                         onClick = { includeContent = !includeContent },
@@ -180,9 +209,9 @@ fun SearchScreen(
                 loading -> LoadingView()
                 error != null -> ErrorRetryView(error!!, onRetry = { searchTick++ }, vm = vm)
                 !searched -> EmptyView("输入关键词开始搜索")
-                forumMode && forums.isEmpty() -> EmptyView("未找到匹配版块")
-                !forumMode && topics.isEmpty() -> EmptyView("未找到相关帖子")
-                forumMode -> LazyColumn(
+                forumMode && initialFid == null && forums.isEmpty() -> EmptyView("未找到匹配版块")
+                (!forumMode || initialFid != null) && topics.isEmpty() -> EmptyView("未找到相关帖子")
+                forumMode && initialFid == null -> LazyColumn(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -202,33 +231,59 @@ fun SearchScreen(
                         }
                     }
                 }
-                else -> LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(topics.size, key = { topics[it].tid ?: it }) { idx ->
-                        val topic = topics[idx]
-                        TopicRow(
-                            topic = topic,
-                            listFontScale = vm.settings.listFontScale,
-                            onClick = {
-                                val tid = topic.tid ?: return@TopicRow
-                                vm.recordHistory(tid, topic.fid, topic.subject, topic.author)
-                                nav.openTopicAuto(tid, topic.fid, topic.authorId, vm.settings.threadReadMode)
-                            },
-                            onLongClick = { longPressTopic = topic },
-                        )
-                    }
-                    if (loadingMore) {
-                        item {
-                            Text(
-                                "加载更多…",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp),
+                else -> {
+                    val readTids = remember(vm.history) { vm.history.map { it.tid }.toSet() }
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(topics.size, key = { topics[it].tid ?: it }) { idx ->
+                            val topic = topics[idx]
+                            TopicRow(
+                                topic = topic,
+                                listFontScale = vm.settings.listFontScale,
+                                readTids = readTids,
+                                userNotes = vm.settings.userNotes,
+                                showForumName = initialFid == null,
+                                onClick = {
+                                    val tid = topic.tid ?: return@TopicRow
+                                    vm.recordHistory(tid, topic.fid, topic.subject, topic.author)
+                                    nav.openTopicAuto(tid, topic.fid, topic.authorId, vm.settings.threadReadMode)
+                                },
+                                onLongClick = { longPressTopic = topic },
                             )
+                        }
+                        if (loadingMore) {
+                            item {
+                                Text(
+                                    "加载更多…",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        } else if (loadMoreFailed) {
+                            item {
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        loadMoreFailed = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("加载更多失败，点击重试")
+                                }
+                            }
+                        } else if (page >= maxPage && topics.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "没有更多结果了",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                         }
                     }
                 }

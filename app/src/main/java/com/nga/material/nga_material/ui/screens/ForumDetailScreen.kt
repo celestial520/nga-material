@@ -343,12 +343,13 @@ fun TopicRow(
     onLongClick: () -> Unit,
     readTids: Set<Int> = emptySet(),
     userNotes: Map<String, String> = emptyMap(),
+    showForumName: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val titleFont = remember(topic.titleFont) { parseTitleFont(topic.titleFont) }
+    val titleFont = remember(topic.titleFont, topic.topicMisc) { parseTitleFont(topic.effectiveTitleFont) }
     val isRead = topic.tid != null && topic.tid in readTids
 
-    // titlefont 颜色码 -> Compose Color
+    // titlefont / topic_misc 颜色码 -> Compose Color
     val titleColor = when (titleFont.colorName?.lowercase()) {
         "red", "firebrick", "darkred", "crimson", "orangered" -> Color(0xFFE53935)
         "blue", "royalblue", "darkblue", "skyblue" -> Color(0xFF1E88E5)
@@ -377,10 +378,9 @@ fun TopicRow(
                     fontStyle = if (titleFont.italic) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = if (titleFont.underline) TextDecoration.Underline else null,
                     color = finalTitleColor,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                // 底部元信息：作者（含备注） · 时间 · 附件 · 锁帖/精华徽章
                 val authorText = buildString {
                     if (!topic.author.isNullOrBlank()) {
                         append(topic.author)
@@ -389,14 +389,26 @@ fun TopicRow(
                     }
                 }
                 val timeText = formatRelativeTime(topic.lastPostSec ?: topic.postDateSec)
-                if (authorText.isNotBlank() || timeText.isNotBlank() || topic.hasAttachment ||
-                    topic.typeFlags and 1 != 0 || topic.typeFlags and 2 != 0
+                val showForum = showForumName && !topic.parentName.isNullOrBlank()
+                if (authorText.isNotBlank() || timeText.isNotBlank() || showForum ||
+                    topic.effectiveHasAttachment || topic.isLocked || topic.isAssemble
                 ) {
                     Row(
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (showForum) {
+                            Text(
+                                text = topic.parentName!!,
+                                fontSize = 10.sp,
+                                color = scheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(scheme.secondaryContainer)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
                         if (authorText.isNotBlank() || timeText.isNotBlank()) {
                             Text(
                                 text = listOfNotNull(
@@ -410,7 +422,7 @@ fun TopicRow(
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                         }
-                        if (topic.hasAttachment) {
+                        if (topic.effectiveHasAttachment) {
                             Text(
                                 "图",
                                 fontSize = 10.sp,
@@ -418,15 +430,30 @@ fun TopicRow(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(scheme.primaryContainer)
-                                    .padding(horizontal = 4.dp),
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
                             )
                         }
-                        // typeFlags：bit0 锁帖、bit1 精华（与解析约定一致）
-                        if (topic.typeFlags and 1 != 0) {
-                            Text("锁", fontSize = 10.sp, color = scheme.onSurfaceVariant)
+                        if (topic.isLocked) {
+                            Text(
+                                "锁",
+                                fontSize = 10.sp,
+                                color = scheme.error,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(scheme.errorContainer)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
                         }
-                        if (topic.typeFlags and 2 != 0) {
-                            Text("精", fontSize = 10.sp, color = Color(0xFFFB8C00))
+                        if (topic.isAssemble) {
+                            Text(
+                                "合",
+                                fontSize = 10.sp,
+                                color = scheme.tertiary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(scheme.tertiaryContainer)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
                         }
                     }
                 }

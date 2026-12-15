@@ -11,8 +11,12 @@ enum class DownloadMirror(val id: String, val label: String, val prefix: String)
     }
 
     companion object {
-        fun fromName(name: String?): DownloadMirror =
-            values().firstOrNull { it.name == name } ?: GHFAST
+        fun fromName(name: String?): DownloadMirror {
+            if (name.isNullOrBlank()) return GHFAST
+            return values().firstOrNull {
+                it.name.equals(name, ignoreCase = true) || it.id.equals(name, ignoreCase = true)
+            } ?: GHFAST
+        }
     }
 }
 

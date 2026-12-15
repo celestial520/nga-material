@@ -22,8 +22,8 @@ android {
         applicationId = "com.nga.material.nga_material"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "2.0.4"
+        versionCode = 32
+        versionName = "2.0.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.jsoup)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

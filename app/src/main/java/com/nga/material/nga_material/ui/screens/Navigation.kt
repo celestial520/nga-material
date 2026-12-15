@@ -14,12 +14,14 @@ object Routes {
     const val PROFILE = "profile/{uid}?name={name}"
     const val LOGIN = "login"
     const val SETTINGS = "settings"
+    const val FOLLOWED_NOTES = "followed_notes"
+    const val BLOCKLIST = "blocklist"
     const val ABOUT = "about"
     const val BACKUP = "backup"
     const val FAVOURITES = "favourites"
     const val LOGS = "logs"
     const val SEARCH_FORUM = "searchforum/{fid}?name={name}"
-    const val SHARE_CARD = "sharecard/{tid}"
+    const val SHARE_CARD = "sharecard/{tid}?floorPid={floorPid}"
     const val PHOTO = "photo?url={url}"
 }
 
@@ -55,13 +57,13 @@ fun NavController.openTopicAuto(tid: Int, fid: Int?, authorId: Int?, readMode: S
 /** 切换阅读模式时替换当前帖子页，避免叠加返回栈。 */
 fun NavController.openTreeReplace(tid: Int, fid: Int?, authorId: Int?) {
     navigate("tree/$tid?fid=${fid ?: -1}&authorId=${authorId ?: 0}") {
-        popUpTo("topic/$tid") { inclusive = true }
+        popUpTo(Routes.TOPIC_DETAIL) { inclusive = true }
     }
 }
 
 fun NavController.openTopicReplace(tid: Int, fid: Int?, authorId: Int?) {
     navigate("topic/$tid?fid=${fid ?: -1}&page=1&pid=0&authorId=${authorId ?: 0}") {
-        popUpTo("tree/$tid") { inclusive = true }
+        popUpTo(Routes.THREAD_TREE) { inclusive = true }
     }
 }
 
@@ -83,4 +85,8 @@ fun NavController.openPhoto(url: String) {
 
 fun NavController.openForumSearch(fid: Int, name: String) {
     navigate("searchforum/$fid?name=${Uri.encode(name)}")
+}
+
+fun NavController.openShareCard(tid: Int, floorPid: Int = 0) {
+    navigate("sharecard/$tid?floorPid=$floorPid")
 }

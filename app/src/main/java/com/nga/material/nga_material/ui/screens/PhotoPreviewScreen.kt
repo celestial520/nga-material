@@ -86,6 +86,8 @@ fun PhotoPreviewScreen(nav: NavController, url: String) {
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(imageUrl)
+                .addHeader("Referer", com.nga.material.nga_material.core.nga.NgaHttpClient.IMAGE_REFERER)
+                .addHeader("User-Agent", com.nga.material.nga_material.core.nga.NgaHttpClient.USER_AGENT)
                 .crossfade(true)
                 .build(),
             contentDescription = "图片预览",
@@ -151,35 +153,70 @@ fun PhotoPreviewScreen(nav: NavController, url: String) {
 
 private fun saveImageToGallery(context: android.content.Context, imageUrl: String): String {
     return try {
-        val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 30000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
-            setRequestProperty("Referer", "https://nga.cn/")
+        val app = context.applicationContext as? com.nga.material.nga_material.NgaApplication
+        val client = app?.imageOkHttpClient ?: okhttp3.OkHttpClient()
+        val req = okhttp3.Request.Builder()
+            .url(imageUrl)
+            .header("User-Agent", com.nga.material.nga_material.core.nga.NgaHttpClient.USER_AGENT)
+            .header("Referer", com.nga.material.nga_material.core.nga.NgaHttpClient.IMAGE_REFERER)
+            .get()
+            .build()
+        val (bytes, contentType) = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return "下载失败：HTTP ${resp.code}"
+            val raw = resp.body?.bytes() ?: return "下载失败：空响应"
+            raw to resp.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
         }
-        conn.connect()
-        if (conn.responseCode !in 200..299) return "下载失败：HTTP ${conn.responseCode}"
-        val bytes = conn.inputStream.use { it.readBytes() }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            ?: return "图片解码失败"
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val outMime: String
+        val outExt: String
+        val outBytes: ByteArray
+        when {
+            contentType.contains("gif") || imageUrl.lowercase(Locale.ROOT).contains(".gif") -> {
+                outMime = "image/gif"
+                outExt = "gif"
+                outBytes = bytes
+            }
+            contentType.contains("webp") || imageUrl.lowercase(Locale.ROOT).contains(".webp") -> {
+                outMime = "image/webp"
+                outExt = "webp"
+                outBytes = bytes
+            }
+            contentType.contains("jpeg") || contentType.contains("jpg") || opts.outMimeType == "image/jpeg" -> {
+                outMime = "image/jpeg"
+                outExt = "jpg"
+                outBytes = bytes
+            }
+            contentType.contains("png") || opts.outMimeType == "image/png" -> {
+                outMime = "image/png"
+                outExt = "png"
+                outBytes = bytes
+            }
+            else -> {
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: return "图片解码失败"
+                val buffer = java.io.ByteArrayOutputStream()
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, buffer)
+                bitmap.recycle()
+                outMime = "image/png"
+                outExt = "png"
+                outBytes = buffer.toByteArray()
+            }
+        }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val fileName = "nga_$stamp.png"
-        val buffer = java.io.ByteArrayOutputStream()
-        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, buffer)
-        val pngBytes = buffer.toByteArray()
-        bitmap.recycle()
+        val fileName = "nga_$stamp.$outExt"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.MIME_TYPE, outMime)
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/NGA Material")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return "保存失败：无法创建文件"
-            resolver.openOutputStream(uri)?.use { it.write(pngBytes) } ?: return "保存失败：无法写入"
+            resolver.openOutputStream(uri)?.use { it.write(outBytes) } ?: return "保存失败：无法写入"
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -188,7 +225,7 @@ private fun saveImageToGallery(context: android.content.Context, imageUrl: Strin
             val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "NGA Material")
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, fileName)
-            FileOutputStream(file).use { it.write(pngBytes) }
+            FileOutputStream(file).use { it.write(outBytes) }
             "已保存到 ${file.absolutePath}"
         }
     } catch (e: Exception) {

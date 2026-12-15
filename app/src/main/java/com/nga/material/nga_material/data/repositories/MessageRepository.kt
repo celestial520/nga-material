@@ -74,12 +74,15 @@ class MessageRepository(
             id = obj.strOrNull("id") ?: "$fallbackKind-$index-$fromUid-${obj.int("about_id")}",
             kind = obj.str("type").ifEmpty { fallbackKind },
             fromUid = fromUid,
-            fromName = obj.str("from_uname"),
+            fromName = com.nga.material.nga_material.core.nga.NameUtils.formatDisplayName(
+                com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml(obj.str("from_uname"))
+            ),
             time = obj["time"]?.asLongOrNull() ?: 0L,
             aboutId = obj.int("about_id"),
             aboutId2 = obj.int("about_id2"),
+            aboutId3 = obj.int("about_id3"),
             aboutId4 = obj.int("about_id4"),
-            text = obj.str("text"),
+            text = com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml(obj.str("text")),
         )
     }
 
@@ -105,17 +108,17 @@ class MessageRepository(
         val conversations = items.map { obj ->
             MessageConversation(
                 mid = obj.intOrNull("did") ?: obj.intOrNull("mid") ?: 0,
-                subject = obj.str("subject"),
+                subject = com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml(obj.str("subject")),
                 fromUid = obj.intOrNull("from_uid") ?: 0,
-                fromUsername = obj.str("from_username"),
+                fromUsername = com.nga.material.nga_material.core.nga.NameUtils.formatDisplayName(obj.str("from_username")),
                 postsNum = obj.intOrNull("posts_num") ?: 0,
                 lastModify = obj["last_modify"]?.asLongOrNull() ?: 0L,
-                lastFromUsername = obj.str("last_from_username"),
+                lastFromUsername = com.nga.material.nga_material.core.nga.NameUtils.formatDisplayName(obj.str("last_from_username")),
             )
         }
         return MessageListData(
             conversations = conversations,
-            currentPage = root.intOrNull("currentPage") ?: 1,
+            currentPage = root.intOrNull("currentPage") ?: page,
             nextPage = root.intOrNull("nextPage") ?: 0,
         )
     }
@@ -136,19 +139,23 @@ class MessageRepository(
         }
         val messages = items.map { obj ->
             val user = obj.obj("user")
-            val content = obj.str("content").replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            val content = com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml(
+                obj.str("content").replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            )
             MessageItem(
                 id = obj.intOrNull("id") ?: 0,
-                subject = obj.str("subject"),
+                subject = com.nga.material.nga_material.core.nga.NgaHtmlTopicParser.unescapeHtml(obj.str("subject")),
                 content = content,
                 addTime = obj["addTime"]?.asLongOrNull() ?: 0L,
                 fromUid = user?.intOrNull("uid") ?: obj.intOrNull("uid") ?: 0,
-                fromUsername = user?.str("username") ?: obj.str("username"),
+                fromUsername = com.nga.material.nga_material.core.nga.NameUtils.formatDisplayName(
+                    user?.str("username") ?: obj.str("username")
+                ),
             )
         }
         return MessageDetailData(
             messages = messages,
-            currentPage = root.intOrNull("currentPage") ?: 1,
+            currentPage = root.intOrNull("currentPage") ?: page,
             nextPage = root.intOrNull("nextPage") ?: 0,
         )
     }
@@ -179,8 +186,9 @@ class MessageRepository(
             charset = gbk,
             decodeCharset = gbk,
         )
-        val map = parseJsonObject(raw)
-        return map?.strOrNull("0")
+        val map = parseJsonObject(raw) ?: return null
+        val data = map.obj("data") ?: map
+        return data.strOrNull("0") ?: map.strOrNull("0")
     }
 
 }

@@ -136,8 +136,11 @@ fun AboutScreen(vm: AppViewModel, nav: NavController) {
                             "最新版本：${release.tagName}",
                             fontWeight = FontWeight.SemiBold,
                         )
+                        val sizeLabel = release.apkSize?.takeIf { it > 0L }?.let {
+                            " · 安装包大小 ${com.nga.material.nga_material.ui.components.formatBytes(it)}"
+                        }.orEmpty()
                         Text(
-                            "当前版本：v${BuildConfig.VERSION_NAME}",
+                            "当前版本：v${BuildConfig.VERSION_NAME}$sizeLabel",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

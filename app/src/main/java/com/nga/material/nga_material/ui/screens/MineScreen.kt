@@ -2,6 +2,7 @@ package com.nga.material.nga_material.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
@@ -87,7 +89,14 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                         Button(onClick = { nav.navigate(Routes.LOGIN) }) { Text("登录 NGA") }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            UserAvatar(uid = acc.uid, name = acc.username, avatarUrl = acc.avatarUrl, size = 48)
+                            Box(
+                                modifier = Modifier.clickable {
+                                    val av = acc.avatarUrl ?: "https://img4.nga.cn/ngabbs/nga_classic/avatar/${acc.uid}"
+                                    nav.openPhoto(av)
+                                },
+                            ) {
+                                UserAvatar(uid = acc.uid, name = acc.username, avatarUrl = acc.avatarUrl, size = 48, cornerRadius = 10)
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(acc.username.ifBlank { "UID ${acc.uid}" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -103,9 +112,15 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                 }
             }
 
+            val checkedInToday = acc != null &&
+                vm.settings.lastCheckInByUid[acc.uid] == java.time.LocalDate.now().toString()
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    MineEntry(Icons.Default.DateRange, "每日签到", "领取每日 NGA 签到奖励") { vm.checkInNow() }
+                    MineEntry(
+                        Icons.Default.DateRange,
+                        if (checkedInToday) "每日签到（今日已签 ✓）" else "每日签到",
+                        if (checkedInToday) "已完成今日 NGA 签到，点击可再次确认" else "领取每日 NGA 签到奖励",
+                    ) { vm.checkInNow() }
                     MineEntry(Icons.Default.Favorite, "收藏与历史", "收藏帖子、收藏夹、浏览历史与离线整帖") {
                         nav.navigate(Routes.FAVOURITES)
                     }
@@ -120,9 +135,12 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                         if (acc != null) nav.openProfile(acc.uid, acc.username) else nav.navigate(Routes.LOGIN)
                     }
                     MineEntry(Icons.Default.Person, "关注与用户备注", "查看/取消关注、编辑或删除用户备注") {
-                        nav.navigate(Routes.SETTINGS)
+                        nav.navigate(Routes.FOLLOWED_NOTES)
                     }
-                    MineEntry(Icons.Default.Settings, "设置", "主题配色、桌面图标、字号、黑名单与关注备注") {
+                    MineEntry(Icons.Default.Close, "黑名单管理", "屏蔽用户、关键词与定时屏蔽主题") {
+                        nav.navigate(Routes.BLOCKLIST)
+                    }
+                    MineEntry(Icons.Default.Settings, "设置", "主题配色、桌面图标、字号、网络与阅读方式") {
                         nav.navigate(Routes.SETTINGS)
                     }
                     MineEntry(Icons.Default.Email, "备份与恢复", "导出配置 JSON 或从备份一键恢复") {

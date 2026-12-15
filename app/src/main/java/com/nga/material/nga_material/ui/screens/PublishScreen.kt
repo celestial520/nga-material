@@ -111,10 +111,15 @@ fun PublishScreen(
     var collapseTitle by remember { mutableStateOf("") }
     var showColor by remember { mutableStateOf(false) }
     var colorName by remember { mutableStateOf("red") }
+    var pendingAttachments by remember { mutableStateOf("") }
     var pendingAttachmentCheck by remember { mutableStateOf("") }
+    var topicTags by remember { mutableStateOf<List<com.nga.material.nga_material.data.TopicTag>>(emptyList()) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(fid, isReply) {
         if (!isEditing) vm.pendingQuote = ""
+        if (!isReply && fid != 0) {
+            topicTags = runCatchingCancellable { vm.topicRepo.getTopicTagList(fid) }.getOrDefault(emptyList())
+        }
     }
 
     // 离开页面时清理编辑草稿，避免下次进入发帖页误入编辑模式。
@@ -160,11 +165,29 @@ fun PublishScreen(
                     }
                     out
                 }
-                val result = vm.topicRepo.uploadAttachment(fid, file)
-                if (result.check.isNotEmpty()) pendingAttachmentCheck = result.check
+                val action = when {
+                    isEditing -> "modify"
+                    isReply -> "reply"
+                    else -> "new"
+                }
+                val result = vm.topicRepo.uploadAttachment(
+                    fid = fid.takeIf { it != 0 },
+                    file = file,
+                    tid = tid.takeIf { it > 0 },
+                    action = action,
+                )
+                if (result.attachments.isNotEmpty()) {
+                    pendingAttachments = if (pendingAttachments.isEmpty()) result.attachments else "$pendingAttachments\t${result.attachments}"
+                }
+                if (result.check.isNotEmpty()) {
+                    pendingAttachmentCheck = if (pendingAttachmentCheck.isEmpty()) result.check else "$pendingAttachmentCheck\t${result.check}"
+                }
+                val imgPath = result.url.ifEmpty { result.attachUrl }
                 val snippet = when {
-                    result.url.isNotEmpty() -> "\n[img]${result.url}[/img]\n"
-                    result.attachUrl.isNotEmpty() -> "\n[img]${result.attachUrl}[/img]\n"
+                    imgPath.isNotEmpty() -> {
+                        val bbUrl = if (imgPath.startsWith("http") || imgPath.startsWith("./") || imgPath.startsWith("/")) imgPath else "./$imgPath"
+                        "\n[img]$bbUrl[/img]\n"
+                    }
                     result.raw.isNotBlank() -> "\n${result.raw}\n"
                     else -> ""
                 }
@@ -208,6 +231,8 @@ fun PublishScreen(
                         pid = editDraft.pid,
                         subject = subject,
                         content = finalContent,
+                        attachments = pendingAttachments,
+                        attachmentsCheck = pendingAttachmentCheck,
                     )
                     isReply -> vm.topicRepo.createReply(
                         tid = tid,
@@ -215,12 +240,16 @@ fun PublishScreen(
                         subject = subject,
                         content = finalContent,
                         isAnonymous = anonymous,
+                        attachments = pendingAttachments,
+                        attachmentsCheck = pendingAttachmentCheck,
                     )
                     else -> vm.topicRepo.createTopic(
                         fid = fid,
                         subject = subject,
                         content = finalContent,
                         isAnonymous = anonymous,
+                        attachments = pendingAttachments,
+                        attachmentsCheck = pendingAttachmentCheck,
                     )
                 }
             }.getOrNull()
@@ -294,6 +323,23 @@ fun PublishScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (topicTags.isNotEmpty() && !isReply) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (tag in topicTags) {
+                            androidx.compose.material3.FilterChip(
+                                selected = subject.contains(tag.content),
+                                onClick = {
+                                    val prefix = "[${tag.content.trim('[', ']')}] "
+                                    if (!subject.startsWith(prefix)) subject = prefix + subject
+                                },
+                                label = { Text(tag.content, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("匿名发布", fontSize = 13.sp)

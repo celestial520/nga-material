@@ -68,12 +68,31 @@ class ForumRepository(
         return categories
     }
 
+    suspend fun searchForumByName(keyword: String): List<Forum> {
+        val encoded = runCatching { java.net.URLEncoder.encode(keyword.trim(), client.gbk.name()) }.getOrDefault("")
+        if (encoded.isEmpty()) return emptyList()
+        val raw = runCatching { client.getText("forum.php?__output=8&key=$encoded", gbk = true) }.getOrDefault("")
+        val root = parseJsonObject(raw) ?: return emptyList()
+        val data = root.obj("data") ?: root
+        val list = ArrayList<Forum>()
+        for (v in data.values) {
+            val obj = v as? JsonObject ?: continue
+            val stid = obj.intOrNull("stid")?.takeIf { it != 0 }
+            val fid = stid ?: obj.intOrNull("fid") ?: continue
+            val name = unescapeHtml(obj.str("name"))
+            if (name.isNotEmpty()) list.add(Forum(fid, name, if (stid != null) 1 else 0))
+        }
+        return list.distinctBy { it.key }
+    }
+
     suspend fun searchForums(keyword: String): List<Forum> {
-        val q = keyword.trim().lowercase()
+        val trimmed = keyword.trim()
+        val q = trimmed.lowercase()
         if (q.isEmpty()) return allForums()
-        val source = allForums()
-        val filtered = source.filter { it.name.lowercase().contains(q) || it.fid.toString() == q }
-        if (filtered.isNotEmpty()) return filtered
+        val localMatches = allForums().filter { it.name.lowercase().contains(q) || it.fid.toString() == q }
+        val remoteMatches = searchForumByName(trimmed)
+        val combined = (remoteMatches + localMatches).distinctBy { it.key }
+        if (combined.isNotEmpty()) return combined
         val intFid = q.toIntOrNull()
         if (intFid != null) return listOf(Forum(intFid, "版块 $intFid"))
         return emptyList()

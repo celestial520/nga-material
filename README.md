@@ -79,6 +79,18 @@ keyPassword=你的密钥密码
 
 ## 更新日志
 
+### v2.0.5
+- **修复图片不显示与动图/防盗链加载**：新增 `NgaApplication` 全局 `ImageLoaderFactory`（统一注入 NGA `Referer` 与官方 `UA`、`coil-gif` 动图解码、25% 内存缓存与 150MB 磁盘缓存，`respectCacheHeaders(false)`）；`NgaContent` 图片改用 `Size.ORIGINAL` + 精确 `aspectRatio` 修复懒加载列表图片高度坍缩为 0 的问题，点击失败占位可正常重试；统一 `NgaDomains.normalizeImageUrl` 改写旧域名与 `./mon_` / `mon_` 相对路径；大图预览保存相册自动识别 GIF / WebP / PNG / JPG 格式并保留原格式。
+- **1:1 补齐 v1.1.22 解析与交互引擎**：
+  - 新增 `DiceRoller` 与 `NgaCrypt`（RC4），完整复刻 `BbCodeParser` 全套标签：`[lessernuke]`/`2`/`3`、`[randomblock]`、`[crypt]`、`[dict]`、`[dice]` 确定性结果、`[table]`/`[tr]`/`[td]`（表头/无边框/跨行列）、`[list]`/`[*]`、`[album]`、`[headline]`/`[hltxt]`、`[noimg]`、`[align]`/`[l]`/`[r]` 内嵌图片、嵌套标签括号平衡、`[pid]`/`[tid]`/`[fid]`/`[stid]`/`[uid]`/`[@]`/`[attach]`/`[flash]`/`[media]` 可点击链接、`#anony_` 引用解码及行首尾空行安全裁剪。
+  - 修复 `NgaHtmlTopicParser` 贴条作者昵称/头像查找与 `__GROUPS` / 用户详细信息解析，同步修正 `Topic.topicMisc` Base64 解码字体颜色及锁帖/附件/合集掩码（`1024`/`8192`/`32768`）。
+  - 帖子详情与递进树共享 Re:Source 扁平分割线卡片 `ReplyFloorCard`（38dp 圆角矩形头像、用户元信息、不重复附件区、贴条迷你头像堆叠）；支持多页无缝加载与顶部页码胶囊、引用 3 行自动折叠、跨页 `pid` 跳楼弹窗、右下角 morphing 返回 FAB，以及 `TopicDetail` / `ThreadTree` 单页 `popUpTo` 切换。
+- **全代码库审计与核心 Bug 修复**：
+  - **更新与安装包大小显示**：`UpdateRepository` 与 `AppViewModel` 补齐在 `Content-Length` 缺失时回退显示 GitHub Release APK 字节大小；下载弹窗与「关于」页展示文件大小，安装前引导授予未知来源安装权限。
+  - **收藏夹 / 上传 / 私信 / 签到接口修正**：修复 `renameFavoriteFolder` / `deleteFavoriteFolder` 请求参数键为 `"folder"`、补齐 `addTopicToFolder` / `removeTopicFromFolder` / `getTopicTagList`、修复发帖上传附件 `attachments` / `attachmentsCheck` 传参与发布成功正则、修正 `recommendReply` 与 `sendMessage` `data` JSON 解包及通知时间戳毫秒换算、修正签到成功判定。
+  - **页面与交互修复**：恢复「版块」双 Tab（我的收藏下拉云同步 + 全部版块）、修复 `ForumGridCard` 编辑态按钮遮挡、接入远程 `searchForumByName` 搜索；补齐 `FollowedAndNotesScreen`（关注与备注管理）与 `BlocklistScreen`（用户/关键词/主题屏蔽管理）；修复私信会话历史分页、用户主页用户名查询与签名富文本渲染、搜索请求代号防竞态串页。
+- **保持原包名、固定签名与动画**：严格保留 `com.nga.material.nga_material`、Release 签名配置及 `DefaultTransitions` 转场动效。
+
 ### v2.0.4
 - **1:1 对标 v1.1.22 帖子详情主通道**：新增 Jsoup 1.18.3，按 v1.1.22 `nga_html_topic_parser.dart` 全量复刻 `NgaHtmlTopicParser`（主楼/回帖/用户信息/贴条/热评/附件/投票/页码的 DOM 级解析）；`TopicRepository` 恢复 `APP_SIGNED_HTML → DESKTOP_HTML → VERBOSE_JSON → GUEST_NO_COOKIE` 四级策略链，`getTopicDetail` 与 `getTopicByPid` 走同一链，Web JSON 仅作兜底。移植 `code_utils.dart` 的脏 JSON 清洗（控制字符、无引号键、尾逗号、括号平衡提取）。
 - **图片与解析 Bug 修复**：图片 URL 规范化对标 v1.1.22（老域名改写 + 相对路径补全），图片/头像请求统一加官方 UA 与 Referer 绕开防盗链，加载失败可点击重试；修复云端收藏嵌套 `data.0` 对象解析、用户信息顶层 `data["0"]` 解包与头像 Referer、搜索页首次空搜索/底栏遮挡、递进树模式持久化与替换导航、回复引用横幅排版、应用内更新下载进度/速度弹窗。

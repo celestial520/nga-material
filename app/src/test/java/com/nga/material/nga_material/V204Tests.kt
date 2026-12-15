@@ -20,7 +20,7 @@ class V204Tests {
     @Test
     fun normalizeImageUrl_relativeMonPath_resolvesToAttachmentsCdn() {
         assertEquals(
-            "https://img.nga.178.com/attachments/mon_202612/15/a.jpg",
+            "https://img.nga.cn/attachments/mon_202612/15/a.jpg",
             normalizeImageUrl("./mon_202612/15/a.jpg"),
         )
     }
@@ -28,7 +28,7 @@ class V204Tests {
     @Test
     fun normalizeImageUrl_absoluteAttachmentsPath_usesAttachmentsCdn() {
         assertEquals(
-            "https://img.nga.178.com/attachments/mon_202612/15/b.png",
+            "https://img.nga.cn/attachments/mon_202612/15/b.png",
             normalizeImageUrl("/attachments/mon_202612/15/b.png"),
         )
     }
@@ -36,7 +36,7 @@ class V204Tests {
     @Test
     fun normalizeImageUrl_protocolRelative_becomesHttps() {
         assertEquals(
-            "https://img.nga.178.com/attachments/mon_x/c.gif",
+            "https://img.nga.cn/attachments/mon_x/c.gif",
             normalizeImageUrl("//img.nga.178.com/attachments/mon_x/c.gif"),
         )
     }
@@ -44,7 +44,7 @@ class V204Tests {
     @Test
     fun normalizeImageUrl_oldDomain_isRewritten() {
         assertEquals(
-            "http://img.nga.178.com/attachments/mon_x/d.jpg",
+            "https://img.nga.cn/attachments/mon_x/d.jpg",
             normalizeImageUrl("http://img.ngacn.cc/attachments/mon_x/d.jpg"),
         )
     }

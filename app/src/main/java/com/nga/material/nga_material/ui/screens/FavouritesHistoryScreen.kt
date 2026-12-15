@@ -77,31 +77,34 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
     var favError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var showFolderManage by remember { mutableStateOf(false) }
+    var longPressTopic by remember { mutableStateOf<Topic?>(null) }
 
     val uid = vm.defaultAccount?.uid
 
-    // 单独拉取收藏夹列表：仅当未选中或所选收藏夹已不存在时才更新 selectedFolderId（自身 key）。
+    // 单独拉取收藏夹列表
     LaunchedEffect(uid, refreshTick) {
         if (tab == 0 && uid != null) {
             runCatchingCancellable { vm.topicRepo.getFavoriteFolders(uid) }
                 .onSuccess { list ->
                     folders = list
-                    if (selectedFolderId == null || list.none { it.id == selectedFolderId }) {
-                        selectedFolderId = list.firstOrNull { it.isDefault }?.id
-                            ?: list.firstOrNull()?.id ?: "0"
+                    val sel = selectedFolderId
+                    if (sel != null && sel.isNotEmpty() && list.none { it.id == sel }) {
+                        selectedFolderId = null
                     }
                 }
                 .onFailure { favError = it.message ?: "加载收藏夹失败" }
         }
     }
 
-    // 收藏帖子首屏：绝不在本 Effect 内修改自身 key（tab/selectedFolderId/refreshTick/uid）。
+    // 收藏帖子首屏（selectedFolderId == null 表示「全部」，"" 表示默认收藏夹）
     LaunchedEffect(tab, selectedFolderId, refreshTick, uid) {
         if (tab == 0 && uid != null) {
-            val fid = selectedFolderId ?: return@LaunchedEffect
             loadingFav = true
             favError = null
-            runCatchingCancellable { vm.topicRepo.getFavouriteTopicList(1, fid) }
+            runCatchingCancellable {
+                val qFolder = selectedFolderId?.takeIf { it.isNotEmpty() }
+                vm.topicRepo.getFavouriteTopicList(1, qFolder)
+            }
                 .onSuccess {
                     favouriteTopics = it.topics.distinctBy { t -> t.tid }
                     favPage = 1
@@ -112,10 +115,9 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
         }
     }
 
-    // 收藏帖子分页加载更多。
+    // 收藏帖子分页加载更多
     LaunchedEffect(tab, selectedFolderId, uid) {
         if (tab != 0 || uid == null) return@LaunchedEffect
-        val fid = selectedFolderId ?: return@LaunchedEffect
         snapshotFlow {
             val last = favListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             last to favouriteTopics.size
@@ -123,7 +125,8 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
             if (count > 0 && last >= count - 3 && favPage < favMaxPage && !loadingMoreFav && !loadingFav) {
                 loadingMoreFav = true
                 val nextPage = favPage + 1
-                runCatchingCancellable { vm.topicRepo.getFavouriteTopicList(nextPage, fid) }
+                val qFolder = selectedFolderId?.takeIf { it.isNotEmpty() }
+                runCatchingCancellable { vm.topicRepo.getFavouriteTopicList(nextPage, qFolder) }
                     .onSuccess {
                         favouriteTopics = (favouriteTopics + it.topics).distinctBy { t -> t.tid }
                         favPage = nextPage
@@ -169,6 +172,9 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
                     if (uid == null) {
                         EmptyView("登录后可查看云端收藏与收藏夹")
                     } else {
+                        val readTids = remember(vm.history) { vm.history.map { it.tid }.toSet() }
+                        val defaultFolder = folders.firstOrNull { it.isDefault }
+                        val customFolders = folders.filterNot { it.isDefault }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -177,7 +183,17 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            for (folder in folders) {
+                            FolderChip(
+                                text = "全部",
+                                selected = selectedFolderId == null,
+                                onClick = { selectedFolderId = null },
+                            )
+                            FolderChip(
+                                text = defaultFolder?.let { "默认（${it.length}）" } ?: "默认",
+                                selected = selectedFolderId == (defaultFolder?.id ?: ""),
+                                onClick = { selectedFolderId = defaultFolder?.id ?: "" },
+                            )
+                            for (folder in customFolders) {
                                 FolderChip(
                                     text = "${folder.name}（${folder.length}）",
                                     selected = selectedFolderId == folder.id,
@@ -207,23 +223,24 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
                                             TopicRow(
                                                 topic = topic,
                                                 listFontScale = vm.settings.listFontScale,
+                                                readTids = readTids,
+                                                userNotes = vm.settings.userNotes,
+                                                showForumName = true,
                                                 onClick = {
                                                     vm.recordHistory(tid, topic.fid, topic.subject, topic.author)
                                                     nav.openTopicAuto(tid, topic.fid, topic.authorId, vm.settings.threadReadMode)
                                                 },
-                                                onLongClick = {
-                                                    scope.launch {
-                                                        runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
-                                                        vm.emit("已取消收藏")
-                                                        refreshTick++
-                                                    }
-                                                },
+                                                onLongClick = { longPressTopic = topic },
                                             )
                                         }
                                         IconButton(onClick = {
                                             scope.launch {
-                                                runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
-                                                vm.emit("已取消收藏")
+                                                val fid = selectedFolderId?.takeIf { it.isNotEmpty() }
+                                                runCatchingCancellable {
+                                                    if (fid != null) vm.topicRepo.removeTopicFromFolder(tid, fid)
+                                                    else vm.topicRepo.removeFavoriteTopic(tid)
+                                                }
+                                                vm.emit("已从收藏移除")
                                                 refreshTick++
                                             }
                                         }) {
@@ -354,6 +371,21 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
             uid = uid,
             onDismiss = { showFolderManage = false },
             onChanged = { refreshTick++ },
+        )
+    }
+
+    longPressTopic?.let { t ->
+        com.nga.material.nga_material.ui.components.TopicLongPressDialog(
+            vm = vm,
+            topic = t,
+            onDismiss = { longPressTopic = null },
+            onOpenTopic = {
+                longPressTopic = null
+                t.tid?.let { id ->
+                    vm.recordHistory(id, t.fid, t.subject, t.author)
+                    nav.openTopicAuto(id, t.fid, t.authorId, vm.settings.threadReadMode)
+                }
+            },
         )
     }
 }

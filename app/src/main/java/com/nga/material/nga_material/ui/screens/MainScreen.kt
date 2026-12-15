@@ -173,6 +173,8 @@ private fun MainScreen(vm: AppViewModel) {
 
             composable(Routes.LOGIN) { LoginScreen(vm, nav) }
             composable(Routes.SETTINGS) { SettingsScreen(vm, nav) }
+            composable(Routes.FOLLOWED_NOTES) { FollowedAndNotesScreen(vm, nav) }
+            composable(Routes.BLOCKLIST) { BlocklistScreen(vm, nav) }
             composable(Routes.ABOUT) { AboutScreen(vm, nav) }
             composable(Routes.BACKUP) { BackupRestoreScreen(vm, nav) }
             composable(Routes.FAVOURITES) { FavouritesHistoryScreen(vm, nav) }
@@ -195,9 +197,17 @@ private fun MainScreen(vm: AppViewModel) {
 
             composable(
                 route = Routes.SHARE_CARD,
-                arguments = listOf(navArgument("tid") { type = NavType.IntType }),
+                arguments = listOf(
+                    navArgument("tid") { type = NavType.IntType },
+                    navArgument("floorPid") { type = NavType.IntType; defaultValue = 0 },
+                ),
             ) { entry ->
-                ShareCardScreen(vm, nav, entry.arguments?.getInt("tid") ?: 0)
+                ShareCardScreen(
+                    vm = vm,
+                    nav = nav,
+                    tid = entry.arguments?.getInt("tid") ?: 0,
+                    floorPid = entry.arguments?.getInt("floorPid") ?: 0,
+                )
             }
 
             composable(

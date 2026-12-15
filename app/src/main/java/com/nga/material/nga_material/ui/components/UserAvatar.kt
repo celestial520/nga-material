@@ -31,16 +31,18 @@ fun UserAvatar(
     avatarUrl: String?,
     size: Int,
     modifier: Modifier = Modifier,
+    cornerRadius: Int? = null,
 ) {
     val palette = listOf(
         Color(0xFF8D6E63), Color(0xFF5C6BC0), Color(0xFF26A69A),
         Color(0xFFEF6C00), Color(0xFFAB47BC), Color(0xFF43A047),
     )
     val idx = (uid.hashCode() and 0x7fffffff) % palette.size
+    val shape = if (cornerRadius != null) androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius.dp) else CircleShape
     Box(
         modifier = modifier
             .size(size.dp)
-            .clip(CircleShape)
+            .clip(shape)
             .background(palette[idx]),
         contentAlignment = Alignment.Center,
     ) {
@@ -52,9 +54,13 @@ fun UserAvatar(
         )
         if (!avatarUrl.isNullOrBlank()) {
             val context = LocalContext.current
-            val request = remember(avatarUrl) {
+            val normalized = remember(avatarUrl) {
+                com.nga.material.nga_material.core.nga.NgaDomains.parseAvatarUrl(avatarUrl)
+                    ?: normalizeImageUrl(avatarUrl)
+            }
+            val request = remember(normalized) {
                 ImageRequest.Builder(context)
-                    .data(normalizeImageUrl(avatarUrl))
+                    .data(normalized)
                     .addHeader("Referer", NgaHttpClient.IMAGE_REFERER)
                     .addHeader("User-Agent", NgaHttpClient.USER_AGENT)
                     .crossfade(true)
@@ -64,7 +70,7 @@ fun UserAvatar(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize().clip(CircleShape),
+                modifier = Modifier.matchParentSize().clip(shape),
             )
         }
     }
