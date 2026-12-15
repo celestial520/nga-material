@@ -1,4 +1,4 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
@@ -47,12 +47,19 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
 
   /// 被折叠屏蔽、但用户临时点开查看的帖子。
   final Set<int> _expandedBlocked = {};
+  Animation<double>? _routeAnimation;
 
   @override
   void initState() {
     super.initState();
     _load(refresh: true);
     _scrollCtrl.addListener(_onScroll);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeAnimation = ModalRoute.of(context)?.animation;
   }
 
   @override
@@ -123,6 +130,10 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
             type: widget.type,
           );
       if (!mounted) return;
+      if (refresh) {
+        await waitForRouteTransition(_routeAnimation);
+        if (!mounted) return;
+      }
       setState(() {
         if (refresh) {
           _topics

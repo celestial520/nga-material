@@ -75,6 +75,11 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.7
+- **全站统一轻量旗舰视差转场（120Hz 零掉帧重构）**：新增不透明 `ParallaxPageRoute` 统一替换 `SourceContainerPageRoute` 与 `SpringOptionPageRoute`，放弃厚重的来源卡片裁切展开、边缘手势浮层与透明路由多页叠绘，彻底消除返回原位置时动画残留约 1 秒及滑入卡顿问题。
+- **修复转场中途毁树重建与离屏渲染开销**：`ParallaxDepthPageTransitionsBuilder` 与 `SpringPopupMenu` 全程保持恒定 Widget 树拓扑并外置常驻 `RepaintBoundary` 复用 GPU 纹理缓存，彻底消除跨越动画阈值时的整页销毁重建；用零模糊自定义左边缘渐变 RenderObject 替代高斯 `BoxShadow` 与全屏 `ClipRRect`，彻底消除 `saveLayer`。
+- **首页底栏、弹窗与入场重负载优化**：`HomeShell` 底栏切换取消 4 路全屏 `AnimatedOpacity` 离屏合成，改用单控制器轻量缩放；`TopicDetailPage`、`ForumDetailPage` 与 `ThreadTreePage` 首屏数据就绪后自动等待入场滑动完成再一次性提交大树渲染及历史已读刷新，并补齐递进树滚动缓存（`1200px`）。
+
 ### v2.0.6
 - **恢复重构前 Flutter 原版（基于 `v1.1.22`）**：回退 v2.0.x Kotlin + Compose 重构，完整恢复 `v1.1.22` 原版 Flutter + Material Design 3 客户端全部代码、界面、解析引擎与 `PhysicsSpringCurve` 弹簧动效。
 - **版本号升级为 `v2.0.6`（`versionCode = 33`）**：沿用原包名 `com.nga.material.nga_material` 与云端固定 Release 签名密钥，支持从 `v1.1.9`～`v2.0.5` 直接通过应用内更新或 APK 覆盖升级回原版，无需卸载。

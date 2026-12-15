@@ -89,6 +89,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int? _highlightedPid;
   Timer? _highlightTimer;
   Timer? _centerPidThrottle;
+  Animation<double>? _routeAnimation;
 
   @override
   void initState() {
@@ -107,6 +108,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _loadPage(1, highlightPid: pid);
       }
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeAnimation = ModalRoute.of(context)?.animation;
   }
 
   @override
@@ -279,6 +286,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         page,
         authorId: _onlyAuthorId,
       );
+      if (!mounted || gen != _loadGeneration) return;
+      await waitForRouteTransition(_routeAnimation);
       if (!mounted || gen != _loadGeneration) return;
       _replyKeys.clear();
       _pagesData

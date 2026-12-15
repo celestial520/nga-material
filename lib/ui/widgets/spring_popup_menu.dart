@@ -82,10 +82,10 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
   final List<SpringPopupMenuItem<T>> items;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 400);
+  Duration get transitionDuration => const Duration(milliseconds: 280);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 200);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
 
   @override
   bool get barrierDismissible => true;
@@ -96,15 +96,75 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
   @override
   String? get barrierLabel => '关闭菜单';
 
+  _MenuLayout _computeLayout(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final screen = media.size;
+    final padding = media.padding;
+    final anchor =
+        anchorRect ??
+        Rect.fromLTWH(
+          screen.width - padding.right - 48,
+          padding.top + 4,
+          48,
+          48,
+        );
+
+    final alignRight = anchor.center.dx >= screen.width / 2;
+    final leftLimit = padding.left + 12.0;
+    final rightLimit = padding.right + 12.0;
+
+    final spaceBelow = screen.height - anchor.bottom - padding.bottom;
+    final spaceAbove = anchor.top - padding.top;
+    final openBelow = spaceBelow >= 260 || spaceBelow >= spaceAbove;
+    final anchorAlignment = openBelow
+        ? (alignRight ? Alignment.topRight : Alignment.topLeft)
+        : (alignRight ? Alignment.bottomRight : Alignment.bottomLeft);
+
+    final double horizontalInset;
+    if (alignRight) {
+      final maxInset = screen.width - leftLimit - 120.0;
+      final lower = rightLimit;
+      final upper = maxInset < lower ? lower : maxInset;
+      horizontalInset = (screen.width - anchor.right).clamp(lower, upper);
+    } else {
+      final maxInset = screen.width - rightLimit - 120.0;
+      final lower = leftLimit;
+      final upper = maxInset < lower ? lower : maxInset;
+      horizontalInset = anchor.left.clamp(lower, upper);
+    }
+
+    final availableHeight = openBelow ? spaceBelow - 4.0 : spaceAbove - 4.0;
+    final maxMenuHeight = availableHeight < 120.0 ? 120.0 : availableHeight;
+    final verticalOffset = openBelow
+        ? anchor.bottom + 4.0
+        : screen.height - anchor.top + 4.0;
+
+    return _MenuLayout(
+      anchorAlignment: anchorAlignment,
+      openBelow: openBelow,
+      alignRight: alignRight,
+      horizontalInset: horizontalInset,
+      verticalOffset: verticalOffset,
+      maxMenuHeight: maxMenuHeight,
+    );
+  }
+
   @override
   Widget buildPage(
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    // 菜单卡片只构建一次，动画期间仅做 GPU 缩放与淡入，零重建掉帧。
+    final layout = _computeLayout(context);
+    // 菜单卡片与滚动容器仅构建一次并放入 RepaintBoundary，避免动画中每帧重建并裁掉过冲缩放。
     return RepaintBoundary(
-      child: _buildMenuCard(context, minWidth: 168, maxWidth: 236),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: layout.maxMenuHeight),
+        child: SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          child: _buildMenuCard(context, minWidth: 168, maxWidth: 236),
+        ),
+      ),
     );
   }
 
@@ -196,45 +256,7 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final media = MediaQuery.of(context);
-    final screen = media.size;
-    final padding = media.padding;
-    final anchor =
-        anchorRect ??
-        Rect.fromLTWH(
-          screen.width - padding.right - 48,
-          padding.top + 4,
-          48,
-          48,
-        );
-
-    final alignRight = anchor.center.dx >= screen.width / 2;
-    final leftLimit = padding.left + 12.0;
-    final rightLimit = padding.right + 12.0;
-
-    final spaceBelow = screen.height - anchor.bottom - padding.bottom;
-    final spaceAbove = anchor.top - padding.top;
-    final openBelow = spaceBelow >= 260 || spaceBelow >= spaceAbove;
-    final anchorAlignment = openBelow
-        ? (alignRight ? Alignment.topRight : Alignment.topLeft)
-        : (alignRight ? Alignment.bottomRight : Alignment.bottomLeft);
-
-    final double horizontalInset;
-    if (alignRight) {
-      final maxInset = screen.width - leftLimit - 120.0;
-      final lower = rightLimit;
-      final upper = maxInset < lower ? lower : maxInset;
-      horizontalInset = (screen.width - anchor.right).clamp(lower, upper);
-    } else {
-      final maxInset = screen.width - rightLimit - 120.0;
-      final lower = leftLimit;
-      final upper = maxInset < lower ? lower : maxInset;
-      horizontalInset = anchor.left.clamp(lower, upper);
-    }
-
-    final availableHeight = openBelow ? spaceBelow - 4.0 : spaceAbove - 4.0;
-    final maxMenuHeight = availableHeight < 120.0 ? 120.0 : availableHeight;
-
+    final layout = _computeLayout(context);
     return AnimatedBuilder(
       animation: animation,
       child: child,
@@ -243,50 +265,41 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
         final isReverse = animation.status == AnimationStatus.reverse;
         final double t;
         final double scale;
+        final double opacity;
         if (isReverse) {
-          t = Curves.easeInCubic.transform(raw);
-          scale = (0.82 + 0.18 * t).clamp(0.80, 1.0);
+          t = Curves.easeOutCubic.transform(raw);
+          scale = (0.86 + 0.14 * t).clamp(0.84, 1.0);
+          opacity = t.clamp(0.0, 1.0);
         } else {
           t = kPopupMenuSpring.transform(raw);
-          scale = (0.68 + 0.32 * t).clamp(0.65, 1.12);
+          scale = (0.72 + 0.28 * t).clamp(0.68, 1.10);
+          opacity = (raw / 0.30).clamp(0.0, 1.0);
         }
 
-        Widget menu = builtChild!;
-        if (raw < 0.35) {
-          menu = FadeTransition(
-            opacity: AlwaysStoppedAnimation<double>(
-              (raw / 0.35).clamp(0.0, 1.0),
-            ),
-            child: menu,
-          );
-        }
-        menu = Transform.scale(
+        final menu = Transform.scale(
           scale: scale,
-          alignment: anchorAlignment,
-          child: menu,
-        );
-        menu = ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxMenuHeight),
-          child: SingleChildScrollView(
-            physics: const ClampingScrollPhysics(),
-            child: menu,
+          alignment: layout.anchorAlignment,
+          child: FadeTransition(
+            opacity: AlwaysStoppedAnimation<double>(opacity),
+            child: builtChild!,
           ),
         );
+
         return Stack(
           fit: StackFit.expand,
           children: [
-            if (openBelow)
+            if (layout.openBelow)
               Positioned(
-                top: anchor.bottom + 4.0,
-                right: alignRight ? horizontalInset : null,
-                left: alignRight ? null : horizontalInset,
+                top: layout.verticalOffset,
+                right: layout.alignRight ? layout.horizontalInset : null,
+                left: layout.alignRight ? null : layout.horizontalInset,
                 child: menu,
               )
             else
               Positioned(
-                bottom: screen.height - anchor.top + 4.0,
-                right: alignRight ? horizontalInset : null,
-                left: alignRight ? null : horizontalInset,
+                bottom: layout.verticalOffset,
+                right: layout.alignRight ? layout.horizontalInset : null,
+                left: layout.alignRight ? null : layout.horizontalInset,
                 child: menu,
               ),
           ],
@@ -294,4 +307,22 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
       },
     );
   }
+}
+
+class _MenuLayout {
+  const _MenuLayout({
+    required this.anchorAlignment,
+    required this.openBelow,
+    required this.alignRight,
+    required this.horizontalInset,
+    required this.verticalOffset,
+    required this.maxMenuHeight,
+  });
+
+  final Alignment anchorAlignment;
+  final bool openBelow;
+  final bool alignRight;
+  final double horizontalInset;
+  final double verticalOffset;
+  final double maxMenuHeight;
 }

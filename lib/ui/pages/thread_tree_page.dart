@@ -60,11 +60,18 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
   int? _highlightPid;
   Timer? _highlightTimer;
   Map<int, String> _quoteCache = const {};
+  Animation<double>? _routeAnimation;
 
   @override
   void initState() {
     super.initState();
     _loadAll();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeAnimation = ModalRoute.of(context)?.animation;
   }
 
   @override
@@ -92,6 +99,8 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
     final repo = ref.read(topicRepositoryProvider);
     try {
       final first = await repo.getTopicDetail(widget.tid, 1);
+      if (_canceled || !mounted) return;
+      await waitForRouteTransition(_routeAnimation);
       if (_canceled || !mounted) return;
       final pages = <TopicDetailData>[first];
       final total = first.maxPage.clamp(1, 200);
@@ -296,10 +305,12 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
               onRefresh: () async => _loadAll(),
               child: ListView.builder(
                 controller: _scrollCtrl,
+                scrollCacheExtent: ScrollCacheExtent.pixels(1200),
                 padding: const EdgeInsets.only(bottom: 80),
                 itemCount: _entries.length,
-                itemBuilder: (context, index) =>
-                    _buildEntry(context, _entries[index], scheme),
+                itemBuilder: (context, index) => RepaintBoundary(
+                  child: _buildEntry(context, _entries[index], scheme),
+                ),
               ),
             ),
         ],

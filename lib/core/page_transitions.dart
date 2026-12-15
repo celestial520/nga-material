@@ -1,8 +1,11 @@
-import 'dart:ui' show lerpDouble;
+import 'dart:async' show Completer;
+import 'dart:ui' as ui show Gradient, lerpDouble;
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
 import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:material_ui/material_ui.dart';
-
 
 /// 基于 [SpringSimulation] 的真实物理弹簧曲线。
 class PhysicsSpringCurve extends Curve {
@@ -15,11 +18,7 @@ class PhysicsSpringCurve extends Curve {
        stiffness = stiffness,
        damping = damping,
        _sim = SpringSimulation(
-         SpringDescription(
-           mass: mass,
-           stiffness: stiffness,
-           damping: damping,
-         ),
+         SpringDescription(mass: mass, stiffness: stiffness, damping: damping),
          0.0,
          1.0,
          0.0,
@@ -39,7 +38,7 @@ class PhysicsSpringCurve extends Curve {
   }
 }
 
-/// 流畅顺滑、极轻微有机落位，用于「从哪来，回哪去」容器展开与收回。
+/// 流畅顺滑、极轻微有机落位（保留导出以兼容既有引用）。
 final Curve kFluidContainerSpring = PhysicsSpringCurve(
   mass: 1.0,
   stiffness: 260.0,
@@ -47,7 +46,7 @@ final Curve kFluidContainerSpring = PhysicsSpringCurve(
   durationSeconds: 0.48,
 );
 
-/// 优雅 Q 弹，用于设置 / 关于 / 个人页等选项页。
+/// 优雅 Q 弹（保留导出以兼容既有引用）。
 final Curve kOptionPageSpring = PhysicsSpringCurve(
   mass: 1.0,
   stiffness: 300.0,
@@ -55,13 +54,38 @@ final Curve kOptionPageSpring = PhysicsSpringCurve(
   durationSeconds: 0.44,
 );
 
-/// 清脆明显的 iOS Q 弹回弹，用于三个点与头像悬浮菜单。
+/// 清脆干脆的悬浮菜单弹簧曲线，无长拖尾。
 final Curve kPopupMenuSpring = PhysicsSpringCurve(
   mass: 1.0,
-  stiffness: 380.0,
-  damping: 19.5,
-  durationSeconds: 0.40,
+  stiffness: 420.0,
+  damping: 24.0,
+  durationSeconds: 0.28,
 );
+
+/// 等待路由入场 / 退场转场动画结束，避免页面刚滑入一半时触发大树重建掉帧。
+Future<void> waitForRouteTransition(Animation<double>? animation) {
+  if (animation == null ||
+      animation is AlwaysStoppedAnimation ||
+      animation.status == AnimationStatus.completed ||
+      animation.status == AnimationStatus.dismissed ||
+      (animation.status == AnimationStatus.forward &&
+          animation.value >= 1.0) ||
+      (animation.status == AnimationStatus.reverse &&
+          animation.value <= 0.0)) {
+    return Future<void>.value();
+  }
+  final completer = Completer<void>();
+  void listener(AnimationStatus status) {
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      animation.removeStatusListener(listener);
+      if (!completer.isCompleted) completer.complete();
+    }
+  }
+
+  animation.addStatusListener(listener);
+  return completer.future;
+}
 
 /// 视差景深转场每一帧的纯数值快照，便于精确单测校验。
 class ParallaxTransitionMetrics {
@@ -111,11 +135,92 @@ ParallaxTransitionMetrics computeParallaxMetrics({
   );
 }
 
-/// 旗舰视差景深推入转场：入场页全幅滑入 + 柔光左投影，
-/// 底层旧页左移视差 + 微缩 + 圆角 + 淡暗幕。
+class _ParallaxOverlay extends SingleChildRenderObjectWidget {
+  const _ParallaxOverlay({
+    required this.scrimAlpha,
+    required this.leftShadowAlpha,
+    required super.child,
+  });
+
+  final double scrimAlpha;
+  final double leftShadowAlpha;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderParallaxOverlay(
+      scrimAlpha: scrimAlpha,
+      leftShadowAlpha: leftShadowAlpha,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderParallaxOverlay renderObject,
+  ) {
+    renderObject
+      ..scrimAlpha = scrimAlpha
+      ..leftShadowAlpha = leftShadowAlpha;
+  }
+}
+
+class _RenderParallaxOverlay extends RenderProxyBox {
+  _RenderParallaxOverlay({
+    required double scrimAlpha,
+    required double leftShadowAlpha,
+  }) {
+    _scrimAlpha = scrimAlpha;
+    _leftShadowAlpha = leftShadowAlpha;
+  }
+
+  late double _scrimAlpha;
+  double get scrimAlpha => _scrimAlpha;
+  set scrimAlpha(double value) {
+    if (_scrimAlpha == value) return;
+    _scrimAlpha = value;
+    markNeedsPaint();
+  }
+
+  late double _leftShadowAlpha;
+  double get leftShadowAlpha => _leftShadowAlpha;
+  set leftShadowAlpha(double value) {
+    if (_leftShadowAlpha == value) return;
+    _leftShadowAlpha = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child != null) {
+      context.paintChild(child!, offset);
+    }
+    if (_scrimAlpha > 0.001) {
+      context.canvas.drawRect(
+        offset & size,
+        Paint()..color = Colors.black.withValues(alpha: _scrimAlpha.clamp(0.0, 1.0)),
+      );
+    }
+    if (_leftShadowAlpha > 0.001) {
+      final rect = Rect.fromLTWH(offset.dx - 16.0, offset.dy, 16.0, size.height);
+      final paint = Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(rect.left, rect.top),
+          Offset(rect.right, rect.top),
+          [
+            const Color(0x00000000),
+            Colors.black.withValues(alpha: _leftShadowAlpha.clamp(0.0, 1.0)),
+          ],
+        );
+      context.canvas.drawRect(rect, paint);
+    }
+  }
+}
+
+/// 旗舰视差景深推入转场：入场页全幅滑入 + 零模糊渐变左边缘阴影，
+/// 底层旧页左移视差 + 景深微缩 + 淡暗幕。
 ///
-/// 静止态（primaryT == 1 且 secondaryT == 0）不构建任何
-/// ClipRRect / 阴影 / 暗幕层，保证列表与详情页滑动零额外开销。
+/// 全程保持树结构 100% 恒定，不因动画进度跨越阈值而重建子页面；
+/// 零高斯模糊 `BoxShadow`、零全屏 `ClipRRect`、零 `saveLayer`。
 class ParallaxDepthPageTransitionsBuilder extends PageTransitionsBuilder {
   const ParallaxDepthPageTransitionsBuilder();
 
@@ -136,11 +241,10 @@ class ParallaxDepthPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    // 直接监听原始动画并对 value 做曲线 transform，
-    // 避免为每条动画新建 CurvedAnimation（零对象分配、零 dispose 隐患）。
+    // 路由外层只包裹一次 RepaintBoundary，滑入与退场直接复用 GPU 纹理缓存。
     return AnimatedBuilder(
       animation: Listenable.merge([animation, secondaryAnimation]),
-      child: child,
+      child: RepaintBoundary(child: child),
       builder: (context, builtChild) {
         final primaryT = _curveT(animation);
         final secondaryT = _curveT(secondaryAnimation);
@@ -148,67 +252,81 @@ class ParallaxDepthPageTransitionsBuilder extends PageTransitionsBuilder {
           primaryT: primaryT,
           secondaryT: secondaryT,
         );
-        Widget current = builtChild!;
-
-        // 底层旧页景深效果：仅过渡中生效，静止态（s == 0）完全跳过。
-        if (secondaryT > 0.001) {
-          current = Stack(
-            fit: StackFit.passthrough,
-            children: [
-              current,
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(
-                      alpha: m.secondaryScrimAlpha,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-          current = ClipRRect(
-            borderRadius: BorderRadius.circular(m.secondaryRadius),
-            child: current,
-          );
-          current = Transform.scale(
+        return FractionalTranslation(
+          translation: Offset(m.primaryOffsetX + m.secondaryOffsetX, 0.0),
+          child: Transform.scale(
             scale: m.secondaryScale,
             alignment: Alignment.center,
-            child: current,
-          );
-          current = FractionalTranslation(
-            translation: Offset(m.secondaryOffsetX, 0.0),
-            child: current,
-          );
-        }
-
-        // 入场页全幅滑入 + 柔光左投影：静止态（p == 1）直接返回。
-        if (primaryT < 0.999) {
-          if (m.primaryShadowAlpha > 0.0) {
-            current = DecoratedBox(
-              decoration: BoxDecoration(
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: m.primaryShadowAlpha,
-                    ),
-                    blurRadius: 28,
-                    spreadRadius: -4,
-                    offset: const Offset(-6, 0),
-                  ),
-                ],
-              ),
-              child: current,
-            );
-          }
-          current = FractionalTranslation(
-            translation: Offset(m.primaryOffsetX, 0.0),
-            child: current,
-          );
-        }
-
-        return current;
+            child: _ParallaxOverlay(
+              scrimAlpha: m.secondaryScrimAlpha,
+              leftShadowAlpha: m.primaryShadowAlpha,
+              child: builtChild!,
+            ),
+          ),
+        );
       },
+    );
+  }
+}
+
+/// 全站统一的轻量不透明旗舰视差路由。
+class ParallaxPageRoute<T> extends PageRoute<T> {
+  ParallaxPageRoute({required this.builder, super.settings});
+
+  final WidgetBuilder builder;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 300);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
+
+  @override
+  bool get opaque => true;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  bool get barrierDismissible => false;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    return builder(context);
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (Theme.of(context).platform == TargetPlatform.iOS) {
+      return const CupertinoPageTransitionsBuilder().buildTransitions<T>(
+        this,
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    return const ParallaxDepthPageTransitionsBuilder().buildTransitions<T>(
+      this,
+      context,
+      animation,
+      secondaryAnimation,
+      child,
     );
   }
 }
@@ -229,7 +347,7 @@ Rect? captureWidgetRect(BuildContext? context) {
   return topLeft & size;
 }
 
-/// 「从哪来，回哪去」容器展开每一帧的纯数值快照。
+/// 容器展开指标快照（纯函数模型，保留兼容性与单测）。
 class SourceContainerMetrics {
   const SourceContainerMetrics({
     required this.clipRect,
@@ -241,25 +359,12 @@ class SourceContainerMetrics {
     required this.contentOpacity,
   });
 
-  /// 当前裁剪矩形（由来源卡片矩形过渡到整屏）。
   final Rect clipRect;
-
-  /// 当前圆角（由来源卡片圆角收敛到 0）。
   final double borderRadius;
-
-  /// 页面内容等比缩放（避免文字被拉扁）。
   final double contentScale;
-
-  /// 页面内容位移（由来源卡片左上角回到屏幕原点）。
   final Offset contentOffset;
-
-  /// 底层暗幕透明度（0.0 -> 0.26）。
   final double scrimAlpha;
-
-  /// 容器投影透明度（仅动画中生效，静止态 0.0）。
   final double shadowAlpha;
-
-  /// 页面内容透明度（前 28% 进度内淡入）。
   final double contentOpacity;
 }
 
@@ -274,14 +379,14 @@ SourceContainerMetrics computeSourceContainerMetrics({
   final fullRect = Offset.zero & screen;
   final clipRect = Rect.lerp(origin, fullRect, clamped) ?? fullRect;
   final borderRadius =
-      lerpDouble(sourceBorderRadius, 0.0, clamped) ?? 0.0;
+      ui.lerpDouble(sourceBorderRadius, 0.0, clamped) ?? 0.0;
   final startScale = screen.width > 0
       ? (origin.width / screen.width).clamp(0.42, 0.92)
       : 0.85;
-  final contentScale = lerpDouble(startScale, 1.0, clamped) ?? 1.0;
+  final contentScale = ui.lerpDouble(startScale, 1.0, clamped) ?? 1.0;
   final contentOffset = Offset(
-    lerpDouble(origin.left, 0.0, clamped) ?? 0.0,
-    lerpDouble(origin.top, 0.0, clamped) ?? 0.0,
+    ui.lerpDouble(origin.left, 0.0, clamped) ?? 0.0,
+    ui.lerpDouble(origin.top, 0.0, clamped) ?? 0.0,
   );
   final scrimAlpha = (0.26 * clamped).clamp(0.0, 1.0);
   final isAnimating = clamped > 0.001 && clamped < 0.999;
@@ -298,397 +403,26 @@ SourceContainerMetrics computeSourceContainerMetrics({
   );
 }
 
-class _RRectClipper extends CustomClipper<RRect> {
-  const _RRectClipper({required this.rect, required this.radius});
-
-  final Rect rect;
-  final double radius;
-
-  @override
-  RRect getClip(Size size) =>
-      RRect.fromRectAndRadius(rect, Radius.circular(radius));
-
-  @override
-  bool shouldReclip(covariant _RRectClipper old) =>
-      old.rect != rect || old.radius != radius;
-}
-
-/// 「从哪来，回哪去」容器展开路由：
-/// 从来源卡片矩形展开为全屏页面，返回时再收回来源卡片。
-/// 支持左边缘跟手右滑缩小回弹（小红书式交互）。
-class SourceContainerPageRoute<T> extends PageRoute<T> {
+/// 统一切换为轻量不透明旗舰视差转场（保留类名与构造参数以兼容现有调用方）。
+class SourceContainerPageRoute<T> extends ParallaxPageRoute<T> {
   SourceContainerPageRoute({
-    required this.builder,
+    required super.builder,
     this.sourceRect,
     this.sourceBorderRadius = 16.0,
     super.settings,
   });
 
-  final WidgetBuilder builder;
   final Rect? sourceRect;
   final double sourceBorderRadius;
 
   /// 流畅流体减速曲线（保留兼容）。
   static const Curve fluidCurve = Cubic(0.20, 0.96, 0.22, 1.0);
-
-  bool _dragging = false;
-  Offset _dragOffset = Offset.zero;
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 480);
-
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 440);
-
-  @override
-  bool get opaque => false;
-
-  @override
-  bool get barrierDismissible => false;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => null;
-
-  @override
-  bool get maintainState => true;
-
-  void _onDragStart(DragStartDetails details) {
-    if (controller == null || animation?.status == AnimationStatus.reverse) {
-      return;
-    }
-    _dragging = true;
-    _dragOffset = Offset.zero;
-    navigator?.didStartUserGesture();
-  }
-
-  void _onDragUpdate(DragUpdateDetails details, Size screen) {
-    if (!_dragging || controller == null) return;
-    _dragOffset = Offset(
-      (_dragOffset.dx + details.delta.dx).clamp(0.0, screen.width),
-      (_dragOffset.dy + details.delta.dy).clamp(
-        -screen.height * 0.25,
-        screen.height * 0.35,
-      ),
-    );
-    final progress = (1.0 - (_dragOffset.dx / (screen.width * 0.95))).clamp(
-      0.28,
-      1.0,
-    );
-    controller!.value = progress;
-  }
-
-  void _onDragEnd(DragEndDetails details, Size screen) {
-    if (!_dragging || controller == null) return;
-    _dragging = false;
-    final velocity = details.primaryVelocity ?? 0.0;
-    final shouldPop =
-        _dragOffset.dx > screen.width * 0.24 || velocity > 520.0;
-    _dragOffset = Offset.zero;
-    navigator?.didStopUserGesture();
-    if (shouldPop) {
-      navigator?.pop();
-    } else {
-      controller!.animateTo(
-        1.0,
-        duration: const Duration(milliseconds: 360),
-        curve: kOptionPageSpring,
-      );
-    }
-  }
-
-  void _onDragCancel() {
-    if (!_dragging || controller == null) return;
-    _dragging = false;
-    _dragOffset = Offset.zero;
-    navigator?.didStopUserGesture();
-    controller!.animateTo(
-      1.0,
-      duration: const Duration(milliseconds: 320),
-      curve: kOptionPageSpring,
-    );
-  }
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return RepaintBoundary(child: builder(context));
-  }
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([animation, secondaryAnimation]),
-      child: child,
-      builder: (context, builtChild) {
-        final screen = MediaQuery.sizeOf(context);
-        final rawP = animation.value;
-        final dragging = _dragging;
-        final double p;
-        if (dragging) {
-          p = rawP;
-        } else if (animation.status == AnimationStatus.reverse) {
-          p = (1.0 - kFluidContainerSpring.transform(1.0 - rawP)).clamp(
-            0.0,
-            1.0,
-          );
-        } else {
-          p = kFluidContainerSpring.transform(rawP).clamp(0.0, 1.0);
-        }
-        final rawS = secondaryAnimation.value;
-        final s = (secondaryAnimation.status == AnimationStatus.reverse
-                ? kFluidContainerSpring.flipped.transform(rawS)
-                : kFluidContainerSpring.transform(rawS))
-            .clamp(0.0, 1.0);
-
-        // 静止态：零 Clip / Transform / Shadow，仅挂 28dp 左边缘跟手手势条。
-        if (!dragging && rawP >= 0.999 && rawS <= 0.001) {
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              builtChild!,
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: 28,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onHorizontalDragStart: _onDragStart,
-                  onHorizontalDragUpdate: (d) => _onDragUpdate(d, screen),
-                  onHorizontalDragEnd: (d) => _onDragEnd(d, screen),
-                  onHorizontalDragCancel: _onDragCancel,
-                ),
-              ),
-            ],
-          );
-        }
-
-        Rect origin;
-        final src = sourceRect;
-        if (src != null) {
-          final left = src.left.clamp(0.0, screen.width).toDouble();
-          final top = src.top.clamp(0.0, screen.height).toDouble();
-          final right = src.right.clamp(left, screen.width).toDouble();
-          final bottom = src.bottom.clamp(top, screen.height).toDouble();
-          final adjusted = Rect.fromLTRB(left, top, right, bottom);
-          if (adjusted.width > 1.0 && adjusted.height > 1.0) {
-            origin = adjusted;
-          } else {
-            origin = Rect.fromCenter(
-              center: Offset(screen.width / 2, screen.height * 0.52),
-              width: screen.width * 0.88,
-              height: 112,
-            );
-          }
-        } else {
-          origin = Rect.fromCenter(
-            center: Offset(screen.width / 2, screen.height * 0.52),
-            width: screen.width * 0.88,
-            height: 112,
-          );
-        }
-
-        final m = computeSourceContainerMetrics(
-          t: p,
-          origin: origin,
-          screen: screen,
-          sourceBorderRadius: sourceBorderRadius,
-        );
-
-        var effectiveClip = m.clipRect;
-        var effectiveOffset = m.contentOffset;
-        var effectiveRadius = m.borderRadius;
-        if (dragging) {
-          final dragShift = Offset(
-            _dragOffset.dx * 0.42,
-            _dragOffset.dy * 0.45,
-          );
-          effectiveClip = m.clipRect.shift(dragShift);
-          effectiveOffset = m.contentOffset + dragShift;
-          effectiveRadius = (24.0 * (1.0 - p * 0.5)).clamp(12.0, 26.0);
-        }
-
-        Widget page = builtChild!;
-        if (!dragging && rawP < 0.22) {
-          page = FadeTransition(
-            opacity: AlwaysStoppedAnimation<double>(
-              (rawP / 0.22).clamp(0.0, 1.0),
-            ),
-            child: page,
-          );
-        }
-        page = Transform.translate(
-          offset: effectiveOffset,
-          child: Transform.scale(
-            scale: m.contentScale,
-            alignment: Alignment.topLeft,
-            child: page,
-          ),
-        );
-        page = ClipRRect(
-          clipper: _RRectClipper(rect: effectiveClip, radius: effectiveRadius),
-          child: page,
-        );
-
-        Widget current = Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(
-                    alpha: (0.22 * p).clamp(0.0, 1.0),
-                  ),
-                ),
-              ),
-            ),
-            page,
-            Positioned.fromRect(
-              rect: effectiveClip,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(effectiveRadius),
-                    border: Border.all(
-                      color: Colors.black.withValues(
-                        alpha: (0.10 * p).clamp(0.0, 1.0),
-                      ),
-                      width: 1,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-
-        // 当前页正在被上方新页面覆盖：轻柔暗幕 + 轻微缩放。
-        if (s > 0.001) {
-          final m2 = computeParallaxMetrics(primaryT: 1.0, secondaryT: s);
-          Widget wrapped = Stack(
-            fit: StackFit.passthrough,
-            children: [
-              current,
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(
-                      alpha: m2.secondaryScrimAlpha.clamp(0.0, 1.0),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-          wrapped = ClipRRect(
-            borderRadius: BorderRadius.circular(m2.secondaryRadius),
-            child: wrapped,
-          );
-          wrapped = Transform.scale(
-            scale: 1.0 - 0.035 * s,
-            alignment: Alignment.center,
-            child: wrapped,
-          );
-          current = wrapped;
-        }
-
-        return current;
-      },
-    );
-  }
 }
 
-/// Q 弹选项 / 二级页路由：真物理弹簧过冲缩放 + 下方轻柔上浮。
-class SpringOptionPageRoute<T> extends PageRoute<T> {
-  SpringOptionPageRoute({required this.builder, super.settings});
-
-  final WidgetBuilder builder;
+/// 选项 / 二级页统一使用轻量不透明旗舰视差转场（保留类名以兼容现有调用方）。
+class SpringOptionPageRoute<T> extends ParallaxPageRoute<T> {
+  SpringOptionPageRoute({required super.builder, super.settings});
 
   /// Q 弹轻过冲弹簧曲线（保留兼容）。
   static const Curve springCurve = Cubic(0.22, 1.07, 0.36, 1.0);
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 440);
-
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 320);
-
-  @override
-  bool get opaque => false;
-
-  @override
-  bool get maintainState => true;
-
-  @override
-  bool get barrierDismissible => false;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => null;
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return RepaintBoundary(child: builder(context));
-  }
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([animation, secondaryAnimation]),
-      child: child,
-      builder: (context, builtChild) {
-        final rawP = animation.value;
-        if (rawP >= 0.999 && secondaryAnimation.value <= 0.001) {
-          return builtChild!;
-        }
-        final isReverse = animation.status == AnimationStatus.reverse;
-        final t = isReverse
-            ? Curves.easeOutCubic.flipped.transform(rawP)
-            : kOptionPageSpring.transform(rawP);
-        final scale = (0.92 + 0.08 * t).clamp(0.88, 1.05);
-
-        Widget page = builtChild!;
-        if (rawP < 0.30) {
-          page = FadeTransition(
-            opacity: AlwaysStoppedAnimation<double>(
-              (rawP / 0.30).clamp(0.0, 1.0),
-            ),
-            child: page,
-          );
-        }
-        page = FractionalTranslation(
-          translation: Offset(0.0, (1.0 - t) * 0.045),
-          child: page,
-        );
-        page = Transform.scale(
-          scale: scale,
-          alignment: Alignment.center,
-          child: page,
-        );
-        return page;
-      },
-    );
-  }
 }

@@ -96,10 +96,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
       expect(find.byType(_SecondPage), findsOneWidget);
+      expect(find.byType(ClipRRect), findsNothing);
 
       // 过渡完成：静止态。
       await tester.pumpAndSettle();
       expect(find.text('二级页'), findsOneWidget);
+      expect(find.byType(ClipRRect), findsNothing);
 
       // 返回并等待完成。
       navigatorKey.currentState!.pop();

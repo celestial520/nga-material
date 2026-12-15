@@ -1,4 +1,4 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -20,17 +20,24 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell>
+    with SingleTickerProviderStateMixin {
   int _selectedIndex = 0;
 
   /// 冷启动任务全局只跑一次（避免热重载 / 重建重复弹更新框）。
   static bool _startupTasksDone = false;
 
+  late final AnimationController _tabAnimCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+    value: 1.0,
+  );
+
   static const _pages = [
-    ForumsPage(),
-    FavouritesHistoryPage(),
-    SearchPage(),
-    MinePage(),
+    RepaintBoundary(child: ForumsPage()),
+    RepaintBoundary(child: FavouritesHistoryPage()),
+    RepaintBoundary(child: SearchPage()),
+    RepaintBoundary(child: MinePage()),
   ];
 
   @override
@@ -42,6 +49,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         _runStartupTasks();
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _tabAnimCtrl.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(int index) {
+    if (index == _selectedIndex) return;
+    setState(() => _selectedIndex = index);
+    _tabAnimCtrl.forward(from: 0.0);
   }
 
   Future<void> _runStartupTasks() async {
@@ -119,27 +138,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
-  /// 为每个主 Tab 页面包裹柔和的淡入 + 微缩过渡。
-  ///
-  /// 保留 [IndexedStack] 以维持各页滚动位置与状态；非当前页忽略指针事件。
-  Widget _animatedPage(Widget page, int i) {
-    final active = _selectedIndex == i;
-    return IgnorePointer(
-      ignoring: !active,
-      child: AnimatedOpacity(
-        opacity: active ? 1.0 : 0.92,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        child: AnimatedScale(
-          scale: active ? 1.0 : 0.985,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          child: page,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final sizeClass = WindowSizeClass.of(context);
@@ -151,7 +149,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           if (useRail) ...[
             NavigationRail(
               selectedIndex: _selectedIndex,
-              onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+              onDestinationSelected: _selectTab,
               labelType: NavigationRailLabelType.all,
               leading: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -189,12 +187,20 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             const VerticalDivider(width: 1, thickness: 1),
           ],
           Expanded(
-            child: IndexedStack(
-              index: _selectedIndex,
-              children: [
-                for (var i = 0; i < _pages.length; i++)
-                  _animatedPage(_pages[i], i),
-              ],
+            child: AnimatedBuilder(
+              animation: _tabAnimCtrl,
+              child: IndexedStack(
+                index: _selectedIndex,
+                children: _pages,
+              ),
+              builder: (context, child) {
+                final t = Curves.easeOutCubic.transform(_tabAnimCtrl.value);
+                return Transform.scale(
+                  scale: 0.988 + 0.012 * t,
+                  alignment: Alignment.center,
+                  child: child,
+                );
+              },
             ),
           ),
         ],
@@ -203,7 +209,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ? null
           : NavigationBar(
               selectedIndex: _selectedIndex,
-              onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+              onDestinationSelected: _selectTab,
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.dashboard_outlined),

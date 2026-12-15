@@ -84,7 +84,7 @@ void main() {
                       body: Center(child: Text('容器页面')),
                     ),
                   );
-                  expect(route.opaque, isFalse);
+                  expect(route.opaque, isTrue);
                   navigatorKey.currentState!.push(route);
                 },
                 child: const Text('打开容器'),
@@ -119,13 +119,15 @@ void main() {
           home: Scaffold(
             body: Center(
               child: TextButton(
-                onPressed: () => navigatorKey.currentState!.push(
-                  SpringOptionPageRoute<void>(
+                onPressed: () {
+                  final route = SpringOptionPageRoute<void>(
                     builder: (_) => const Scaffold(
                       body: Center(child: Text('弹簧选项页')),
                     ),
-                  ),
-                ),
+                  );
+                  expect(route.opaque, isTrue);
+                  navigatorKey.currentState!.push(route);
+                },
                 child: const Text('打开选项页'),
               ),
             ),
@@ -144,6 +146,96 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('打开选项页'), findsOneWidget);
       expect(find.text('弹簧选项页'), findsNothing);
+    });
+  });
+
+  group('路由生命周期零重建回归测试', () {
+    testWidgets('push 与 pop 期间入场页和底层页均不重建销毁', (tester) async {
+      var homeInits = 0;
+      var homeDisposes = 0;
+      var childInits = 0;
+      var childDisposes = 0;
+      final navigatorKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          home: _LifecycleProbe(
+            label: '底层页面',
+            onInit: () => homeInits++,
+            onDispose: () => homeDisposes++,
+            onAction: () => navigatorKey.currentState!.push(
+              ParallaxPageRoute<void>(
+                builder: (_) => _LifecycleProbe(
+                  label: '二级视差页',
+                  onInit: () => childInits++,
+                  onDispose: () => childDisposes++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(homeInits, 1);
+      expect(homeDisposes, 0);
+
+      await tester.tap(find.text('底层页面'));
+      await tester.pump();
+      // 跨越多帧过渡进度（累计 220ms < 300ms），确认树结构恒定，不会跨阈值重建。
+      for (final ms in [40, 60, 60, 60]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(homeInits, 1);
+        expect(homeDisposes, 0);
+        expect(childInits, 1);
+        expect(childDisposes, 0);
+      }
+
+      await tester.pumpAndSettle();
+      expect(homeInits, 1);
+      expect(homeDisposes, 0);
+      expect(childInits, 1);
+      expect(childDisposes, 0);
+
+      navigatorKey.currentState!.pop();
+      await tester.pump();
+      // 累计 190ms < 260ms，仍处于退场滑出过程中。
+      for (final ms in [40, 50, 50, 50]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(homeInits, 1);
+        expect(homeDisposes, 0);
+        expect(childInits, 1);
+        expect(childDisposes, 0);
+      }
+
+      await tester.pumpAndSettle();
+      expect(homeInits, 1);
+      expect(homeDisposes, 0);
+      expect(childInits, 1);
+      expect(childDisposes, 1);
+    });
+
+    test('waitForRouteTransition 立即返回已完成态并在动画结束时唤醒', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      await waitForRouteTransition(null);
+      await waitForRouteTransition(const AlwaysStoppedAnimation<double>(1.0));
+      await waitForRouteTransition(kAlwaysCompleteAnimation);
+      await waitForRouteTransition(kAlwaysDismissedAnimation);
+
+      final ctrl = AnimationController(
+        vsync: const TestVSync(),
+        duration: const Duration(milliseconds: 100),
+      );
+      addTearDown(ctrl.dispose);
+
+      ctrl.value = 0.5;
+      ctrl.forward();
+      var finished = false;
+      final future = waitForRouteTransition(ctrl).then((_) => finished = true);
+      expect(finished, isFalse);
+      ctrl.value = 1.0;
+      await future;
+      expect(finished, isTrue);
     });
   });
 
@@ -236,4 +328,47 @@ void main() {
       expect(find.text('编辑选项'), findsNothing);
     });
   });
+}
+
+class _LifecycleProbe extends StatefulWidget {
+  const _LifecycleProbe({
+    required this.label,
+    required this.onInit,
+    required this.onDispose,
+    this.onAction,
+  });
+
+  final String label;
+  final VoidCallback onInit;
+  final VoidCallback onDispose;
+  final VoidCallback? onAction;
+
+  @override
+  State<_LifecycleProbe> createState() => _LifecycleProbeState();
+}
+
+class _LifecycleProbeState extends State<_LifecycleProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: TextButton(
+          onPressed: widget.onAction,
+          child: Text(widget.label),
+        ),
+      ),
+    );
+  }
 }
