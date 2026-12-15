@@ -1,6 +1,6 @@
 # NGA Material
 
-一个基于 **Kotlin + Jetpack Compose + Material 3** 全量原生重写的第三方 NGA 玩家社区 Android 客户端，专为 **Android 手机** 阅读体验设计。
+一个基于 **Google Flutter + Material Design 3（Material You）** 打造的第三方 NGA 玩家社区客户端，专为 **Android 手机与平板** 自适应阅读体验设计。
 
 > 仓库地址：[https://github.com/celestial520/nga-material](https://github.com/celestial520/nga-material)
 
@@ -16,9 +16,10 @@
 
 ## 核心特性
 
-### 1. Material 3 与原生 Compose 动效
-- **底部 NavigationBar 四 Tab 导航**：版块 / 收藏 / 搜索 / 我的，根 NavHost 与 Tab 内路由统一使用 `DefaultTransitions` 转场（400ms 水平 1/10 滑入淡入，NavBar 200ms 延迟淡入缩放，沿用 Bartuzen/qBitController 方案）。
-- **三套配色预设**：
+### 1. Google Material Design 3 与手机/平板自适应
+- **手机端（`< 600dp`）**：底部 `NavigationBar` 单栏流畅浏览。
+- **平板 / 大屏（`>= 600dp` / `>= 840dp`）**：左侧自适应 `NavigationRail` + **左右双栏（Master-Detail）联动**，左侧浏览帖子列表、右侧直接阅读楼层正文与回复。
+- **三套 Material 3 配色预设**：
   - **NGA 经典暖黄**（护眼米黄底色 + 琥珀金强调色）
   - **Material 3 靛蓝**
   - **Material 3 青绿**
@@ -42,83 +43,41 @@
 
 | 模块 | 选型 |
 | :--- | :--- |
-| 语言与 UI | Kotlin 2.0.21 + Jetpack Compose（BOM 2024.12.01）+ Material 3 |
-| 架构与状态 | 单 Activity + Navigation-Compose + `AppViewModel(AndroidViewModel)` |
-| 网络与编码 | OkHttp 4.12.0 + 原生 `Charset("GBK")` / UTF-8 混合解码 |
-| 本地存储 | Jetpack DataStore Preferences + `filesDir` JSON 文件 |
-| 富文本与媒体 | 自研原生 Compose BBCode 渲染器 + Coil 2.7.0 |
-| 序列化与协程 | kotlinx-serialization-json 1.7.3 + kotlinx-coroutines 1.9.0 |
-| 登录与更新 | 原生 Android WebView + `CookieManager`、`FileProvider`、应用内流式下载安装 |
-| 构建与签名 | AGP 8.7.2 + Gradle 8.9 + Java 17，GitHub Actions 云端固定签名 |
+| UI 框架 | Flutter 3.50 + Material Design 3 (`material_ui`) |
+| 状态管理 | `flutter_riverpod` |
+| 网络与编码 | `dio` + `fast_gbk` |
+| 本地存储 | `sembast` + `shared_preferences` |
+| 富文本与媒体 | `flutter_widget_from_html_core`、`cached_network_image`、`photo_view`、`gal` |
+| 登录与更新 | `flutter_inappwebview`、`package_info_plus`、`url_launcher` |
 
 ---
 
 ## 本地开发与固定签名构建
 
 ### 1. 环境要求
-- Android SDK（API 35）与 JDK 17
-- Gradle 8.9（GitHub Actions 通过 `gradle/actions/setup-gradle` 自动安装）
+- Flutter SDK >= 3.50（Dart >= 3.14）
+- Android SDK（API 35/36）与 JDK 17
 
 ### 2. 运行测试与编译
 ```bash
-gradle testDebugUnitTest
-gradle assembleRelease
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release
 ```
 
 ### 3. 配置固定 Release 签名
-为保证每次构建都能覆盖安装而无需卸载，仓库忽略了私钥文件，请在仓库根目录配置 `key.properties`：
-```properties
-storeFile=nga-material-release.jks
-storePassword=你的密钥库密码
-keyAlias=你的密钥别名
-keyPassword=你的密钥密码
-```
-本机打包时将自动读取根目录 `key.properties` 对 Release APK 签名；缺失时回退使用 debug 签名。
+为保证每次构建都能覆盖安装而无需卸载，仓库忽略了私钥文件，请按模板配置本地签名：
+1. 复制 [android/key.properties.example](android/key.properties.example) 为 `android/key.properties`。
+2. 填入你的 `.jks` 密钥库路径与密码（本机打包时将自动读取 `android/key.properties` 对 Release APK 签名）。
 
 ---
 
 ## 更新日志
 
-### v2.0.5
-- **修复图片不显示与动图/防盗链加载**：新增 `NgaApplication` 全局 `ImageLoaderFactory`（统一注入 NGA `Referer` 与官方 `UA`、`coil-gif` 动图解码、25% 内存缓存与 150MB 磁盘缓存，`respectCacheHeaders(false)`）；`NgaContent` 图片改用 `Size.ORIGINAL` + 精确 `aspectRatio` 修复懒加载列表图片高度坍缩为 0 的问题，点击失败占位可正常重试；统一 `NgaDomains.normalizeImageUrl` 改写旧域名与 `./mon_` / `mon_` 相对路径；大图预览保存相册自动识别 GIF / WebP / PNG / JPG 格式并保留原格式。
-- **1:1 补齐 v1.1.22 解析与交互引擎**：
-  - 新增 `DiceRoller` 与 `NgaCrypt`（RC4），完整复刻 `BbCodeParser` 全套标签：`[lessernuke]`/`2`/`3`、`[randomblock]`、`[crypt]`、`[dict]`、`[dice]` 确定性结果、`[table]`/`[tr]`/`[td]`（表头/无边框/跨行列）、`[list]`/`[*]`、`[album]`、`[headline]`/`[hltxt]`、`[noimg]`、`[align]`/`[l]`/`[r]` 内嵌图片、嵌套标签括号平衡、`[pid]`/`[tid]`/`[fid]`/`[stid]`/`[uid]`/`[@]`/`[attach]`/`[flash]`/`[media]` 可点击链接、`#anony_` 引用解码及行首尾空行安全裁剪。
-  - 修复 `NgaHtmlTopicParser` 贴条作者昵称/头像查找与 `__GROUPS` / 用户详细信息解析，同步修正 `Topic.topicMisc` Base64 解码字体颜色及锁帖/附件/合集掩码（`1024`/`8192`/`32768`）。
-  - 帖子详情与递进树共享 Re:Source 扁平分割线卡片 `ReplyFloorCard`（38dp 圆角矩形头像、用户元信息、不重复附件区、贴条迷你头像堆叠）；支持多页无缝加载与顶部页码胶囊、引用 3 行自动折叠、跨页 `pid` 跳楼弹窗、右下角 morphing 返回 FAB，以及 `TopicDetail` / `ThreadTree` 单页 `popUpTo` 切换。
-- **全代码库审计与核心 Bug 修复**：
-  - **更新与安装包大小显示**：`UpdateRepository` 与 `AppViewModel` 补齐在 `Content-Length` 缺失时回退显示 GitHub Release APK 字节大小；下载弹窗与「关于」页展示文件大小，安装前引导授予未知来源安装权限。
-  - **收藏夹 / 上传 / 私信 / 签到接口修正**：修复 `renameFavoriteFolder` / `deleteFavoriteFolder` 请求参数键为 `"folder"`、补齐 `addTopicToFolder` / `removeTopicFromFolder` / `getTopicTagList`、修复发帖上传附件 `attachments` / `attachmentsCheck` 传参与发布成功正则、修正 `recommendReply` 与 `sendMessage` `data` JSON 解包及通知时间戳毫秒换算、修正签到成功判定。
-  - **页面与交互修复**：恢复「版块」双 Tab（我的收藏下拉云同步 + 全部版块）、修复 `ForumGridCard` 编辑态按钮遮挡、接入远程 `searchForumByName` 搜索；补齐 `FollowedAndNotesScreen`（关注与备注管理）与 `BlocklistScreen`（用户/关键词/主题屏蔽管理）；修复私信会话历史分页、用户主页用户名查询与签名富文本渲染、搜索请求代号防竞态串页。
-- **保持原包名、固定签名与动画**：严格保留 `com.nga.material.nga_material`、Release 签名配置及 `DefaultTransitions` 转场动效。
-
-### v2.0.4
-- **1:1 对标 v1.1.22 帖子详情主通道**：新增 Jsoup 1.18.3，按 v1.1.22 `nga_html_topic_parser.dart` 全量复刻 `NgaHtmlTopicParser`（主楼/回帖/用户信息/贴条/热评/附件/投票/页码的 DOM 级解析）；`TopicRepository` 恢复 `APP_SIGNED_HTML → DESKTOP_HTML → VERBOSE_JSON → GUEST_NO_COOKIE` 四级策略链，`getTopicDetail` 与 `getTopicByPid` 走同一链，Web JSON 仅作兜底。移植 `code_utils.dart` 的脏 JSON 清洗（控制字符、无引号键、尾逗号、括号平衡提取）。
-- **图片与解析 Bug 修复**：图片 URL 规范化对标 v1.1.22（老域名改写 + 相对路径补全），图片/头像请求统一加官方 UA 与 Referer 绕开防盗链，加载失败可点击重试；修复云端收藏嵌套 `data.0` 对象解析、用户信息顶层 `data["0"]` 解包与头像 Referer、搜索页首次空搜索/底栏遮挡、递进树模式持久化与替换导航、回复引用横幅排版、应用内更新下载进度/速度弹窗。
-- **补齐 v1.1.22 功能**：标题点击回主楼、滚动到底自动翻页与页码跳转、热门回复折叠区、只看此人横幅、版内搜索与「包含正文」、云端黑名单双向同步、关注与备注管理 / 多账号 Cookie 导入、分享长图楼层范围选项、正文下方附件展示；版块/收藏/通知/搜索页统一下拉刷新。
-- **单测与发布**：新增 `NgaHtmlTopicParserTest`（4 项）与 `V204Tests`（11 项），本地 `testDebugUnitTest assembleDebug` 全绿（共 65 项）。
-
-### v2.0.3
-- **编辑与贴条**：新增发贴条（`post.php` comment 通道）与编辑已发帖子/回复（`modifyPost`）；自己的楼层显示「编辑」按钮并预填到发帖页，所有楼层显示「贴条」按钮，提交后自动刷新当前页。
-- **收藏夹管理弹窗**：点击「收藏帖子」改为弹出完整收藏夹选择/管理面板（对照 v1.1.22），支持选择入夹、取消收藏、新建（可设为默认）、重命名、删除（二次确认，默认夹禁删），失败明确提示不吞错；帖子长按菜单同步接入。
-- **离线保存进度弹窗**：整帖离线抓取改为带进度弹窗，显示「正在离线抓取第 N / M 页」，支持「停止并保存已抓取」/「取消」，超过 50 页自动标记 capped。
-- **诊断日志中心**：新增线程安全环形缓冲日志（上限 200 条、自动脱敏 Cookie），网络异常与非 2xx 响应写入日志；「我的 → 诊断日志」可查看/复制/清空，错误页新增「复制错误信息」按钮。
-- 新增 3 项 `AppLogger` 单元测试，本地 `testDebugUnitTest assembleRelease` 全绿。
-
-### v2.0.2
-- **恢复云端收藏版块同步**：按原版协议重写云端收藏读取与同步（带 `access_token`/`access_uid`、GB18030 解码），登录后 / 切换账号 / 启动时自动拉取并与本地顺序合并；新增版块页顶部手动同步按钮。修正默认收藏中原神（650）、崩坏：星穹铁道（806）、英雄联盟（-152678）、DOTA2（321）的 FID。
-- **根治收藏夹协程报错**：新增 `runCatchingCancellable`，全量替换各页面 `LaunchedEffect` 中的 `runCatching`，取消异常不再被吞掉；收藏夹拆分收藏夹列表与帖子列表为独立 Effect（不再互相取消自身 key），支持分页加载与 `distinctBy` 去重；底部 Tab 内不再显示多余返回箭头。
-- **贴条富文本**：`BbCodeParser` 入口统一转换 `<br/>` 与 HTML 实体，新增 `cleanCommentContent` 剥离 NGA 自动拼装的 `Reply to` 头；修复行内标签嵌套样式丢失，支持 `size`/`align`/`list`/`dice`；贴条改为用户名+时间+BBCode 富文本渲染。
-- **官方表情包**：迁移完整官方表情映射（默认 / AC娘 / 新AC娘 / NG娘 / 潘斯特 / 外域三人组 / 企鹅），正文与贴条内 `[s:...]` 以行内真实图片渲染；发帖 / 回复工具栏新增表情面板（分组 Tab + 图片网格，点击插入表情码）。
-- **帖子列表信息密度**：标题按 `titlefont` 上色加粗、已读自动变灰、右侧回复数徽章、作者备注与相对时间、附件「图」标签及锁帖/精华徽章。
-- 新增 3 项单元测试（贴条清洗、表情查表、取消异常透传），本地 `testDebugUnitTest assembleRelease` 全绿（共 47 项）。
-
-### v2.0.0
-- **全量原生重写**：推倒旧 Flutter 实现，使用 **Kotlin + Jetpack Compose + Material 3** 从零重写 Android 客户端，严格沿用原包名 `com.nga.material.nga_material` 与云端固定 Release 签名，支持从 v1.x 直接覆盖安装升级。
-- **qBitController 转场动效**：新增 `DefaultTransitions`，根页面与二级页面统一 400ms 水平 1/10 滑入淡入转场，底部 NavigationBar 采用 200ms 延迟淡入缩放动画。
-- **全新 Compose 界面**：底部四 Tab（版块 / 收藏 / 搜索 / 我的），包含版块帖子列表（无限分页、精华切换、子版块、长按收藏/离线/屏蔽）、帖子详情（原生 BBCode 渲染、引用跳楼高亮、投票卡片、贴条平铺、赞踩、头像菜单）、递进树阅读、发帖与实时预览、收藏夹分类管理、浏览历史、离线整帖、搜索、通知与私信、用户主页、登录（WebView 自动抓 Cookie + 手动导入）、设置、备份与恢复、分享长图及图片缩放预览。
-- **原生协议与容错**：保留官方 App 签名通道（`__output=17`）、GBK/UTF-8 混合解码、脏 JSON 清洗、多域名与老图床改写、Cookie 域名隔离、整帖离线保存（上限 50 页）及 GitHub 多线路应用内更新。
-- **数据与备份**：DataStore + `filesDir` JSON 持久化；`nga_material` v1 备份 JSON 导出/导入仍严格排除 Cookie / CID / 账号 / 签到记录等敏感字段。
-- **单测与 CI**：新增 5 个核心单元测试（官方签名、投票解析、递进树、备份服务、BBCode 编辑工具）；GitHub Actions 执行 `gradle testDebugUnitTest assembleRelease` 并校验固定签名指纹后自动发布 Release APK。
+### v2.0.6
+- **恢复重构前 Flutter 原版（基于 `v1.1.22`）**：回退 v2.0.x Kotlin + Compose 重构，完整恢复 `v1.1.22` 原版 Flutter + Material Design 3 客户端全部代码、界面、解析引擎与 `PhysicsSpringCurve` 弹簧动效。
+- **版本号升级为 `v2.0.6`（`versionCode = 33`）**：沿用原包名 `com.nga.material.nga_material` 与云端固定 Release 签名密钥，支持从 `v1.1.9`～`v2.0.5` 直接通过应用内更新或 APK 覆盖升级回原版，无需卸载。
 
 ### v1.1.22
 - **真物理弹簧引擎**：引入基于 `SpringSimulation` 的 `PhysicsSpringCurve`，提供容器展开 (`kFluidContainerSpring`)、选项页 (`kOptionPageSpring`) 与悬浮菜单 (`kPopupMenuSpring`) 三套真实弹簧参数，全站过渡从近似曲线升级为真实阻尼振荡物理动效。

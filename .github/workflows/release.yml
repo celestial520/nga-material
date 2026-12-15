@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release Tag（例如 v2.0.0）'
+        description: 'Release Tag（例如 v1.1.9）'
         required: true
         type: string
 
@@ -39,10 +39,17 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          gradle-version: '8.9'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies & run checks
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
 
       - name: Restore fixed release keystore from Secrets
         shell: bash
@@ -56,23 +63,25 @@ jobs:
             echo "::error::Missing signing secrets."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > nga-material-release.jks
-          cat <<PROPS > key.properties
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/nga-material-release.jks
+          cat <<EOF > android/key.properties
           storePassword=$KEYSTORE_PASSWORD
           keyPassword=$KEY_PASSWORD
           keyAlias=$KEY_ALIAS
           storeFile=nga-material-release.jks
-          PROPS
+          EOF
 
-      - name: Run unit tests and build release APK
-        run: gradle testDebugUnitTest assembleRelease
+      - name: Build Release APK
+        run: flutter build apk --release
 
       - name: Verify fixed release signing fingerprint
         shell: bash
         run: |
           EXPECTED="31:DC:CC:4D:DB:40:97:3C:02:C5:84:8E:74:8D:9D:C1:D9:26:03:B4:0A:AD:80:BE:17:FA:AD:7A:73:44:6F:92"
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
 
+          # v1 签名（META-INF/*.RSA）存在时 keytool 可直接读取；
+          # AGP 8 默认只启用 v2/v3，此时改用 apksigner 读取证书摘要。
           ACTUAL=$(keytool -printcert -jarfile "$APK_PATH" 2>/dev/null \
             | grep -oE 'SHA256: ([0-9A-F]{2}:){31}[0-9A-F]{2}' \
             | head -n 1 | awk '{print $2}' || true)

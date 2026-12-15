@@ -1,0 +1,76 @@
+import 'dart:collection';
+
+/// BBCode → HTML 解析结果的轻量 LRU 缓存。
+///
+/// 帖子详情每次重建都会重新解析可见楼层的 UBB 文本，长贴滚动时开销明显。
+/// 这里用固定容量的 `LinkedHashMap` 做进程内缓存：
+/// 命中时把条目移到队尾，超出容量时淘汰队首（最久未使用）。
+class NgaHtmlCache {
+  NgaHtmlCache({this.capacity = 500}) : assert(capacity > 0);
+
+  final int capacity;
+  final LinkedHashMap<String, String> _store = LinkedHashMap<String, String>();
+
+  int get length => _store.length;
+
+  /// 命中返回缓存值并移到队尾；未命中返回 null。
+  String? get(String key) {
+    final value = _store.remove(key);
+    if (value != null) {
+      _store[key] = value;
+    }
+    return value;
+  }
+
+  /// 写入并返回内容，超出容量时淘汰最旧条目。
+  String put(String key, String value) {
+    _store.remove(key);
+    _store[key] = value;
+    while (_store.length > capacity) {
+      _store.remove(_store.keys.first);
+    }
+    return value;
+  }
+
+  /// 命中直接返回缓存，否则调用 [create] 生成并写入。
+  String fetch(String key, String Function() create) => get(key) ?? put(key, create());
+
+  void clear() => _store.clear();
+
+  /// 引用块内容的确定性摘要。不能用 `hashCode`：
+  /// Map 的哈希不稳定且会碰撞，改成「pid:长度」排序拼接。
+  static String quoteKey(Map<int, String>? quoteBodyByPid) {
+    if (quoteBodyByPid == null || quoteBodyByPid.isEmpty) return '';
+    final parts = quoteBodyByPid.entries
+        .map((e) => '${e.key}:${e.value.length}')
+        .toList()
+      ..sort();
+    return parts.join(',');
+  }
+
+  /// 组装缓存键：渲染结果只由这些字段决定。
+  static String buildKey({
+    required bool isComment,
+    required String baseUrl,
+    int? authorId,
+    int? tid,
+    int? pid,
+    int? postDateTimestamp,
+    Map<int, String>? quoteBodyByPid,
+    required String content,
+  }) {
+    return <String>[
+      isComment ? 'comment' : 'reply',
+      baseUrl,
+      '${authorId ?? ''}',
+      '${tid ?? ''}',
+      '${pid ?? ''}',
+      '${postDateTimestamp ?? ''}',
+      quoteKey(quoteBodyByPid),
+      content,
+    ].join('\u0001');
+  }
+}
+
+/// 全局解析缓存（500 条 ≈ 一屏看几十楼时的数倍余量）。
+final NgaHtmlCache ngaHtmlCache = NgaHtmlCache();
