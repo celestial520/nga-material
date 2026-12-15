@@ -153,7 +153,12 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = tab == 0 && loadingFav,
+            onRefresh = { refreshTick++ },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("收藏帖子") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("浏览历史") })
@@ -204,7 +209,7 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
                                                 listFontScale = vm.settings.listFontScale,
                                                 onClick = {
                                                     vm.recordHistory(tid, topic.fid, topic.subject, topic.author)
-                                                    nav.openTopic(tid, topic.fid)
+                                                    nav.openTopicAuto(tid, topic.fid, topic.authorId, vm.settings.threadReadMode)
                                                 },
                                                 onLongClick = {
                                                     scope.launch {
@@ -266,7 +271,7 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
                                             ListItem(
                                                 modifier = Modifier.weight(1f).clickable {
                                                     vm.recordHistory(item.tid, item.fid, item.subject, item.author)
-                                                    nav.openTopic(item.tid, item.fid)
+                                                    nav.openTopicAuto(item.tid, item.fid, null, vm.settings.threadReadMode)
                                                 },
                                                 headlineContent = {
                                                     Text(
@@ -339,6 +344,7 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton
                     }
                 }
             }
+        }
         }
     }
 

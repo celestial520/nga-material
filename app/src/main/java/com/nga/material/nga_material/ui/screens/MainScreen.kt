@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -177,6 +179,21 @@ private fun MainScreen(vm: AppViewModel) {
             composable(Routes.LOGS) { LogsScreen(vm, nav) }
 
             composable(
+                route = Routes.SEARCH_FORUM,
+                arguments = listOf(
+                    navArgument("fid") { type = NavType.IntType },
+                    navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                SearchScreen(
+                    vm = vm,
+                    nav = nav,
+                    initialFid = entry.arguments?.getInt("fid"),
+                    initialForumName = Uri.decode(entry.arguments?.getString("name") ?: ""),
+                )
+            }
+
+            composable(
                 route = Routes.SHARE_CARD,
                 arguments = listOf(navArgument("tid") { type = NavType.IntType }),
             ) { entry ->
@@ -196,7 +213,10 @@ private fun MainScreen(vm: AppViewModel) {
 
         SnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 84.dp),
         )
 
         if (vm.showUpdateDialog) {

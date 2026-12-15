@@ -55,7 +55,7 @@ class UpdateRepository(private val context: Context) {
     suspend fun downloadApk(
         release: AppReleaseInfo,
         mirror: DownloadMirror,
-        onProgress: (Float) -> Unit,
+        onProgress: (downloaded: Long, total: Long, speedBps: Long) -> Unit,
         isCancelled: () -> Boolean,
     ): File? = withContext(Dispatchers.IO) {
         val rawUrl = release.apkDownloadUrl ?: return@withContext null
@@ -71,6 +71,8 @@ class UpdateRepository(private val context: Context) {
                 val body = resp.body ?: throw IllegalStateException("响应为空")
                 val total = body.contentLength()
                 var downloaded = 0L
+                var lastReportMs = System.currentTimeMillis()
+                var lastReportBytes = 0L
                 body.byteStream().use { input ->
                     tmp.outputStream().use { output ->
                         val buffer = ByteArray(16 * 1024)
@@ -83,10 +85,13 @@ class UpdateRepository(private val context: Context) {
                             if (n <= 0) break
                             output.write(buffer, 0, n)
                             downloaded += n
-                            if (total > 0) {
-                                onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
-                            } else {
-                                onProgress(-1f)
+                            // 约每 300ms 上报一次速度，避免主线程过度重组。
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 300L) {
+                                val speed = (downloaded - lastReportBytes) * 1000L / (now - lastReportMs).coerceAtLeast(1L)
+                                onProgress(downloaded, total, speed)
+                                lastReportMs = now
+                                lastReportBytes = downloaded
                             }
                         }
                     }
@@ -96,7 +101,7 @@ class UpdateRepository(private val context: Context) {
                     tmp.copyTo(dest, overwrite = true)
                     tmp.delete()
                 }
-                onProgress(1f)
+                onProgress(downloaded.coerceAtLeast(total), total, 0L)
                 dest
             }
         } catch (e: Exception) {

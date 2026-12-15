@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +78,7 @@ import com.nga.material.nga_material.ui.components.SaveTopicDialog
 import com.nga.material.nga_material.ui.components.SendMessageDialog
 import com.nga.material.nga_material.ui.components.UserAvatar
 import com.nga.material.nga_material.ui.components.formatPostDate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,6 +121,7 @@ fun TopicDetailScreen(
     // 收藏夹选择弹窗、离线保存进度弹窗。
     var showFolderSheet by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var hotExpanded by remember { mutableStateOf(false) }
 
     val fid = detail?.fid?.takeIf { it != 0 } ?: fidArg.takeIf { it > 0 } ?: 0
     val offlineMode = remember(tid) { vm.offlineOverride?.firstOrNull()?.tid == tid }
@@ -179,6 +184,19 @@ fun TopicDetailScreen(
         }
     }
 
+    // 连续滚动加载下一页：滚到底部时自动翻到下一页（当前分页机制下为替换式加载）。
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = listState.layoutInfo.totalItemsCount
+            last >= total - 2 && total > 0
+        }.distinctUntilChanged().collect { atBottom ->
+            if (atBottom && !loading && currentPage < totalPage) {
+                currentPage += 1
+            }
+        }
+    }
+
     LaunchedEffect(detail, initialPid) {
         if (!jumpedInitialPid && initialPid > 0 && detail != null) {
             jumpedInitialPid = true
@@ -199,10 +217,18 @@ fun TopicDetailScreen(
                     }
                 },
                 title = {
+                    // 点击标题回到主楼：不在第 1 页则跳转第 1 页，否则平滑滚动到顶部。
                     Text(
                         detail?.subject?.ifBlank { "帖子 #$tid" } ?: "帖子 #$tid",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable {
+                            if (currentPage != 1) {
+                                currentPage = 1
+                                refreshTick++
+                            }
+                            scope.launch { listState.animateScrollToItem(0) }
+                        },
                     )
                 },
                 actions = {
@@ -230,7 +256,8 @@ fun TopicDetailScreen(
                                 text = { Text("切换递进树阅读") },
                                 onClick = {
                                     menuExpanded = false
-                                    nav.openTree(tid, fid.takeIf { it > 0 }, onlyAuthorId)
+                                    vm.setThreadReadMode("tree")
+                                    nav.openTreeReplace(tid, fid.takeIf { it > 0 }, onlyAuthorId)
                                 },
                             )
                             DropdownMenuItem(
@@ -305,7 +332,7 @@ fun TopicDetailScreen(
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            Surface(tonalElevation = 3.dp, modifier = Modifier.navigationBarsPadding()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -345,7 +372,12 @@ fun TopicDetailScreen(
             }
         },
     ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { refreshTick++ },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             when {
                 loading && detail == null -> LoadingView()
                 error != null && detail == null -> ErrorRetryView(error!!, onRetry = { refreshTick++ }, vm = vm)
@@ -357,6 +389,73 @@ fun TopicDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        // 「只看此人」状态横幅，可一键关闭。
+                        if (onlyAuthorId != null) {
+                            item(key = "only_author_banner") {
+                                val name = detail?.authorId?.takeIf { it == onlyAuthorId }
+                                    ?.let { detail?.authorName } ?: "UID $onlyAuthorId"
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "正在只看 $name",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(onClick = {
+                                            onlyAuthorId = null
+                                            currentPage = 1
+                                        }) { Text("查看全部") }
+                                    }
+                                }
+                            }
+                        }
+                        // 热门回复区：主楼下方展示可折叠的热评卡片。
+                        val hotPids = detail?.hotReplies.orEmpty().toSet()
+                        val hotList = replies.filter { it.pid in hotPids && it.lou != 0 }.take(10)
+                        if (hotList.isNotEmpty()) {
+                            item(key = "hot_replies") {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            (if (hotExpanded) "▾ " else "▸ ") + "热门回复（${hotList.size}）",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { hotExpanded = !hotExpanded },
+                                        )
+                                        if (hotExpanded) {
+                                            Spacer(Modifier.height(6.dp))
+                                            for (hr in hotList) {
+                                                Text(
+                                                    "${hr.authorName.ifBlank { "匿名" }}：${com.nga.material.nga_material.core.nga.BbCodeParser.cleanCommentContent(hr.content).take(80)}",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { hr.pid?.let { jumpToPid(it) } }
+                                                        .padding(vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (hasPoll) {
                             item(key = "poll") {
                                 PollCard(
@@ -510,6 +609,7 @@ fun TopicDetailScreen(
                     }
                 }
             }
+        }
         }
     }
 

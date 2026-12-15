@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -153,6 +154,9 @@ fun ForumDetailScreen(
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 actions = {
+                    IconButton(onClick = { nav.openForumSearch(activeFid, title) }) {
+                        Icon(Icons.Default.Search, contentDescription = "版内搜索")
+                    }
                     IconButton(onClick = { essential = !essential }) {
                         Icon(
                             Icons.Default.Star,
@@ -183,7 +187,12 @@ fun ForumDetailScreen(
             }
         },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { refreshTick++ },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             if (subForums.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -288,6 +297,7 @@ fun ForumDetailScreen(
                     }
                 }
             }
+        }
         }
     }
 

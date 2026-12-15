@@ -218,4 +218,10 @@ class NgaHttpClient(
             String(resp.body?.bytes() ?: ByteArray(0), Charsets.UTF_8)
         } ?: ""
     }
+
+    companion object {
+        /** 图片/附件请求使用的官方 UA（供 Coil 等外部加载器复用，绕过防盗链）。 */
+        const val USER_AGENT = NgaAppSigner.DEFAULT_USER_AGENT
+        const val IMAGE_REFERER = "https://bbs.nga.cn/"
+    }
 }

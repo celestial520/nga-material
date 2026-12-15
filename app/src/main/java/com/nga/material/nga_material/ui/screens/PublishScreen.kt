@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,8 +90,12 @@ fun PublishScreen(
     // 标题框：新发帖、或编辑主楼时显示；编辑回复时不显示。
     val showSubjectField = !isReply || isMainEdit
     var subject by remember { mutableStateOf(editDraft?.subject.orEmpty()) }
+    // 引用回复：以可关闭横幅展示摘要，正文输入框保持空白，提交时再拼接规范 quote 前缀。
+    var quoteRef by remember {
+        mutableStateOf(if (!isEditing && vm.pendingQuote.isNotBlank()) vm.pendingQuote else "")
+    }
     var contentValue by remember {
-        val initial = if (editDraft != null) editDraft.content else vm.pendingQuote
+        val initial = if (editDraft != null) editDraft.content else ""
         mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     }
     var anonymous by remember { mutableStateOf(false) }
@@ -183,7 +188,7 @@ fun PublishScreen(
             vm.emit("请填写标题")
             return
         }
-        if (contentValue.text.isBlank()) {
+        if (contentValue.text.isBlank() && quoteRef.isBlank()) {
             vm.emit("请填写正文")
             return
         }
@@ -191,6 +196,8 @@ fun PublishScreen(
             vm.emit("请先登录账号")
             return
         }
+        // 提交时才拼接规范的引用前缀。
+        val finalContent = if (quoteRef.isNotBlank()) "$quoteRef\n${contentValue.text}" else contentValue.text
         scope.launch {
             submitting = true
             val result = runCatchingCancellable {
@@ -200,19 +207,19 @@ fun PublishScreen(
                         fid = fid,
                         pid = editDraft.pid,
                         subject = subject,
-                        content = contentValue.text,
+                        content = finalContent,
                     )
                     isReply -> vm.topicRepo.createReply(
                         tid = tid,
                         fid = fid,
                         subject = subject,
-                        content = contentValue.text,
+                        content = finalContent,
                         isAnonymous = anonymous,
                     )
                     else -> vm.topicRepo.createTopic(
                         fid = fid,
                         subject = subject,
-                        content = contentValue.text,
+                        content = finalContent,
                         isAnonymous = anonymous,
                     )
                 }
@@ -253,6 +260,12 @@ fun PublishScreen(
                         Text(if (preview) "编辑" else "预览")
                     }
                     TextButton(onClick = { submit() }, enabled = !submitting) {
+                        if (submitting) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp), strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
                         Text(
                             when {
                                 submitting -> if (isEditing) "保存中…" else "发布中…"
@@ -289,6 +302,33 @@ fun PublishScreen(
                 Spacer(Modifier.weight(1f))
                 toolbarMessage?.let {
                     Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            // 引用回复摘要横幅（可关闭），正文输入框保持空白。
+            if (quoteRef.isNotBlank()) {
+                val authorName = Regex("Reply[/\\]]\\s*([^:：\\n]+?)\\s*[:：]").find(quoteRef)?.groupValues?.get(1)?.trim()
+                    ?: Regex("(?:\\[uid=\\d+\\])?([^\\]\\[:：\\n]+?)\\s*[:：]").find(quoteRef)?.groupValues?.get(1)?.trim()
+                    ?: "楼层"
+                val lou = Regex("\\[pid=\\d+,\\d+,(\\d+)\\]").find(quoteRef)?.groupValues?.get(1)
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "正在引用 $authorName" + (lou?.let { " · #$it 楼" } ?: ""),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { quoteRef = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "取消引用", tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                    }
                 }
             }
             if (preview) {
@@ -391,20 +431,6 @@ fun PublishScreen(
                     "已附带上传凭证",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Button(
-                onClick = { submit() },
-                enabled = !submitting,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    when {
-                        submitting -> if (isEditing) "保存中…" else "发布中…"
-                        isEditing -> "保存修改"
-                        isReply -> "发表回复"
-                        else -> "发布主题"
-                    }
                 )
             }
         }

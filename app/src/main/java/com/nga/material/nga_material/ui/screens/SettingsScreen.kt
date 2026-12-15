@@ -239,6 +239,13 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
                         TextButton(onClick = { vm.removeBlockedTopic(rule.tid) }) { Text("移除") }
                     }
                 }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    OutlinedButton(onClick = { vm.pullBlockListFromCloud() }) { Text("从云端拉取") }
+                    OutlinedButton(onClick = { vm.pushBlockListToCloud() }) { Text("同步到云端") }
+                }
             }
 
             SettingSection("关注与备注管理") {

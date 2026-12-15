@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,10 +54,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(vm: AppViewModel, nav: NavController) {
+fun SearchScreen(
+    vm: AppViewModel,
+    nav: NavController,
+    initialFid: Int? = null,
+    initialForumName: String = "",
+) {
     val listState = rememberLazyListState()
     var query by remember { mutableStateOf("") }
     var forumMode by remember { mutableStateOf(false) }
+    var includeContent by remember { mutableStateOf(false) }
     var topics by remember { mutableStateOf<List<Topic>>(emptyList()) }
     var forums by remember { mutableStateOf<List<Forum>>(emptyList()) }
     var page by remember { mutableStateOf(1) }
@@ -69,6 +76,8 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
     var longPressTopic by remember { mutableStateOf<Topic?>(null) }
 
     LaunchedEffect(searchTick) {
+        // searchTick==0 是首次进入页面，不能触发空关键词搜索与 Snackbar。
+        if (searchTick <= 0) return@LaunchedEffect
         val keyword = query.trim()
         if (keyword.isEmpty()) {
             vm.emit("请输入搜索关键词")
@@ -86,7 +95,9 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
                 .onSuccess { forums = it }
                 .onFailure { error = it.message ?: "搜索失败" }
         } else {
-            runCatchingCancellable { vm.topicRepo.searchTopics(keyword, page = 1) }
+            runCatchingCancellable {
+                vm.topicRepo.searchTopics(keyword, fid = initialFid, page = 1, content = includeContent)
+            }
                 .onSuccess {
                     topics = it.topics
                     maxPage = it.maxPage
@@ -104,7 +115,9 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
             if (!forumMode && searched && count > 0 && last >= count - 3 && page < maxPage && !loading && !loadingMore) {
                 loadingMore = true
                 val nextPage = page + 1
-                runCatchingCancellable { vm.topicRepo.searchTopics(query.trim(), page = nextPage) }
+                runCatchingCancellable {
+                    vm.topicRepo.searchTopics(query.trim(), fid = initialFid, page = nextPage, content = includeContent)
+                }
                     .onSuccess {
                         topics = topics + it.topics
                         page = nextPage
@@ -119,13 +132,16 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (nav.previousBackStackEntry != null) nav.popBackStack()
-                    }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    // 作为底部 Tab（initialFid==null 且无上一页）时隐藏多余返回箭头。
+                    if (initialFid != null || nav.previousBackStackEntry != null) {
+                        IconButton(onClick = {
+                            if (nav.previousBackStackEntry != null) nav.popBackStack()
+                        }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        }
                     }
                 },
-                title = { Text("搜索") },
+                title = { Text(if (initialForumName.isNotBlank()) "版内搜索 · $initialForumName" else "搜索") },
             )
         },
     ) { padding ->
@@ -152,6 +168,13 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
             ) {
                 ModeChip("搜索帖子", selected = !forumMode) { forumMode = false }
                 ModeChip("搜索版块", selected = forumMode) { forumMode = true }
+                if (!forumMode) {
+                    FilterChip(
+                        selected = includeContent,
+                        onClick = { includeContent = !includeContent },
+                        label = { Text("包含正文", fontSize = 12.sp) },
+                    )
+                }
             }
             when {
                 loading -> LoadingView()
@@ -193,7 +216,7 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
                             onClick = {
                                 val tid = topic.tid ?: return@TopicRow
                                 vm.recordHistory(tid, topic.fid, topic.subject, topic.author)
-                                nav.openTopic(tid, topic.fid)
+                                nav.openTopicAuto(tid, topic.fid, topic.authorId, vm.settings.threadReadMode)
                             },
                             onLongClick = { longPressTopic = topic },
                         )
@@ -222,7 +245,7 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
                 longPressTopic = null
                 topic.tid?.let { tid ->
                     vm.recordHistory(tid, topic.fid, topic.subject, topic.author)
-                    nav.openTopic(tid, topic.fid)
+                    nav.openTopicAuto(tid, topic.fid, topic.authorId, vm.settings.threadReadMode)
                 }
             },
         )

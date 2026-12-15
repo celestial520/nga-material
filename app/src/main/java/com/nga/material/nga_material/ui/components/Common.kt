@@ -68,6 +68,32 @@ fun EmptyView(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** 格式化字节数为可读大小（如 12.4 MB / 480 KB）。 */
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format("%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format("%.1f MB", mb)
+    return String.format("%.2f GB", mb / 1024.0)
+}
+
+/** 格式化下载速度为可读串（如 3.2 MB/s / 480 KB/s）。 */
+fun formatSpeed(bytesPerSec: Long): String =
+    if (bytesPerSec <= 0L) "0 KB/s" else "${formatBytes(bytesPerSec)}/s"
+
+/** 清洗 GitHub release.body 的 Markdown 符号，便于原生 Text 展示。 */
+fun cleanReleaseNotes(raw: String): String = raw
+    .lineSequence()
+    .map { line ->
+        line.replace(Regex("^#{1,6}\\s*"), "")
+            .replace("**", "")
+            .replace("`", "")
+            .replace(Regex("^\\[([^]]+)\\]\\(([^)]+)\\)"), "$1 ($2)")
+    }
+    .joinToString("\n")
+    .trim()
+
 fun formatTimestamp(ms: Long): String {
     if (ms <= 0L) return ""
     val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
@@ -130,15 +156,25 @@ fun parseTitleFont(raw: String?): TitleFontStyle {
     )
 }
 
+/**
+ * 规范化 NGA 图片地址 —— 严格对标 v1.1.22 normalizeImageUrl。
+ * 修复帖子图片不显示：旧域名替换为有效 CDN，相对路径补全。
+ */
 fun normalizeImageUrl(url: String): String {
-    var u = url.trim()
-    if (u.startsWith("//")) u = "https:$u"
-    u = u.replace("://img.nga.178.com", "://img.nga.cn")
-        .replace("://img4.ngacn.cc", "://img4.nga.cn")
-        .replace("://img.ngacn.cc", "://img.nga.cn")
-    if (!u.startsWith("http://") && !u.startsWith("https://")) {
-        if (u.startsWith("/")) return "https://nga.cn$u"
-        return "https://img.nga.cn/$u"
-    }
-    return u
+    var stripped = url.trim()
+    if (stripped.isEmpty()) return stripped
+    if (stripped.startsWith("//")) stripped = "https:$stripped"
+
+    // 统一旧域名（在补全路径之前处理 absolute URL）
+    stripped = stripped
+        .replace("img.ngacn.cc", "img.nga.178.com")
+        .replace("img4.ngacn.cc", "img4.nga.cn")
+
+    if (stripped.startsWith("http://") || stripped.startsWith("https://")) return stripped
+
+    if (stripped.startsWith("./")) stripped = stripped.removePrefix("./")
+    if (stripped.startsWith("mon_")) return "https://img.nga.178.com/attachments/$stripped"
+    if (stripped.startsWith("/attachments/")) return "https://img.nga.178.com$stripped"
+    if (stripped.startsWith("/")) return "https://bbs.nga.cn$stripped"
+    return "https://img.nga.178.com/attachments/$stripped"
 }

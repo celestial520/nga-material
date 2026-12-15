@@ -195,34 +195,33 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
                         }
                     }
 
+                    Text(
+                        "生成范围（勾选楼层）",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            "勾选要放入长图的楼层",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "全选",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary,
+                        Text("当前层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable {
-                                selected = data.replies.indices.toSet()
-                            }.padding(6.dp),
-                        )
-                        Text(
-                            "取消全选",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable {
-                                selected = emptySet()
-                            }.padding(6.dp),
-                        )
+                                selected = (selected.firstOrNull() ?: 0).let { setOf(it) }
+                            }.padding(4.dp))
+                        Text("前3层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { selected = (0 until 3.coerceAtMost(data.replies.size)).toSet() }.padding(4.dp))
+                        Text("前5层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { selected = (0 until 5.coerceAtMost(data.replies.size)).toSet() }.padding(4.dp))
+                        Text("前10层", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { selected = (0 until 10.coerceAtMost(data.replies.size)).toSet() }.padding(4.dp))
+                        Text("全选", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { selected = data.replies.indices.toSet() }.padding(4.dp))
+                        Text("清空", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { selected = emptySet() }.padding(4.dp))
                     }
 
                     LazyColumn(

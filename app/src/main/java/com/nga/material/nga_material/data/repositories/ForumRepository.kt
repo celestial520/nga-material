@@ -134,23 +134,7 @@ class ForumRepository(
             charset = Charsets.UTF_8,
             decodeCharset = client.gbk,
         )
-        val root = parseJsonObject(raw) ?: return emptyList()
-        val result = root["0"] ?: root.obj("data") ?: root
-        val list = ArrayList<Forum>()
-        fun collect(element: JsonElement?) {
-            when (element) {
-                is JsonArray -> element.filterIsInstance<JsonObject>().forEach { obj ->
-                    val stid = obj.intOrNull("stid")?.takeIf { it != 0 }
-                    val fid = if (stid != null) stid else obj.intOrNull("fid") ?: return@forEach
-                    val name = unescapeHtml(obj.str("name"))
-                    if (name.isNotEmpty()) list.add(Forum(fid, name, if (stid != null) 1 else 0))
-                }
-                is JsonObject -> element.values.forEach { collect(it) }
-                else -> Unit
-            }
-        }
-        collect(result)
-        return list.distinctBy { it.key }
+        return parseCloudFavouriteJson(raw)
     }
 
     /**
@@ -170,6 +154,35 @@ class ForumRepository(
     }
 
     companion object {
+        /** 解析云端收藏 JSON：真实返回 {"data":{"0":{"0":{fid,name},...}}}，兼容 data 包裹与裸对象。 */
+        fun parseCloudFavouriteJson(raw: String): List<Forum> {
+            val root = parseJsonObject(raw) ?: return emptyList()
+            val dataNode = root.obj("data") ?: root
+            val result = dataNode["0"] ?: dataNode
+            val list = ArrayList<Forum>()
+            fun addIfForum(obj: JsonObject): Boolean {
+                val stid = obj.intOrNull("stid")?.takeIf { it != 0 }
+                val fid = stid ?: obj.intOrNull("fid") ?: return false
+                val name = unescapeHtml(obj.str("name"))
+                if (name.isEmpty()) return false
+                list.add(Forum(fid, name, if (stid != null) 1 else 0))
+                return true
+            }
+            fun collect(element: JsonElement?) {
+                when (element) {
+                    is JsonArray -> element.filterIsInstance<JsonObject>().forEach { obj ->
+                        if (!addIfForum(obj)) obj.values.forEach { collect(it) }
+                    }
+                    is JsonObject -> {
+                        if (!addIfForum(element)) element.values.forEach { collect(it) }
+                    }
+                    else -> Unit
+                }
+            }
+            collect(result)
+            return list.distinctBy { it.key }
+        }
+
         val DEFAULT_FORUMS = listOf(
             Forum(7, "艾泽拉斯议事厅"),
             Forum(-7, "大漩涡"),

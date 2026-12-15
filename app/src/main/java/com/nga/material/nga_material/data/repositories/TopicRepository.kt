@@ -1,5 +1,7 @@
 package com.nga.material.nga_material.data.repositories
 
+import com.nga.material.nga_material.core.AppLogger
+import com.nga.material.nga_material.core.NgaPresets
 import com.nga.material.nga_material.core.nga.NameUtils
 import com.nga.material.nga_material.core.nga.NgaAppSigner
 import com.nga.material.nga_material.core.nga.NgaHtmlTopicParser
@@ -190,6 +192,14 @@ class TopicRepository(
         return parseTopicList(raw, null)
     }
 
+    /**
+     * 帖子详情加载策略链（1:1 复刻 v1.1.22 _TopicFetchStrategy）：
+     * 1) APP_SIGNED_HTML 官方 App 签名 HTML 主通道 __output=17
+     * 2) DESKTOP_HTML  桌面网页 HTML（GB18030/UTF-8 自适应）
+     * 3) VERBOSE_JSON  __output=11 JSON
+     * 4) GUEST_NO_COOKIE 无 Cookie 公开帖子兜底
+     * Web JSON __output=8 绝不再作为主通道。
+     */
     suspend fun getTopicDetail(
         tid: Int,
         page: Int = 1,
@@ -197,44 +207,177 @@ class TopicRepository(
         authorId: Int? = null,
         fid: Int? = null,
     ): TopicDetailData {
-        // 优先网页 JSON 通道：数据完整（贴条、真实头像、发帖时间、赞踩与投票）
-        val raw = runCatching {
-            client.getText(
-                "read.php?__output=8&tid=$tid&page=$page" +
-                    (authorId?.let { "&authorid=$it" } ?: "") +
-                    (pid?.let { "&pid=$it" } ?: ""),
-                gbk = true,
-            )
-        }.getOrDefault("")
-        if (raw.isNotBlank()) {
-            val parsed = parseTopicDetailJson(raw, tid, fid, page)
-            if (parsed != null && parsed.replies.isNotEmpty()) return parsed
+        val query = buildString {
+            append("tid=$tid&page=$page")
+            authorId?.let { append("&authorid=$it") }
+            pid?.let { append("&pid=$it") }
         }
-        // 降级：官方 App 签名 __output=17 + HTML 解析
-        val signed = runCatching {
-            val fields = signedFields(
-                params = mapOf(
-                    "tid" to tid.toString(),
-                    "pid" to (pid?.toString() ?: ""),
-                    "topid" to "",
-                    "authorid" to (authorId?.toString() ?: ""),
-                    "opt" to "",
-                    "page" to page.toString(),
-                    "__localres" to "1",
-                ),
-                output = "17",
-            )
-            client.postSigned("${NgaAppSigner.APP_API_BASE_URL}/read.php", fields)
-        }.getOrDefault("")
-        val signedMap = parseJsonObject(signed)
-        val html = signedMap?.str("html", "") ?: ""
-        if (html.isNotEmpty()) {
-            val parsed = NgaHtmlTopicParser.parseTopicHtml(html, tid, page)
+        return fetchTopicDetailWithFallback(
+            baseQuery = query,
+            tid = tid,
+            pid = pid,
+            authorId = authorId,
+            page = page,
+            fid = fid,
+        )
+    }
+
+    /** 按楼层 pid 定位帖子，与主通道走同一策略链。 */
+    suspend fun getTopicByPid(pid: Int, page: Int = 1, fid: Int? = null): TopicDetailData {
+        return fetchTopicDetailWithFallback(
+            baseQuery = "pid=$pid",
+            pid = pid,
+            page = page,
+            fid = fid,
+        )
+    }
+
+    private suspend fun fetchTopicDetailWithFallback(
+        baseQuery: String,
+        tid: Int? = null,
+        pid: Int? = null,
+        authorId: Int? = null,
+        page: Int,
+        fid: Int? = null,
+    ): TopicDetailData {
+        var firstError: Throwable? = null
+
+        // 1) 官方 App 签名 HTML 主通道
+        try {
+            val parsed = fetchByAppSignedHtml(tid, pid, authorId, page)
             if (parsed != null) {
-                return parsed.copy(tid = tid, fid = fid ?: parsed.fid, currentPage = page)
+                AppLogger.info("TopicRepo", "帖子详情通过官方 App 通道加载成功 ($baseQuery)")
+                return normalizeDetail(parsed, tid, pid, fid, page)
             }
+        } catch (e: Exception) {
+            firstError = firstError ?: e
+            AppLogger.warn("TopicRepo", "APP_SIGNED_HTML 失败 ($baseQuery)", e.message ?: "")
         }
-        throw IllegalStateException("帖子详情加载失败，请检查网络或稍后重试")
+
+        // 2) 桌面网页 HTML 兜底
+        try {
+            val html = client.getText(
+                "read.php?$baseQuery",
+                gbk = false, // 自适应解码：Content-Type 声明 GBK 时自动用中文字符集
+                headers = mapOf("Connection" to "close"),
+                uaOverride = NgaPresets.DESKTOP_UA,
+            )
+            val parsed = NgaHtmlTopicParser.parseTopicHtml(html, tid, page)
+            if (parsed != null && parsed.replies.isNotEmpty()) {
+                AppLogger.info("TopicRepo", "帖子详情通过桌面网页 HTML 兜底加载成功 ($baseQuery)")
+                return normalizeDetail(parsed, tid, pid, fid, page)
+            }
+        } catch (e: Exception) {
+            firstError = firstError ?: e
+            AppLogger.warn("TopicRepo", "DESKTOP_HTML 失败 ($baseQuery)", e.message ?: "")
+        }
+
+        // 3) VERBOSE_JSON __output=11
+        try {
+            val raw = client.getText(
+                "read.php?__output=11&$baseQuery",
+                gbk = true,
+                headers = mapOf("Connection" to "close", "User-Agent" to NgaPresets.WINDOWS_PHONE_UA),
+            )
+            val parsed = parseTopicDetailJson(raw, tid ?: 0, fid, page)
+            if (parsed != null && parsed.replies.isNotEmpty()) {
+                AppLogger.info("TopicRepo", "帖子详情通过 VERBOSE_JSON 兜底加载成功 ($baseQuery)")
+                return normalizeDetail(parsed, tid, pid, fid, page)
+            }
+        } catch (e: Exception) {
+            firstError = firstError ?: e
+            AppLogger.warn("TopicRepo", "VERBOSE_JSON 失败 ($baseQuery)", e.message ?: "")
+        }
+
+        // 4) GUEST_NO_COOKIE 无 Cookie 公开帖子兜底 + 截断容错
+        try {
+            val raw = client.getText(
+                "read.php?__output=8&$baseQuery",
+                gbk = true,
+                withCookie = false,
+                headers = mapOf("Connection" to "close"),
+            )
+            val parsed = parseTopicDetailJson(raw, tid ?: 0, fid, page)
+            if (parsed != null && parsed.replies.isNotEmpty()) {
+                AppLogger.warn("TopicRepo", "帖子详情通过 GUEST_NO_COOKIE 兜底加载成功 ($baseQuery)")
+                return normalizeDetail(parsed, tid, pid, fid, page)
+            }
+        } catch (e: Exception) {
+            firstError = firstError ?: e
+            AppLogger.warn("TopicRepo", "GUEST_NO_COOKIE 失败 ($baseQuery)", e.message ?: "")
+        }
+
+        throw IllegalStateException(
+            "帖子详情加载失败，请检查网络或稍后重试",
+            firstError,
+        )
+    }
+
+    private fun normalizeDetail(
+        parsed: TopicDetailData,
+        tid: Int?,
+        pid: Int?,
+        fid: Int?,
+        page: Int,
+    ): TopicDetailData {
+        val pidHint = if (parsed.tid == 0) tid else null
+        return parsed.copy(
+            tid = if (parsed.tid != 0) parsed.tid else (tid ?: 0),
+            fid = fid?.takeIf { it > 0 } ?: parsed.fid,
+            currentPage = page,
+        )
+    }
+
+    /** 官方 App 签名通道：POST ngabbs.com/read.php + __output=17，UTF-8 解码，JSON 包 html 交解析器。 */
+    private suspend fun fetchByAppSignedHtml(
+        tid: Int?,
+        pid: Int?,
+        authorId: Int?,
+        page: Int,
+    ): TopicDetailData? {
+        val fields = signedFields(
+            params = mapOf(
+                "tid" to (tid?.toString() ?: ""),
+                "pid" to (pid?.toString() ?: ""),
+                "topid" to "",
+                "authorid" to (authorId?.toString() ?: ""),
+                "opt" to "",
+                "page" to page.toString(),
+                "__localres" to "1",
+            ),
+            output = "17",
+        )
+        val body = client.postSigned("${NgaAppSigner.APP_API_BASE_URL}/read.php", fields)
+        val map = parseJsonObject(body) ?: throw IllegalStateException("官方 App 通道返回非 JSON")
+        if (map.str("error_code") == "15") {
+            throw IllegalStateException("访问过于频繁，请稍后再试")
+        }
+        val html = map.str("html", "")
+        val template = map.str("template", "")
+        val msg = map.str("msg", "")
+        if (html.isEmpty()) {
+            if (msg.isNotEmpty()) throw IllegalStateException(msg)
+            throw IllegalStateException("官方 App 通道返回空内容")
+        }
+        val looksLikeError = template == "std_error" ||
+            (html.contains("<!--msginfostart-->") && !html.contains("commonui.postArg.proc("))
+        if (looksLikeError) {
+            val text = extractMsgInfo(html) ?: msg.ifEmpty { "NGA 返回错误页面" }
+            throw IllegalStateException(text)
+        }
+        val parsed = NgaHtmlTopicParser.parseTopicHtml(html, tid, page)
+        if (parsed == null) {
+            if (pid != null && template == "read") throw IllegalStateException("目标楼层已删除或不可见")
+            throw IllegalStateException("官方 App 通道 HTML 未提取到有效楼层")
+        }
+        return parsed
+    }
+
+    private fun extractMsgInfo(html: String): String? {
+        val raw = Regex("<!--msginfostart-->([\\s\\S]*?)<!--msginfoend-->", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1) ?: return null
+        val text = raw.replace(Regex("<!--[\\s\\S]*?-->|<[^>]+>"), "").trim()
+        return text.takeIf { it.isNotEmpty() }
     }
 
     fun parseTopicDetailJson(raw: String, tid: Int, fid: Int?, page: Int): TopicDetailData? {

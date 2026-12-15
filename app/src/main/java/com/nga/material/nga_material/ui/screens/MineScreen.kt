@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +55,7 @@ import com.nga.material.nga_material.ui.components.UserAvatar
 @Composable
 fun MineScreen(vm: AppViewModel, nav: NavController) {
     var showAccountDialog by remember { mutableStateOf(false) }
+    var cookieInput by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -116,6 +119,9 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                     MineEntry(Icons.Default.AccountCircle, "个人主页", "查看我的主题、回复与签名") {
                         if (acc != null) nav.openProfile(acc.uid, acc.username) else nav.navigate(Routes.LOGIN)
                     }
+                    MineEntry(Icons.Default.Person, "关注与用户备注", "查看/取消关注、编辑或删除用户备注") {
+                        nav.navigate(Routes.SETTINGS)
+                    }
                     MineEntry(Icons.Default.Settings, "设置", "主题配色、桌面图标、字号、黑名单与关注备注") {
                         nav.navigate(Routes.SETTINGS)
                     }
@@ -176,7 +182,23 @@ fun MineScreen(vm: AppViewModel, nav: NavController) {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cookieInput,
+                        onValueChange = { cookieInput = it },
+                        label = { Text("粘贴 NGA Cookie 导入") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 2,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            if (cookieInput.isBlank()) {
+                                vm.emit("请先粘贴 Cookie")
+                            } else {
+                                vm.importCookies(cookieInput)
+                                cookieInput = ""
+                                showAccountDialog = false
+                            }
+                        }) { Text("Cookie 导入") }
                         OutlinedButton(onClick = {
                             showAccountDialog = false
                             nav.navigate(Routes.LOGIN)

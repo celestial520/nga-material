@@ -48,9 +48,11 @@ fun InAppUpdateDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = release.body.ifBlank { "点击下载并安装最新版本。" },
+                    text = cleanReleaseNotes(release.body).ifBlank { "点击下载并安装最新版本。" },
                     fontSize = 13.sp,
-                    modifier = Modifier.heightIn(max = 180.dp),
+                    modifier = Modifier
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState()),
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("更新下载线路", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -79,13 +81,19 @@ fun InAppUpdateDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            "下载中 ${(vm.updateProgress * 100).toInt()}%",
+                            "下载中 ${(vm.updateProgress * 100).toInt()}%  " +
+                                "${formatBytes(vm.updateDownloadedBytes)} / ${formatBytes(vm.updateTotalBytes)}  " +
+                                formatSpeed(vm.updateSpeedBytesPerSec),
                             fontSize = 12.sp,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     } else {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text("下载中…", fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                        Text(
+                            "下载中… ${formatSpeed(vm.updateSpeedBytesPerSec)}",
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
                 vm.updateStatus?.let { status ->

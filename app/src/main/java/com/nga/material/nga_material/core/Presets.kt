@@ -41,4 +41,8 @@ object NgaPresets {
     fun baseUrl(key: String): String = baseUrls.firstOrNull { it.key == key }?.url ?: baseUrls.first().url
     fun userAgent(key: String): String = userAgents.firstOrNull { it.key == key }?.userAgent ?: userAgents.first().userAgent
     const val LOGIN_URL_PATH = "nuke.php?__lib=login&__act=account&login"
+
+    const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    const val WINDOWS_PHONE_UA = "NGA_WP_JW/(;WINDOWS)"
 }

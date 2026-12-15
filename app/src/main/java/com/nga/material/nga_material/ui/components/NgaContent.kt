@@ -8,8 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -46,9 +49,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.nga.material.nga_material.core.nga.BbBlock
 import com.nga.material.nga_material.core.nga.BbCodeParser
 import com.nga.material.nga_material.core.nga.BbSpanType
+import com.nga.material.nga_material.core.nga.NgaHttpClient
 import com.nga.material.nga_material.core.nga.VoteParser
 
 @Composable
@@ -96,17 +102,53 @@ private fun BbBlockView(
     when (block) {
         is BbBlock.Rich -> RichTextView(block, fontScale, lineHeightMult)
         is BbBlock.Image -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
             val url = normalizeImageUrl(block.url)
-            AsyncImage(
-                model = url,
-                contentDescription = "帖子图片",
-                contentScale = ContentScale.FillWidth,
+            var retryKey by remember { mutableStateOf(0) }
+            val request = remember(url, retryKey, context) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .addHeader("Referer", NgaHttpClient.IMAGE_REFERER)
+                    .addHeader("User-Agent", NgaHttpClient.USER_AGENT)
+                    .crossfade(true)
+                    .build()
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 60.dp, max = 420.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { onOpenImage(url) },
-            )
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                contentAlignment = Alignment.Center,
+            ) {
+                SubcomposeAsyncImage(
+                    model = request,
+                    contentDescription = "帖子图片",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
+                        .heightIn(min = 48.dp, max = 640.dp)
+                        .clickable { onOpenImage(url) },
+                    loading = {
+                        Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp), strokeWidth = 2.dp,
+                            )
+                        }
+                    },
+                    error = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .clickable { retryKey++ },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("图片加载失败，点击重试", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                )
+            }
         }
         is BbBlock.Collapse -> {
             var expanded by remember(block) { mutableStateOf(false) }
@@ -145,11 +187,11 @@ private fun BbBlockView(
                     .fillMaxWidth()
                     .then(if (clickable) Modifier.clickable { block.targetPid?.let(onOpenPid) } else Modifier),
             ) {
-                Row(modifier = Modifier.padding(8.dp)) {
+                Row(modifier = Modifier.padding(8.dp).height(IntrinsicSize.Min)) {
                     Box(
                         modifier = Modifier
                             .width(3.dp)
-                            .heightIn(min = 24.dp)
+                            .fillMaxHeight()
                             .background(MaterialTheme.colorScheme.primary),
                     )
                     Spacer(Modifier.width(8.dp))
@@ -230,8 +272,17 @@ private fun RichTextView(block: BbBlock.Rich, fontScale: Double, lineHeightMult:
                     placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
                 ),
             ) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val request = remember(imageUrl) {
+                    ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .addHeader("Referer", NgaHttpClient.IMAGE_REFERER)
+                        .addHeader("User-Agent", NgaHttpClient.USER_AGENT)
+                        .crossfade(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = imageUrl,
+                    model = request,
                     contentDescription = "表情",
                     contentScale = ContentScale.FillHeight,
                     modifier = Modifier.fillMaxSize(),

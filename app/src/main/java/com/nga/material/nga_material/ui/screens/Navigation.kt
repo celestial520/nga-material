@@ -18,6 +18,7 @@ object Routes {
     const val BACKUP = "backup"
     const val FAVOURITES = "favourites"
     const val LOGS = "logs"
+    const val SEARCH_FORUM = "searchforum/{fid}?name={name}"
     const val SHARE_CARD = "sharecard/{tid}"
     const val PHOTO = "photo?url={url}"
 }
@@ -42,6 +43,28 @@ fun NavController.openTree(tid: Int, fid: Int? = null, authorId: Int? = null) {
     navigate("tree/$tid?fid=${fid ?: -1}&authorId=${authorId ?: 0}")
 }
 
+/** 按持久化阅读模式自动打开帖子：tree 走递进树，list 走普通列表。 */
+fun NavController.openTopicAuto(tid: Int, fid: Int?, authorId: Int?, readMode: String) {
+    if (readMode == "tree") {
+        openTree(tid, fid, authorId)
+    } else {
+        openTopic(tid, fid, authorId = authorId)
+    }
+}
+
+/** 切换阅读模式时替换当前帖子页，避免叠加返回栈。 */
+fun NavController.openTreeReplace(tid: Int, fid: Int?, authorId: Int?) {
+    navigate("tree/$tid?fid=${fid ?: -1}&authorId=${authorId ?: 0}") {
+        popUpTo("topic/$tid") { inclusive = true }
+    }
+}
+
+fun NavController.openTopicReplace(tid: Int, fid: Int?, authorId: Int?) {
+    navigate("topic/$tid?fid=${fid ?: -1}&page=1&pid=0&authorId=${authorId ?: 0}") {
+        popUpTo("tree/$tid") { inclusive = true }
+    }
+}
+
 fun NavController.openPublish(fid: Int, tid: Int = 0) {
     navigate("publish/$fid/$tid")
 }
@@ -56,4 +79,8 @@ fun NavController.openMessage(did: Int) {
 
 fun NavController.openPhoto(url: String) {
     navigate("photo?url=${Uri.encode(url)}")
+}
+
+fun NavController.openForumSearch(fid: Int, name: String) {
+    navigate("searchforum/$fid?name=${Uri.encode(name)}")
 }

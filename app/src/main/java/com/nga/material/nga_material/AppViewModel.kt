@@ -93,6 +93,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var updateProgress by mutableStateOf(0f)
         private set
+    var updateDownloadedBytes by mutableStateOf(0L)
+        private set
+    var updateTotalBytes by mutableStateOf(0L)
+        private set
+    var updateSpeedBytesPerSec by mutableStateOf(0L)
+        private set
     var updateStatus by mutableStateOf<String?>(null)
 
     private var downloadJob: Job? = null
@@ -199,6 +205,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun removeBlockWord(word: String) {
         updateSettings { it.copy(blockWords = it.blockWords - word) }
     }
+
+    /** 从云端拉取黑名单并合并到本地设置。 */
+    fun pullBlockListFromCloud() {
+        if (defaultAccount == null) {
+            emit("请先登录账号")
+            return
+        }
+        viewModelScope.launch {
+            runCatchingCancellableCompat { userRepo.getBlockInfo() }
+                .onSuccess { info ->
+                    updateSettings { s ->
+                        s.copy(
+                            blockUsers = (s.blockUsers + info.blockUserList).toSet(),
+                            blockWords = (s.blockWords + info.blockWordList).toSet(),
+                        )
+                    }
+                    emit("已从云端拉取黑名单（用户 ${info.blockUserList.size} · 词 ${info.blockWordList.size}）")
+                }
+                .onFailure { emit("拉取黑名单失败：${it.message}") }
+        }
+    }
+
+    /** 把本地黑名单同步到云端。 */
+    fun pushBlockListToCloud() {
+        if (defaultAccount == null) {
+            emit("请先登录账号")
+            return
+        }
+        viewModelScope.launch {
+            val s = settings
+            val info = com.nga.material.nga_material.data.BlockInfoData(
+                blockUserList = s.blockUsers.toList(),
+                blockWordList = s.blockWords.toList(),
+            )
+            runCatchingCancellableCompat { userRepo.setBlockInfo(info) }
+                .onSuccess { emit("黑名单已同步到云端") }
+                .onFailure { emit("同步黑名单失败：${it.message}") }
+        }
+    }
+
+    private inline fun <T> runCatchingCancellableCompat(block: () -> T): Result<T> =
+        com.nga.material.nga_material.core.runCatchingCancellable(block)
 
     fun setFollowedUser(uid: String, name: String, followed: Boolean) {
         updateSettings {
@@ -398,6 +446,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         downloadJob?.cancel()
         updateDownloading = true
         updateProgress = 0f
+        updateDownloadedBytes = 0L
+        updateTotalBytes = release.apkSize ?: 0L
+        updateSpeedBytesPerSec = 0L
         updateStatus = null
         downloadJob = viewModelScope.launch {
             val scope = this
@@ -405,7 +456,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val file = updateRepo.downloadApk(
                     release = release,
                     mirror = mirror,
-                    onProgress = { p -> updateProgress = p },
+                    onProgress = { downloaded, total, speed ->
+                        updateDownloadedBytes = downloaded
+                        if (total > 0) updateTotalBytes = total
+                        updateSpeedBytesPerSec = speed
+                        updateProgress = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
+                    },
                     isCancelled = { !scope.isActive },
                 )
                 if (file != null) {

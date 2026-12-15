@@ -115,7 +115,12 @@ fun NotificationsMessagesScreen(vm: AppViewModel, nav: NavController) {
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { refreshTick++ },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = {
                     Text(if (vm.unreadCount > 0) "提醒通知（${vm.unreadCount}）" else "提醒通知")
@@ -249,6 +254,7 @@ fun NotificationsMessagesScreen(vm: AppViewModel, nav: NavController) {
                     }
                 }
             }
+        }
         }
     }
 

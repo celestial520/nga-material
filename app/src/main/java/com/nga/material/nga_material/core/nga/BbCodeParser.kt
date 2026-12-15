@@ -68,7 +68,7 @@ object BbCodeParser {
         s = brRegex.replace(s, "\n")
         s = NgaHtmlTopicParser.unescapeHtml(s)
         s = replyToPrefixRegex.replace(s, "")
-        return s.trimStart()
+        return s.trimStart().replace(Regex("\\n{3,}"), "\n\n")
     }
 
     fun parse(raw: String): List<BbBlock> {
@@ -78,6 +78,8 @@ object BbCodeParser {
         s = NgaHtmlTopicParser.unescapeHtml(s)
         // [list]/[*]：去掉标签文本，[*] 转为项目换行，避免原样暴露标签
         s = listItemRegex.replace(s, "\n• ")
+        // 折叠首尾及段内多余连续空行，让排版紧凑自然
+        s = s.replace(Regex("\\n{3,}"), "\n\n").trim()
         return parseBlocks(s)
     }
 
