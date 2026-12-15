@@ -5,6 +5,21 @@ import 'package:nga_material/core/page_transitions.dart';
 import 'package:nga_material/ui/widgets/spring_popup_menu.dart';
 
 void main() {
+  group('PhysicsSpringCurve - 真物理弹簧数值', () {
+    test('端点精确且存在真实物理过冲', () {
+      final curve = PhysicsSpringCurve();
+      expect(curve.transform(0.0), 0.0);
+      expect(curve.transform(1.0), 1.0);
+      var maxVal = 0.0;
+      for (var i = 1; i < 100; i++) {
+        final t = 0.1 + (0.7 - 0.1) * i / 100;
+        final v = curve.transform(t);
+        if (v > maxVal) maxVal = v;
+      }
+      expect(maxVal, greaterThan(1.0));
+    });
+  });
+
   group('computeSourceContainerMetrics - 纯函数数值', () {
     const screen = Size(400, 800);
     const origin = Rect.fromLTWH(40, 100, 200, 160);
@@ -62,14 +77,16 @@ void main() {
           home: Scaffold(
             body: Center(
               child: TextButton(
-                onPressed: () => navigatorKey.currentState!.push(
-                  SourceContainerPageRoute<void>(
+                onPressed: () {
+                  final route = SourceContainerPageRoute<void>(
                     sourceRect: const Rect.fromLTWH(20, 80, 180, 120),
                     builder: (_) => const Scaffold(
                       body: Center(child: Text('容器页面')),
                     ),
-                  ),
-                ),
+                  );
+                  expect(route.opaque, isFalse);
+                  navigatorKey.currentState!.push(route);
+                },
                 child: const Text('打开容器'),
               ),
             ),
@@ -127,6 +144,58 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('打开选项页'), findsOneWidget);
       expect(find.text('弹簧选项页'), findsNothing);
+    });
+  });
+
+  group('showSpringMenu - 导出菜单与 trailingText', () {
+    testWidgets('带计数文字菜单项正常渲染并回传选中值', (tester) async {
+      String? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: TextButton(
+                  onPressed: () async {
+                    picked = await showSpringMenu<String>(
+                      context: ctx,
+                      anchorRect: const Rect.fromLTWH(600, 40, 48, 48),
+                      items: const [
+                        SpringPopupMenuItem(
+                          value: 'follow',
+                          label: '关注此人',
+                          icon: Icons.person_add_alt_1_outlined,
+                          trailingText: '12',
+                        ),
+                        SpringPopupMenuItem(
+                          value: 'note',
+                          label: '添加备注',
+                          trailingText: '3',
+                        ),
+                      ],
+                    );
+                  },
+                  child: const Text('打开悬浮菜单'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('打开悬浮菜单'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('关注此人'), findsOneWidget);
+      expect(find.text('12'), findsOneWidget);
+      expect(find.text('添加备注'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+
+      await tester.tap(find.text('添加备注'));
+      await tester.pumpAndSettle();
+      expect(picked, 'note');
+      expect(find.text('添加备注'), findsNothing);
     });
   });
 

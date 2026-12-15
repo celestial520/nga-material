@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
+import '../../core/page_transitions.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
 import '../../data/models/vote.dart';
@@ -119,130 +120,53 @@ class ReplyCard extends ConsumerWidget {
     int followCount,
     int noteCount,
   ) async {
-    final box = anchorContext.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final overlay =
-        Navigator.of(anchorContext).overlay?.context.findRenderObject()
-            as RenderBox?;
-    if (overlay == null) return;
-
-    final topLeft = box.localToGlobal(
-      Offset(0, box.size.height + 6),
-      ancestor: overlay,
-    );
-    final position = RelativeRect.fromLTRB(
-      topLeft.dx,
-      topLeft.dy,
-      overlay.size.width - topLeft.dx - 240,
-      overlay.size.height - topLeft.dy,
-    );
-    final errorColor = Theme.of(anchorContext).colorScheme.error;
-
-    final action = await showMenu<String>(
+    final action = await showSpringMenu<String>(
       context: anchorContext,
-      position: position,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      anchorRect: captureWidgetRect(anchorContext),
       items: [
         if (onViewProfile != null)
-          const PopupMenuItem(
+          const SpringPopupMenuItem(
             value: 'profile',
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.person_outline, size: 20),
-              title: Text('查看资料'),
-            ),
+            label: '查看资料',
+            icon: Icons.person_outline,
           ),
         if (onOnlyThisAuthor != null)
-          PopupMenuItem(
+          SpringPopupMenuItem(
             value: 'only_author',
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                isFilteringAuthor ? Icons.filter_alt_off : Icons.manage_search,
-                size: 20,
-              ),
-              title: Text(isFilteringAuthor ? '查看全部楼层' : '只看此人'),
-            ),
+            label: isFilteringAuthor ? '查看全部楼层' : '只看此人',
+            icon: isFilteringAuthor
+                ? Icons.filter_alt_off
+                : Icons.manage_search,
           ),
         if (onSendMessage != null && uidKey.isNotEmpty)
-          const PopupMenuItem(
+          const SpringPopupMenuItem(
             value: 'pm',
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.mail_outline, size: 20),
-              title: Text('发送私信'),
-            ),
+            label: '发送私信',
+            icon: Icons.mail_outline,
           ),
         if (onToggleFollow != null && uidKey.isNotEmpty)
-          PopupMenuItem(
+          SpringPopupMenuItem(
             value: 'follow',
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                isFollowed
-                    ? Icons.person_remove_outlined
-                    : Icons.person_add_alt_1_outlined,
-                size: 20,
-              ),
-              title: Row(
-                children: [
-                  Expanded(child: Text(isFollowed ? '取消关注' : '关注此人')),
-                  Text(
-                    '$followCount',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(anchorContext)
-                          .colorScheme
-                          .onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            label: isFollowed ? '取消关注' : '关注此人',
+            icon: isFollowed
+                ? Icons.person_remove_outlined
+                : Icons.person_add_alt_1_outlined,
+            trailingText: '$followCount',
           ),
         if (onEditNote != null && uidKey.isNotEmpty)
-          PopupMenuItem(
+          SpringPopupMenuItem(
             value: 'note',
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.sell_outlined, size: 20),
-              title: Row(
-                children: [
-                  Expanded(child: Text(hasNote ? '修改备注' : '添加备注')),
-                  Text(
-                    '$noteCount',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(anchorContext)
-                          .colorScheme
-                          .onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            label: hasNote ? '修改备注' : '添加备注',
+            icon: Icons.sell_outlined,
+            trailingText: '$noteCount',
           ),
-        if (onBlockUser != null) ...[
-          const PopupMenuDivider(),
-          PopupMenuItem(
+        if (onBlockUser != null)
+          const SpringPopupMenuItem(
             value: 'block',
-            child: ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                Icons.person_off_outlined,
-                size: 20,
-                color: errorColor,
-              ),
-              title: Text('屏蔽此人', style: TextStyle(color: errorColor)),
-            ),
+            label: '屏蔽此人',
+            icon: Icons.block,
+            destructive: true,
           ),
-        ],
       ],
     );
 

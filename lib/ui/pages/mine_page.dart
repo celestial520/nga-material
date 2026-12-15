@@ -451,7 +451,7 @@ class _MineAvatar extends StatelessWidget {
     if (!canPreview) return avatar;
     return GestureDetector(
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
+        SpringOptionPageRoute<void>(
           builder: (_) => PhotoPreviewPage(imageUrl: avatarUrl!),
         ),
       ),

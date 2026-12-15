@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_icon_service.dart';
+import '../../core/page_transitions.dart';
 import '../../core/theme.dart';
 import '../../core/thread_read_mode.dart';
 import '../../data/models/base_url_config.dart';
@@ -198,7 +199,7 @@ class SettingsPage extends ConsumerWidget {
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
+                    SpringOptionPageRoute<void>(
                       builder: (_) => const BlocklistSettingsPage(),
                     ),
                   ),
@@ -228,7 +229,9 @@ class SettingsPage extends ConsumerWidget {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const AboutPage()),
+                SpringOptionPageRoute<void>(
+                  builder: (_) => const AboutPage(),
+                ),
               ),
             ),
           ),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/nga_domains.dart';
+import '../../core/page_transitions.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/user.dart';
 import '../../providers/app_providers.dart';
@@ -217,7 +218,7 @@ class _ProfileHeader extends StatelessWidget {
     if (canPreview) {
       avatar = GestureDetector(
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
+          SpringOptionPageRoute<void>(
             builder: (_) => PhotoPreviewPage(imageUrl: avatarUrl),
           ),
         ),

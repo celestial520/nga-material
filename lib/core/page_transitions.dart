@@ -1,6 +1,67 @@
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:material_ui/material_ui.dart';
+
+
+/// 基于 [SpringSimulation] 的真实物理弹簧曲线。
+class PhysicsSpringCurve extends Curve {
+  PhysicsSpringCurve({
+    double mass = 1.0,
+    double stiffness = 320.0,
+    double damping = 22.0,
+    this.durationSeconds = 0.46,
+  }) : mass = mass,
+       stiffness = stiffness,
+       damping = damping,
+       _sim = SpringSimulation(
+         SpringDescription(
+           mass: mass,
+           stiffness: stiffness,
+           damping: damping,
+         ),
+         0.0,
+         1.0,
+         0.0,
+       );
+
+  final double mass;
+  final double stiffness;
+  final double damping;
+  final double durationSeconds;
+  final SpringSimulation _sim;
+
+  @override
+  double transformInternal(double t) {
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    return _sim.x(t * durationSeconds);
+  }
+}
+
+/// 流畅顺滑、极轻微有机落位，用于「从哪来，回哪去」容器展开与收回。
+final Curve kFluidContainerSpring = PhysicsSpringCurve(
+  mass: 1.0,
+  stiffness: 260.0,
+  damping: 24.5,
+  durationSeconds: 0.48,
+);
+
+/// 优雅 Q 弹，用于设置 / 关于 / 个人页等选项页。
+final Curve kOptionPageSpring = PhysicsSpringCurve(
+  mass: 1.0,
+  stiffness: 300.0,
+  damping: 22.0,
+  durationSeconds: 0.44,
+);
+
+/// 清脆明显的 iOS Q 弹回弹，用于三个点与头像悬浮菜单。
+final Curve kPopupMenuSpring = PhysicsSpringCurve(
+  mass: 1.0,
+  stiffness: 380.0,
+  damping: 19.5,
+  durationSeconds: 0.40,
+);
 
 /// 视差景深转场每一帧的纯数值快照，便于精确单测校验。
 class ParallaxTransitionMetrics {
@@ -254,6 +315,7 @@ class _RRectClipper extends CustomClipper<RRect> {
 
 /// 「从哪来，回哪去」容器展开路由：
 /// 从来源卡片矩形展开为全屏页面，返回时再收回来源卡片。
+/// 支持左边缘跟手右滑缩小回弹（小红书式交互）。
 class SourceContainerPageRoute<T> extends PageRoute<T> {
   SourceContainerPageRoute({
     required this.builder,
@@ -266,17 +328,20 @@ class SourceContainerPageRoute<T> extends PageRoute<T> {
   final Rect? sourceRect;
   final double sourceBorderRadius;
 
-  /// 流畅流体减速曲线。
+  /// 流畅流体减速曲线（保留兼容）。
   static const Curve fluidCurve = Cubic(0.20, 0.96, 0.22, 1.0);
 
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 460);
+  bool _dragging = false;
+  Offset _dragOffset = Offset.zero;
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 420);
+  Duration get transitionDuration => const Duration(milliseconds: 480);
 
   @override
-  bool get opaque => true;
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 440);
+
+  @override
+  bool get opaque => false;
 
   @override
   bool get barrierDismissible => false;
@@ -289,6 +354,62 @@ class SourceContainerPageRoute<T> extends PageRoute<T> {
 
   @override
   bool get maintainState => true;
+
+  void _onDragStart(DragStartDetails details) {
+    if (controller == null || animation?.status == AnimationStatus.reverse) {
+      return;
+    }
+    _dragging = true;
+    _dragOffset = Offset.zero;
+    navigator?.didStartUserGesture();
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, Size screen) {
+    if (!_dragging || controller == null) return;
+    _dragOffset = Offset(
+      (_dragOffset.dx + details.delta.dx).clamp(0.0, screen.width),
+      (_dragOffset.dy + details.delta.dy).clamp(
+        -screen.height * 0.25,
+        screen.height * 0.35,
+      ),
+    );
+    final progress = (1.0 - (_dragOffset.dx / (screen.width * 0.95))).clamp(
+      0.28,
+      1.0,
+    );
+    controller!.value = progress;
+  }
+
+  void _onDragEnd(DragEndDetails details, Size screen) {
+    if (!_dragging || controller == null) return;
+    _dragging = false;
+    final velocity = details.primaryVelocity ?? 0.0;
+    final shouldPop =
+        _dragOffset.dx > screen.width * 0.24 || velocity > 520.0;
+    _dragOffset = Offset.zero;
+    navigator?.didStopUserGesture();
+    if (shouldPop) {
+      navigator?.pop();
+    } else {
+      controller!.animateTo(
+        1.0,
+        duration: const Duration(milliseconds: 360),
+        curve: kOptionPageSpring,
+      );
+    }
+  }
+
+  void _onDragCancel() {
+    if (!_dragging || controller == null) return;
+    _dragging = false;
+    _dragOffset = Offset.zero;
+    navigator?.didStopUserGesture();
+    controller!.animateTo(
+      1.0,
+      duration: const Duration(milliseconds: 320),
+      curve: kOptionPageSpring,
+    );
+  }
 
   @override
   Widget buildPage(
@@ -310,21 +431,49 @@ class SourceContainerPageRoute<T> extends PageRoute<T> {
       animation: Listenable.merge([animation, secondaryAnimation]),
       child: child,
       builder: (context, builtChild) {
+        final screen = MediaQuery.sizeOf(context);
         final rawP = animation.value;
-        final p = animation.status == AnimationStatus.reverse
-            ? fluidCurve.flipped.transform(rawP)
-            : fluidCurve.transform(rawP);
+        final dragging = _dragging;
+        final double p;
+        if (dragging) {
+          p = rawP;
+        } else if (animation.status == AnimationStatus.reverse) {
+          p = (1.0 - kFluidContainerSpring.transform(1.0 - rawP)).clamp(
+            0.0,
+            1.0,
+          );
+        } else {
+          p = kFluidContainerSpring.transform(rawP).clamp(0.0, 1.0);
+        }
         final rawS = secondaryAnimation.value;
-        final s = secondaryAnimation.status == AnimationStatus.reverse
-            ? fluidCurve.flipped.transform(rawS)
-            : fluidCurve.transform(rawS);
+        final s = (secondaryAnimation.status == AnimationStatus.reverse
+                ? kFluidContainerSpring.flipped.transform(rawS)
+                : kFluidContainerSpring.transform(rawS))
+            .clamp(0.0, 1.0);
 
-        // 静止态优化：零 Clip / Transform / Shadow 开销。
-        if (p >= 0.999 && s <= 0.001) {
-          return builtChild!;
+        // 静止态：零 Clip / Transform / Shadow，仅挂 28dp 左边缘跟手手势条。
+        if (!dragging && rawP >= 0.999 && rawS <= 0.001) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              builtChild!,
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 28,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragStart: _onDragStart,
+                  onHorizontalDragUpdate: (d) => _onDragUpdate(d, screen),
+                  onHorizontalDragEnd: (d) => _onDragEnd(d, screen),
+                  onHorizontalDragCancel: _onDragCancel,
+                ),
+              ),
+            ],
+          );
         }
 
-        final screen = MediaQuery.sizeOf(context);
         Rect origin;
         final src = sourceRect;
         if (src != null) {
@@ -357,69 +506,74 @@ class SourceContainerPageRoute<T> extends PageRoute<T> {
           sourceBorderRadius: sourceBorderRadius,
         );
 
-        Widget current;
-        if (p < 0.999) {
-          Widget page = Opacity(
-            opacity: m.contentOpacity.clamp(0.0, 1.0),
-            child: builtChild!,
+        var effectiveClip = m.clipRect;
+        var effectiveOffset = m.contentOffset;
+        var effectiveRadius = m.borderRadius;
+        if (dragging) {
+          final dragShift = Offset(
+            _dragOffset.dx * 0.42,
+            _dragOffset.dy * 0.45,
           );
-          page = Transform.translate(
-            offset: m.contentOffset,
-            child: Transform.scale(
-              scale: m.contentScale,
-              alignment: Alignment.topLeft,
-              child: page,
-            ),
-          );
-          page = ClipRRect(
-            clipper: _RRectClipper(
-              rect: m.clipRect,
-              radius: m.borderRadius,
+          effectiveClip = m.clipRect.shift(dragShift);
+          effectiveOffset = m.contentOffset + dragShift;
+          effectiveRadius = (24.0 * (1.0 - p * 0.5)).clamp(12.0, 26.0);
+        }
+
+        Widget page = builtChild!;
+        if (!dragging && rawP < 0.22) {
+          page = FadeTransition(
+            opacity: AlwaysStoppedAnimation<double>(
+              (rawP / 0.22).clamp(0.0, 1.0),
             ),
             child: page,
           );
-          current = Stack(
-            fit: StackFit.expand,
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(
-                      alpha: m.scrimAlpha.clamp(0.0, 1.0),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned.fromRect(
-                rect: m.clipRect,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(m.borderRadius),
-                      boxShadow: m.shadowAlpha > 0
-                          ? [
-                              BoxShadow(
-                                color: Colors.black.withValues(
-                                  alpha: m.shadowAlpha.clamp(0.0, 1.0),
-                                ),
-                                blurRadius: 28,
-                                spreadRadius: -2,
-                                offset: const Offset(0, 10),
-                              ),
-                            ]
-                          : const [],
-                    ),
-                  ),
-                ),
-              ),
-              page,
-            ],
-          );
-        } else {
-          current = builtChild!;
         }
+        page = Transform.translate(
+          offset: effectiveOffset,
+          child: Transform.scale(
+            scale: m.contentScale,
+            alignment: Alignment.topLeft,
+            child: page,
+          ),
+        );
+        page = ClipRRect(
+          clipper: _RRectClipper(rect: effectiveClip, radius: effectiveRadius),
+          child: page,
+        );
 
-        // 当前页正在被上方新页面覆盖：柔和景深退让。
+        Widget current = Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: (0.22 * p).clamp(0.0, 1.0),
+                  ),
+                ),
+              ),
+            ),
+            page,
+            Positioned.fromRect(
+              rect: effectiveClip,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(effectiveRadius),
+                    border: Border.all(
+                      color: Colors.black.withValues(
+                        alpha: (0.10 * p).clamp(0.0, 1.0),
+                      ),
+                      width: 1,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+
+        // 当前页正在被上方新页面覆盖：轻柔暗幕 + 轻微缩放。
         if (s > 0.001) {
           final m2 = computeParallaxMetrics(primaryT: 1.0, secondaryT: s);
           Widget wrapped = Stack(
@@ -442,7 +596,7 @@ class SourceContainerPageRoute<T> extends PageRoute<T> {
             child: wrapped,
           );
           wrapped = Transform.scale(
-            scale: 1.0 - 0.04 * s.clamp(0.0, 1.0),
+            scale: 1.0 - 0.035 * s,
             alignment: Alignment.center,
             child: wrapped,
           );
@@ -455,23 +609,23 @@ class SourceContainerPageRoute<T> extends PageRoute<T> {
   }
 }
 
-/// Q 弹选项 / 二级页路由：轻微过冲缩放 + 下方轻柔上浮。
+/// Q 弹选项 / 二级页路由：真物理弹簧过冲缩放 + 下方轻柔上浮。
 class SpringOptionPageRoute<T> extends PageRoute<T> {
   SpringOptionPageRoute({required this.builder, super.settings});
 
   final WidgetBuilder builder;
 
-  /// Q 弹轻过冲弹簧曲线。
+  /// Q 弹轻过冲弹簧曲线（保留兼容）。
   static const Curve springCurve = Cubic(0.22, 1.07, 0.36, 1.0);
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 420);
+  Duration get transitionDuration => const Duration(milliseconds: 440);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 340);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 320);
 
   @override
-  bool get opaque => true;
+  bool get opaque => false;
 
   @override
   bool get maintainState => true;
@@ -505,22 +659,27 @@ class SpringOptionPageRoute<T> extends PageRoute<T> {
       animation: Listenable.merge([animation, secondaryAnimation]),
       child: child,
       builder: (context, builtChild) {
-        final raw = animation.value;
-        if (raw >= 0.999 && secondaryAnimation.value <= 0.001) {
+        final rawP = animation.value;
+        if (rawP >= 0.999 && secondaryAnimation.value <= 0.001) {
           return builtChild!;
         }
         final isReverse = animation.status == AnimationStatus.reverse;
         final t = isReverse
-            ? Curves.easeInCubic.transform(raw)
-            : springCurve.transform(raw);
-        final scale = (0.93 + 0.07 * t).clamp(0.85, 1.1);
-        final offsetY = (1.0 - t) * 0.05;
-        final opacity = (raw / 0.35).clamp(0.0, 1.0);
-        final scrimAlpha = (0.16 * raw).clamp(0.0, 1.0);
+            ? Curves.easeOutCubic.flipped.transform(rawP)
+            : kOptionPageSpring.transform(rawP);
+        final scale = (0.92 + 0.08 * t).clamp(0.88, 1.05);
 
-        Widget page = Opacity(opacity: opacity, child: builtChild!);
+        Widget page = builtChild!;
+        if (rawP < 0.30) {
+          page = FadeTransition(
+            opacity: AlwaysStoppedAnimation<double>(
+              (rawP / 0.30).clamp(0.0, 1.0),
+            ),
+            child: page,
+          );
+        }
         page = FractionalTranslation(
-          translation: Offset(0.0, offsetY),
+          translation: Offset(0.0, (1.0 - t) * 0.045),
           child: page,
         );
         page = Transform.scale(
@@ -528,20 +687,7 @@ class SpringOptionPageRoute<T> extends PageRoute<T> {
           alignment: Alignment.center,
           child: page,
         );
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: scrimAlpha),
-                ),
-              ),
-            ),
-            page,
-          ],
-        );
+        return page;
       },
     );
   }

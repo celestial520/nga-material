@@ -184,7 +184,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
               tooltip: '版内搜索',
               onPressed: () {
                 Navigator.of(context).push(
-                  MaterialPageRoute(
+                  SpringOptionPageRoute<void>(
                     builder: (_) => SearchPage(initialFid: widget.fid),
                   ),
                 );
@@ -313,7 +313,9 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
           tooltip: '发布新主题',
           onPressed: () async {
             final sent = await Navigator.of(context).push<bool>(
-              MaterialPageRoute(builder: (_) => PublishPage(fid: widget.fid)),
+              SpringOptionPageRoute<bool>(
+                builder: (_) => PublishPage(fid: widget.fid),
+              ),
             );
             if (sent == true) _load(refresh: true);
           },

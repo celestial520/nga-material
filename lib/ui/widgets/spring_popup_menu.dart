@@ -9,12 +9,28 @@ class SpringPopupMenuItem<T> {
     required this.label,
     this.icon,
     this.destructive = false,
+    this.trailingText,
   });
 
   final T value;
   final String label;
   final IconData? icon;
   final bool destructive;
+
+  /// 右侧计数 / 辅助文字（例如「关注此人 12」）。
+  final String? trailingText;
+}
+
+/// 从指定锚点 Q 弹展开悬浮菜单。
+Future<T?> showSpringMenu<T>({
+  required BuildContext context,
+  required Rect? anchorRect,
+  required List<SpringPopupMenuItem<T>> items,
+}) {
+  if (items.isEmpty) return Future<T?>.value(null);
+  return Navigator.of(context, rootNavigator: false).push<T>(
+    _SpringPopupMenuRoute<T>(anchorRect: anchorRect, items: items),
+  );
 }
 
 /// Q 弹「三个点」悬浮菜单按钮：
@@ -38,9 +54,10 @@ class SpringPopupMenuButton<T> extends StatelessWidget {
   Future<void> _openMenu(BuildContext context) async {
     final items = itemBuilder(context);
     if (items.isEmpty) return;
-    final anchor = captureWidgetRect(context);
-    final selected = await Navigator.of(context, rootNavigator: false).push<T>(
-      _SpringPopupMenuRoute<T>(anchorRect: anchor, items: items),
+    final selected = await showSpringMenu<T>(
+      context: context,
+      anchorRect: captureWidgetRect(context),
+      items: items,
     );
     if (selected != null) {
       onSelected(selected);
@@ -64,14 +81,11 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
   final Rect? anchorRect;
   final List<SpringPopupMenuItem<T>> items;
 
-  /// 带清晰 iOS 弹性回弹的 Q 弹曲线。
-  static const Curve springCurve = Cubic(0.22, 1.18, 0.36, 1.0);
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 400);
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 340);
-
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 220);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 200);
 
   @override
   bool get barrierDismissible => true;
@@ -88,7 +102,10 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    return const SizedBox.shrink();
+    // 菜单卡片只构建一次，动画期间仅做 GPU 缩放与淡入，零重建掉帧。
+    return RepaintBoundary(
+      child: _buildMenuCard(context, minWidth: 168, maxWidth: 236),
+    );
   }
 
   Widget _buildMenuCard(
@@ -149,6 +166,17 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
                               fontWeight: FontWeight.w500,
                             ),
                           ),
+                          if (item.trailingText != null &&
+                              item.trailingText!.isNotEmpty) ...[
+                            const SizedBox(width: 14),
+                            Text(
+                              item.trailingText!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -183,11 +211,6 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
     final alignRight = anchor.center.dx >= screen.width / 2;
     final leftLimit = padding.left + 12.0;
     final rightLimit = padding.right + 12.0;
-    final rawAvailableWidth = screen.width - leftLimit - rightLimit;
-    final maxMenuWidth = rawAvailableWidth < 168.0
-        ? rawAvailableWidth
-        : 228.0;
-    final minMenuWidth = rawAvailableWidth < 168.0 ? 0.0 : 168.0;
 
     final spaceBelow = screen.height - anchor.bottom - padding.bottom;
     final spaceAbove = anchor.top - padding.top;
@@ -212,36 +235,41 @@ class _SpringPopupMenuRoute<T> extends PopupRoute<T> {
     final availableHeight = openBelow ? spaceBelow - 4.0 : spaceAbove - 4.0;
     final maxMenuHeight = availableHeight < 120.0 ? 120.0 : availableHeight;
 
-    final menuCard = _buildMenuCard(
-      context,
-      minWidth: minMenuWidth,
-      maxWidth: maxMenuWidth,
-    );
-
     return AnimatedBuilder(
       animation: animation,
-      child: menuCard,
+      child: child,
       builder: (context, builtChild) {
         final raw = animation.value;
         final isReverse = animation.status == AnimationStatus.reverse;
-        final t = isReverse
-            ? Curves.easeInCubic.transform(raw)
-            : springCurve.transform(raw);
-        final scale = (0.78 + 0.22 * t).clamp(0.7, 1.08);
-        final opacity = (raw / 0.4).clamp(0.0, 1.0);
-        Widget menu = Opacity(
-          opacity: opacity,
-          child: Transform.scale(
-            scale: scale,
-            alignment: anchorAlignment,
-            child: builtChild,
-          ),
+        final double t;
+        final double scale;
+        if (isReverse) {
+          t = Curves.easeInCubic.transform(raw);
+          scale = (0.82 + 0.18 * t).clamp(0.80, 1.0);
+        } else {
+          t = kPopupMenuSpring.transform(raw);
+          scale = (0.68 + 0.32 * t).clamp(0.65, 1.12);
+        }
+
+        Widget menu = builtChild!;
+        if (raw < 0.35) {
+          menu = FadeTransition(
+            opacity: AlwaysStoppedAnimation<double>(
+              (raw / 0.35).clamp(0.0, 1.0),
+            ),
+            child: menu,
+          );
+        }
+        menu = Transform.scale(
+          scale: scale,
+          alignment: anchorAlignment,
+          child: menu,
         );
         menu = ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxMenuHeight),
           child: SingleChildScrollView(
             physics: const ClampingScrollPhysics(),
-            child: RepaintBoundary(child: menu),
+            child: menu,
           ),
         );
         return Stack(

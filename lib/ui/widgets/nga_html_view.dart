@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/name_utils.dart';
 import '../../core/nga_crypt.dart';
+import '../../core/page_transitions.dart';
 import '../../parser/content_parser.dart';
 import '../../parser/nga_html_cache.dart';
 import '../../providers/app_providers.dart';
@@ -134,7 +135,9 @@ class NgaHtml extends StatelessWidget {
         onTapQuote: onTapQuote,
         onTapImage: (url) {
           Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => PhotoPreviewPage(imageUrl: url)),
+            SpringOptionPageRoute<void>(
+              builder: (_) => PhotoPreviewPage(imageUrl: url),
+            ),
           );
         },
       ),

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
+import '../../core/page_transitions.dart';
 import '../../data/models/message.dart';
 import '../../data/models/notification.dart';
 import '../../providers/app_providers.dart';
@@ -84,7 +85,9 @@ class _NotificationsTabState extends ConsumerState<_NotificationsTab> {
       final mid = item.aboutId;
       if (mid != null) {
         Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => MessageDetailPage(did: mid)),
+          SpringOptionPageRoute<void>(
+            builder: (_) => MessageDetailPage(did: mid),
+          ),
         );
       }
       return;
@@ -94,7 +97,7 @@ class _NotificationsTabState extends ConsumerState<_NotificationsTab> {
     final pid = item.aboutId2 ?? item.aboutId3;
     final page = item.aboutId4;
     Navigator.of(context).push(
-      MaterialPageRoute(
+      SpringOptionPageRoute<void>(
         builder: (_) => TopicDetailPage(
           tid: tid,
           initialPid: pid,
@@ -108,7 +111,7 @@ class _NotificationsTabState extends ConsumerState<_NotificationsTab> {
     final uid = item.fromUid;
     if (uid == null) return;
     Navigator.of(context).push(
-      MaterialPageRoute(
+      SpringOptionPageRoute<void>(
         builder: (_) => UserProfilePage(
           uid: '$uid',
           username: item.fromUname,
@@ -449,7 +452,7 @@ class _MessagesTabState extends ConsumerState<_MessagesTab>
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
+                SpringOptionPageRoute<void>(
                   builder: (_) => MessageDetailPage(did: c.mid),
                 ),
               ),

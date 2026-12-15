@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
+import '../../core/page_transitions.dart';
 import '../../core/name_utils.dart';
 import '../../parser/content_parser.dart';
 import '../../parser/thread_tree_builder.dart';
@@ -223,7 +224,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
 
   void _switchToList() {
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
+      SpringOptionPageRoute<void>(
         builder: (_) => TopicDetailPage(
           tid: widget.tid,
           fid: widget.fid,
@@ -238,7 +239,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
   void _openProfile(int? uid, String? username) {
     if (uid == null) return;
     Navigator.of(context).push(
-      MaterialPageRoute(
+      SpringOptionPageRoute<void>(
         builder: (_) => UserProfilePage(uid: '$uid', username: username),
       ),
     );

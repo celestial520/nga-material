@@ -818,7 +818,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         }
         if (tid != null) {
           Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => TopicDetailPage(tid: tid)),
+            SpringOptionPageRoute<void>(
+              builder: (_) => TopicDetailPage(tid: tid),
+            ),
           );
           return;
         }
@@ -827,7 +829,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         final fid = stid ?? int.tryParse(q['fid'] ?? '');
         if (fid != null) {
           Navigator.of(context).push(
-            MaterialPageRoute(
+            SpringOptionPageRoute<void>(
               builder: (_) => ForumDetailPage(
                 fid: fid,
                 title: '版块 $fid',
@@ -864,7 +866,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _jumpToTopOfThread(sourcePid: sourcePid);
       } else {
         Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => TopicDetailPage(tid: tid)),
+          SpringOptionPageRoute<void>(
+            builder: (_) => TopicDetailPage(tid: tid),
+          ),
         );
       }
     }
@@ -905,7 +909,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               onPressed: () {
                 Navigator.of(ctx).pop();
                 Navigator.of(context).push(
-                  MaterialPageRoute(
+                  SpringOptionPageRoute<void>(
                     builder: (_) => TopicDetailPage(tid: reply.tid!),
                   ),
                 );
@@ -928,7 +932,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _toggleOnlyAuthor(opId);
       case 'tree':
         Navigator.of(context).push(
-          MaterialPageRoute(
+          SpringOptionPageRoute<void>(
             builder: (_) => ThreadTreePage(
               tid: widget.tid,
               fid: widget.fid,
@@ -1089,7 +1093,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                   onPressed: forumFid != null
                                       ? () {
                                           Navigator.of(context).push(
-                                            MaterialPageRoute(
+                                            SpringOptionPageRoute<void>(
                                               builder: (_) => ForumDetailPage(
                                                 fid: forumFid,
                                                 title: forumName,
