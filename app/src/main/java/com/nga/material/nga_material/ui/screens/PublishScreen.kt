@@ -1,0 +1,414 @@
+package com.nga.material.nga_material.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
+import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.nga.BbCodeEditorUtils
+import com.nga.material.nga_material.core.nga.TextEditValue
+import com.nga.material.nga_material.ui.components.BbBlocksView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PublishScreen(
+    vm: AppViewModel,
+    nav: NavController,
+    fid: Int,
+    tid: Int,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isReply = tid > 0
+    var subject by remember { mutableStateOf("") }
+    var contentValue by remember { mutableStateOf(TextFieldValue(vm.pendingQuote, TextRange(vm.pendingQuote.length))) }
+    var anonymous by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var uploading by remember { mutableStateOf(false) }
+    var toolbarMessage by remember { mutableStateOf<String?>(null) }
+    var showEmoji by remember { mutableStateOf(false) }
+    var showLink by remember { mutableStateOf(false) }
+    var linkUrl by remember { mutableStateOf("") }
+    var linkLabel by remember { mutableStateOf("") }
+    var showCollapse by remember { mutableStateOf(false) }
+    var collapseTitle by remember { mutableStateOf("") }
+    var showColor by remember { mutableStateOf(false) }
+    var colorName by remember { mutableStateOf("red") }
+    var pendingAttachmentCheck by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        vm.pendingQuote = ""
+    }
+
+    fun applyResult(newText: String, base: Int, extent: Int) {
+        contentValue = TextFieldValue(newText, TextRange(base, extent))
+    }
+
+    fun wrap(open: String, close: String, placeholder: String = "") {
+        val res = BbCodeEditorUtils.wrapSelectionWithTag(
+            TextEditValue(contentValue.text, contentValue.selection.start, contentValue.selection.end),
+            open,
+            close,
+            placeholder,
+        )
+        applyResult(res.text, res.selectionBase, res.selectionExtent)
+    }
+
+    fun insert(snippet: String) {
+        val res = BbCodeEditorUtils.insertSnippetAtCursor(
+            TextEditValue(contentValue.text, contentValue.selection.start, contentValue.selection.end),
+            snippet,
+        )
+        applyResult(res.text, res.selectionBase, res.selectionExtent)
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploading = true
+            toolbarMessage = "正在上传图片…"
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "uploads").apply { mkdirs() }
+                    val out = File(dir, "upload_${System.currentTimeMillis()}.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        out.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    out
+                }
+                val result = vm.topicRepo.uploadAttachment(fid, file)
+                if (result.check.isNotEmpty()) pendingAttachmentCheck = result.check
+                val snippet = when {
+                    result.url.isNotEmpty() -> "\n[img]${result.url}[/img]\n"
+                    result.attachUrl.isNotEmpty() -> "\n[img]${result.attachUrl}[/img]\n"
+                    result.raw.isNotBlank() -> "\n${result.raw}\n"
+                    else -> ""
+                }
+                if (snippet.isNotEmpty()) {
+                    insert(snippet)
+                    toolbarMessage = "图片已插入"
+                } else {
+                    toolbarMessage = "上传失败，请确认已登录"
+                }
+            } catch (e: Exception) {
+                toolbarMessage = "上传失败：${e.message}"
+            } finally {
+                uploading = false
+            }
+        }
+    }
+
+    fun submit() {
+        if (submitting) return
+        if (!isReply && subject.isBlank()) {
+            vm.emit("请填写标题")
+            return
+        }
+        if (contentValue.text.isBlank()) {
+            vm.emit("请填写正文")
+            return
+        }
+        if (vm.defaultAccount == null) {
+            vm.emit("请先登录账号")
+            return
+        }
+        scope.launch {
+            submitting = true
+            val result = runCatching {
+                if (isReply) {
+                    vm.topicRepo.createReply(
+                        tid = tid,
+                        fid = fid,
+                        subject = subject,
+                        content = contentValue.text,
+                        isAnonymous = anonymous,
+                    )
+                } else {
+                    vm.topicRepo.createTopic(
+                        fid = fid,
+                        subject = subject,
+                        content = contentValue.text,
+                        isAnonymous = anonymous,
+                    )
+                }
+            }.getOrNull()
+            submitting = false
+            if (result == null) {
+                vm.emit("发布失败，请检查网络")
+            } else if (result.isError) {
+                vm.emit(result.message.ifBlank { "发布失败" })
+            } else {
+                vm.emit(result.message.ifBlank { "发布成功" })
+                nav.popBackStack()
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = { nav.popBackStack() }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = { Text(if (isReply) "回复帖子" else "发布新帖") },
+                actions = {
+                    TextButton(onClick = { preview = !preview }) {
+                        Text(if (preview) "编辑" else "预览")
+                    }
+                    TextButton(onClick = { submit() }, enabled = !submitting) {
+                        Text(if (submitting) "发布中…" else "发布")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!isReply) {
+                OutlinedTextField(
+                    value = subject,
+                    onValueChange = { subject = it },
+                    label = { Text("标题") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("匿名发布", fontSize = 13.sp)
+                Spacer(Modifier.width(8.dp))
+                Switch(checked = anonymous, onCheckedChange = { anonymous = it })
+                Spacer(Modifier.weight(1f))
+                toolbarMessage?.let {
+                    Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (preview) {
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
+                    BbBlocksView(
+                        raw = contentValue.text,
+                        fontScale = vm.settings.fontScale,
+                        lineHeightMult = vm.settings.lineHeight,
+                        onOpenImage = { nav.openPhoto(it) },
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            } else {
+                OutlinedTextField(
+                    value = contentValue,
+                    onValueChange = { contentValue = it },
+                    label = { Text("正文（支持 NGA BBCode）") },
+                    minLines = 10,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Text("BBCode 快捷工具栏", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ToolButton("上传图片", enabled = !uploading) { imagePicker.launch("image/*") }
+                ToolButton("表情") { showEmoji = true }
+                ToolButton("加粗") { wrap("[b]", "[/b]") }
+                ToolButton("斜体") { wrap("[i]", "[/i]") }
+                ToolButton("下划线") { wrap("[u]", "[/u]") }
+                ToolButton("删除线") { wrap("[del]", "[/del]") }
+                ToolButton("引用") { wrap("[quote]", "[/quote]") }
+                ToolButton("折叠块") { collapseTitle = ""; showCollapse = true }
+                ToolButton("涂黑防剧透") { wrap("[h]", "[/h]") }
+                ToolButton("文字颜色") { showColor = true }
+                ToolButton("超链接") { linkUrl = ""; linkLabel = ""; showLink = true }
+                ToolButton("代码块") { wrap("[code]", "[/code]") }
+            }
+            if (pendingAttachmentCheck.isNotEmpty()) {
+                Text(
+                    "已附带上传凭证",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = { submit() },
+                enabled = !submitting,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (submitting) "发布中…" else if (isReply) "发表回复" else "发布主题")
+            }
+        }
+    }
+
+    if (showEmoji) {
+        val emoticons = listOf(
+            "ac:哭笑", "ac:心", "ac:赞同", "ac:反对", "ac:喷", "ac:怒",
+            "ac:衰", "ac:汗", "ac:晕", "ac:哭", "ac:怕", "ac:羞",
+        )
+        AlertDialog(
+            onDismissRequest = { showEmoji = false },
+            title = { Text("选择表情") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    for (code in emoticons) {
+                        TextButton(
+                            onClick = {
+                                insert("[s:$code]")
+                                showEmoji = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("[s:$code]") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showEmoji = false }) { Text("关闭") } },
+        )
+    }
+
+    if (showLink) {
+        AlertDialog(
+            onDismissRequest = { showLink = false },
+            title = { Text("插入超链接") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = linkUrl,
+                        onValueChange = { linkUrl = it },
+                        label = { Text("链接地址") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = linkLabel,
+                        onValueChange = { linkLabel = it },
+                        label = { Text("显示文字（可留空）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val code = BbCodeEditorUtils.buildLinkBbCode(linkUrl, linkLabel)
+                    if (code.isNotEmpty()) insert(code)
+                    showLink = false
+                }) { Text("插入") }
+            },
+            dismissButton = { TextButton(onClick = { showLink = false }) { Text("取消") } },
+        )
+    }
+
+    if (showCollapse) {
+        AlertDialog(
+            onDismissRequest = { showCollapse = false },
+            title = { Text("插入折叠块") },
+            text = {
+                OutlinedTextField(
+                    value = collapseTitle,
+                    onValueChange = { collapseTitle = it },
+                    label = { Text("折叠块标题（可留空）") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val open = BbCodeEditorUtils.buildCollapseOpenTag(collapseTitle)
+                    insert("$open\n[/collapse]")
+                    showCollapse = false
+                }) { Text("插入") }
+            },
+            dismissButton = { TextButton(onClick = { showCollapse = false }) { Text("取消") } },
+        )
+    }
+
+    if (showColor) {
+        val colors = listOf("red", "orange", "blue", "green", "purple", "teal", "crimson", "gray")
+        AlertDialog(
+            onDismissRequest = { showColor = false },
+            title = { Text("文字颜色") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    for (c in colors) {
+                        TextButton(
+                            onClick = { colorName = c },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (c == colorName) "● $c" else "○ $c")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    wrap("[color=$colorName]", "[/color]")
+                    showColor = false
+                }) { Text("插入") }
+            },
+            dismissButton = { TextButton(onClick = { showColor = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun ToolButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+        Text(text, fontSize = 12.sp)
+    }
+}

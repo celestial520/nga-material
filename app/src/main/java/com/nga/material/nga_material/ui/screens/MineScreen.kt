@@ -1,0 +1,204 @@
+package com.nga.material.nga_material.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
+import com.nga.material.nga_material.AppViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MineScreen(vm: AppViewModel, nav: NavController) {
+    var showAccountDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("我的", fontWeight = FontWeight.Bold) })
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val acc = vm.defaultAccount
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    if (acc == null) {
+                        Text("未登录", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text(
+                            "登录后可同步收藏、发帖回复与接收通知",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                        )
+                        Button(onClick = { nav.navigate(Routes.LOGIN) }) { Text("登录 NGA") }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AvatarBadge(uid = acc.uid, name = acc.username, size = 48)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(acc.username.ifBlank { "UID ${acc.uid}" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("UID ${acc.uid}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { nav.openProfile(acc.uid, acc.username) }) { Text("个人主页") }
+                            OutlinedButton(onClick = { showAccountDialog = true }) { Text("账号管理") }
+                        }
+                    }
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    MineEntry(Icons.Default.DateRange, "每日签到", "领取每日 NGA 签到奖励") { vm.checkInNow() }
+                    MineEntry(Icons.Default.Favorite, "收藏与历史", "收藏帖子、收藏夹、浏览历史与离线整帖") {
+                        nav.navigate(Routes.FAVOURITES)
+                    }
+                    MineEntry(Icons.Default.Notifications, "通知与私信", "回复提醒、@ 提醒与私信会话") {
+                        nav.navigate(Routes.MESSAGES)
+                    }
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    MineEntry(Icons.Default.AccountCircle, "个人主页", "查看我的主题、回复与签名") {
+                        if (acc != null) nav.openProfile(acc.uid, acc.username) else nav.navigate(Routes.LOGIN)
+                    }
+                    MineEntry(Icons.Default.Settings, "设置", "主题配色、桌面图标、字号、黑名单与关注备注") {
+                        nav.navigate(Routes.SETTINGS)
+                    }
+                    MineEntry(Icons.Default.Email, "备份与恢复", "导出配置 JSON 或从备份一键恢复") {
+                        nav.navigate(Routes.BACKUP)
+                    }
+                    MineEntry(Icons.Default.Info, "关于与检查更新", "版本信息、更新线路与应用内更新") {
+                        nav.navigate(Routes.ABOUT)
+                    }
+                }
+            }
+            Text(
+                "NGA Material v${com.nga.material.nga_material.BuildConfig.VERSION_NAME} · Kotlin + Jetpack Compose",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(4.dp),
+            )
+        }
+    }
+
+    if (showAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { showAccountDialog = false },
+            title = { Text("账号管理") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (vm.accounts.isEmpty()) {
+                        Text("暂无已登录账号")
+                    } else {
+                        for (account in vm.accounts) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        vm.switchAccount(account.uid)
+                                        showAccountDialog = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        account.username.ifBlank { "UID ${account.uid}" } +
+                                            if (account.isDefault) "（当前）" else "",
+                                        fontSize = 14.sp,
+                                        fontWeight = if (account.isDefault) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                    Text("UID ${account.uid}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = {
+                                    vm.deleteAccount(account.uid)
+                                    if (vm.accounts.isEmpty()) showAccountDialog = false
+                                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            showAccountDialog = false
+                            nav.navigate(Routes.LOGIN)
+                        }) { Text("添加账号") }
+                        OutlinedButton(onClick = {
+                            vm.logoutAll()
+                            showAccountDialog = false
+                        }) { Text("退出全部") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAccountDialog = false }) { Text("关闭") } },
+        )
+    }
+}
+
+@Composable
+private fun MineEntry(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        headlineContent = { Text(title) },
+        supportingContent = { Text(subtitle, fontSize = 11.5.sp) },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}

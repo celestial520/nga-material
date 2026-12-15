@@ -1,0 +1,81 @@
+package com.nga.material.nga_material.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun LoadingView(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+fun ErrorRetryView(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = message.ifBlank { "加载失败" },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onRetry) { Text("重试") }
+    }
+}
+
+@Composable
+fun EmptyView(text: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+fun formatTimestamp(ms: Long): String {
+    if (ms <= 0L) return ""
+    val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+    return sdf.format(Date(ms))
+}
+
+fun formatSeconds(seconds: Long): String {
+    if (seconds <= 0L) return ""
+    val sdf = SimpleDateFormat("yyyy年M月d日", Locale.getDefault())
+    return sdf.format(Date(seconds * 1000L))
+}
+
+fun formatPostDate(raw: String?): String {
+    if (raw.isNullOrBlank()) return ""
+    val num = raw.trim().toLongOrNull()
+    if (num != null && num > 1_000_000_000L) return formatSeconds(num)
+    return raw
+}
+
+fun normalizeImageUrl(url: String): String {
+    var u = url.trim()
+    if (u.startsWith("//")) u = "https:$u"
+    u = u.replace("://img.nga.178.com", "://img.nga.cn")
+        .replace("://img4.ngacn.cc", "://img4.nga.cn")
+        .replace("://img.ngacn.cc", "://img.nga.cn")
+    if (!u.startsWith("http://") && !u.startsWith("https://")) {
+        if (u.startsWith("/")) return "https://nga.cn$u"
+        return "https://img.nga.cn/$u"
+    }
+    return u
+}

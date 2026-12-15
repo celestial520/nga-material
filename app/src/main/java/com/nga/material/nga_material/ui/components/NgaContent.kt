@@ -1,0 +1,345 @@
+package com.nga.material.nga_material.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.nga.material.nga_material.core.nga.BbBlock
+import com.nga.material.nga_material.core.nga.BbCodeParser
+import com.nga.material.nga_material.core.nga.BbSpanType
+import com.nga.material.nga_material.core.nga.VoteParser
+
+@Composable
+fun BbBlocksView(
+    raw: String,
+    fontScale: Double,
+    lineHeightMult: Double,
+    onOpenImage: (String) -> Unit,
+    onOpenPid: (Int) -> Unit = {},
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val blocks = remember(raw) { BbCodeParser.parse(raw) }
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)) {
+        if (blocks.isEmpty()) {
+            Text(
+                text = raw,
+                fontSize = (15 * fontScale).sp,
+                lineHeight = (15 * fontScale * lineHeightMult).sp,
+            )
+        } else {
+            for (block in blocks) {
+                BbBlockView(
+                    block = block,
+                    fontScale = if (compact) fontScale * 0.9 else fontScale,
+                    lineHeightMult = lineHeightMult,
+                    onOpenImage = onOpenImage,
+                    onOpenPid = onOpenPid,
+                    compact = compact,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BbBlockView(
+    block: BbBlock,
+    fontScale: Double,
+    lineHeightMult: Double,
+    onOpenImage: (String) -> Unit,
+    onOpenPid: (Int) -> Unit,
+    compact: Boolean,
+) {
+    when (block) {
+        is BbBlock.Rich -> RichTextView(block, fontScale, lineHeightMult)
+        is BbBlock.Image -> {
+            val url = normalizeImageUrl(block.url)
+            AsyncImage(
+                model = url,
+                contentDescription = "帖子图片",
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp, max = 420.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenImage(url) },
+            )
+        }
+        is BbBlock.Collapse -> {
+            var expanded by remember(block) { mutableStateOf(false) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(8.dp),
+            ) {
+                Text(
+                    text = (if (expanded) "▾ " else "▸ ") + block.title,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 4.dp),
+                )
+                if (expanded) {
+                    Spacer(Modifier.height(4.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (child in block.blocks) {
+                            BbBlockView(child, fontScale, lineHeightMult, onOpenImage, onOpenPid, compact)
+                        }
+                    }
+                }
+            }
+        }
+        is BbBlock.Quote -> {
+            val clickable = block.targetPid != null
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (clickable) Modifier.clickable { block.targetPid?.let(onOpenPid) } else Modifier),
+            ) {
+                Row(modifier = Modifier.padding(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .heightIn(min = 24.dp)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = buildString {
+                                append("引用")
+                                if (block.author.isNotBlank()) append(" @${block.author}")
+                                if (block.isMainFloor) append(" · 主楼")
+                                if (clickable) append(" · 点击查看")
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        for (child in block.blocks) {
+                            BbBlockView(child, fontScale, lineHeightMult, onOpenImage, onOpenPid, compact = true)
+                        }
+                    }
+                }
+            }
+        }
+        is BbBlock.Code -> {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = block.text,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = (13 * fontScale).sp,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+        }
+        is BbBlock.Spoiler -> {
+            var revealed by remember(block) { mutableStateOf(false) }
+            if (revealed) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (child in block.blocks) {
+                        BbBlockView(child, fontScale, lineHeightMult, onOpenImage, onOpenPid, compact)
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black)
+                        .clickable { revealed = true }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("点击查看隐藏内容（防剧透）", color = Color.White, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RichTextView(block: BbBlock.Rich, fontScale: Double, lineHeightMult: Double) {
+    val scheme = MaterialTheme.colorScheme
+    val text = remember(block, scheme) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = scheme.onSurface)) {
+                append(block.text)
+            }
+            for (span in block.spans) {
+                val start = span.start.coerceIn(0, block.text.length)
+                val end = span.end.coerceIn(start, block.text.length)
+                if (end <= start) continue
+                val style = when (span.type) {
+                    BbSpanType.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+                    BbSpanType.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
+                    BbSpanType.UNDERLINE -> SpanStyle(textDecoration = TextDecoration.Underline)
+                    BbSpanType.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                    BbSpanType.COLOR -> {
+                        val argb = BbCodeParser.colorValue(span.value)
+                        if (argb != null) SpanStyle(color = Color(argb)) else SpanStyle(color = scheme.primary)
+                    }
+                    BbSpanType.LINK -> SpanStyle(
+                        color = scheme.primary,
+                        textDecoration = TextDecoration.Underline,
+                    )
+                    BbSpanType.SPOILER -> SpanStyle(background = Color.Black)
+                }
+                addStyle(style, start, end)
+            }
+        }
+    }
+    Text(
+        text = text,
+        fontSize = (15 * fontScale).sp,
+        lineHeight = (15 * fontScale * lineHeightMult).sp,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+fun PollCard(
+    voteRaw: String,
+    onSubmitVotes: (List<String>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val data = remember(voteRaw) { VoteParser.parse(voteRaw) } ?: return
+    var selected by remember(voteRaw) { mutableStateOf(setOf<String>()) }
+    val scheme = MaterialTheme.colorScheme
+
+    Surface(
+        color = scheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = if (data.isMultiSelect) "投票（最多选 ${data.maxSelect} 项）" else "投票（单选）",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+            )
+            for (option in data.options) {
+                val fraction = if (data.totalVotes > 0) {
+                    option.votes.toFloat() / data.totalVotes.toFloat()
+                } else 0f
+                val isSelected = selected.contains(option.id)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) scheme.primary else scheme.outlineVariant,
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .clickable(enabled = !data.done && !data.isClosed) {
+                            selected = if (isSelected) {
+                                selected - option.id
+                            } else if (data.isMultiSelect) {
+                                if (selected.size >= data.maxSelect) selected else selected + option.id
+                            } else {
+                                setOf(option.id)
+                            }
+                        }
+                        .padding(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (data.isMultiSelect) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = null,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = option.title.ifEmpty { "选项 ${option.id}" },
+                            fontSize = 14.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${option.votes} 票 · ${String.format("%.1f", data.percentOf(option))}%",
+                            fontSize = 12.sp,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { fraction.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp),
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "共 ${data.totalVotes} 票 · ${data.totalVoters} 人参与" +
+                        if (data.isClosed) " · 已结束" else "",
+                    fontSize = 12.sp,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        if (selected.isNotEmpty()) {
+                            onSubmitVotes(selected.toList())
+                            selected = emptySet()
+                        }
+                    },
+                    enabled = selected.isNotEmpty() && !data.done && !data.isClosed,
+                ) {
+                    Text(if (data.done) "已投票" else "提交投票")
+                }
+            }
+        }
+    }
+}

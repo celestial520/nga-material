@@ -1,0 +1,119 @@
+package com.nga.material.nga_material.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.DownloadMirror
+
+@Composable
+fun InAppUpdateDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+    val release = vm.latestRelease ?: return
+    var mirrorMenu by remember { mutableStateOf(false) }
+    val mirror = DownloadMirror.fromName(vm.settings.downloadMirror)
+
+    AlertDialog(
+        onDismissRequest = { if (!vm.updateDownloading) onDismiss() },
+        title = { Text("发现新版本 ${release.tagName}") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "当前版本 v${com.nga.material.nga_material.BuildConfig.VERSION_NAME}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = release.body.ifBlank { "点击下载并安装最新版本。" },
+                    fontSize = 13.sp,
+                    modifier = Modifier.heightIn(max = 180.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("更新下载线路", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Box {
+                    OutlinedButton(onClick = { mirrorMenu = true }, enabled = !vm.updateDownloading) {
+                        Text(mirror.label)
+                    }
+                    DropdownMenu(expanded = mirrorMenu, onDismissRequest = { mirrorMenu = false }) {
+                        for (m in DownloadMirror.values()) {
+                            DropdownMenuItem(
+                                text = { Text(m.label) },
+                                onClick = {
+                                    vm.setDownloadMirror(m.name)
+                                    mirrorMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+                if (vm.updateDownloading) {
+                    Spacer(Modifier.height(12.dp))
+                    if (vm.updateProgress >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { vm.updateProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "下载中 ${(vm.updateProgress * 100).toInt()}%",
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("下载中…", fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+                vm.updateStatus?.let { status ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        status,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (vm.updateDownloading) {
+                    TextButton(onClick = { vm.cancelUpdateDownload() }) { Text("取消下载") }
+                } else {
+                    TextButton(
+                        onClick = { vm.startUpdateDownload(mirror) },
+                        enabled = !release.apkDownloadUrl.isNullOrBlank(),
+                    ) {
+                        Text(if (vm.updateStatus?.contains("失败") == true) "重试下载" else "下载并安装")
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !vm.updateDownloading) { Text("稍后再说") }
+        },
+    )
+}

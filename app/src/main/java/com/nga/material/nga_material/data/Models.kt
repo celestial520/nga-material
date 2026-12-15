@@ -1,0 +1,201 @@
+package com.nga.material.nga_material.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Forum(
+    val fid: Int,
+    val name: String,
+    val type: Int = 0,
+) {
+    val key: String get() = "$type:$fid"
+}
+
+@Serializable
+data class ForumCategory(
+    val name: String,
+    val forums: List<Forum> = emptyList(),
+)
+
+@Serializable
+data class Topic(
+    val tid: Int? = null,
+    val fid: Int? = null,
+    val subject: String = "",
+    val author: String? = null,
+    val authorId: Int? = null,
+    val replyCount: Int? = null,
+    val lastReplyDate: String? = null,
+)
+
+@Serializable
+data class TopicDetailData(
+    val tid: Int = 0,
+    val fid: Int = 0,
+    val subject: String = "",
+    val authorId: Int? = null,
+    val authorName: String = "",
+    val replies: List<Reply> = emptyList(),
+    val totalPage: Int = 1,
+    val currentPage: Int = 1,
+    val voteRaw: String? = null,
+    val forumName: String? = null,
+)
+
+@Serializable
+data class Reply(
+    val pid: Int? = null,
+    val lou: Int? = null,
+    val authorId: Int? = null,
+    val authorName: String = "",
+    val content: String = "",
+    val postDate: String? = null,
+    val score: Int = 0,
+    val score2: Int = 0,
+    val tid: Int? = null,
+    val comments: List<Comment> = emptyList(),
+    val attachments: List<Attachment> = emptyList(),
+)
+
+@Serializable
+data class Comment(
+    val pid: Int? = null,
+    val authorId: Int? = null,
+    val authorName: String = "",
+    val content: String = "",
+    val postDate: String? = null,
+)
+
+@Serializable
+data class Attachment(
+    val url: String = "",
+    val name: String = "",
+    val size: String = "",
+)
+
+@Serializable
+data class FavoriteFolder(
+    val id: String,
+    val name: String,
+    val length: Int = 0,
+    val isDefault: Boolean = false,
+)
+
+@Serializable
+data class Account(
+    val uid: String,
+    val cid: String,
+    val username: String = "",
+    val isDefault: Boolean = false,
+)
+
+@Serializable
+data class BlockedTopicRule(
+    val tid: Int,
+    val subject: String = "",
+    val mode: String = "collapse",
+    val createdAtMs: Long = 0L,
+    val expireAtMs: Long = 0L,
+)
+
+@Serializable
+data class TopicHistory(
+    val tid: Int,
+    val fid: Int? = null,
+    val subject: String = "",
+    val author: String? = null,
+    val time: Long = 0L,
+)
+
+@Serializable
+data class SavedTopicRecord(
+    val tid: Int,
+    val fid: Int? = null,
+    val subject: String = "",
+    val author: String? = null,
+    val savedPages: Int = 0,
+    val totalPages: Int = 0,
+    val capped: Boolean = false,
+    val savedAt: Long = 0L,
+    val pages: List<TopicDetailData> = emptyList(),
+)
+
+@Serializable
+data class UserInfo(
+    val uid: Int = 0,
+    val username: String = "",
+    val signature: String = "",
+    val postCount: Int = 0,
+    val regDate: String = "",
+    val avatarUrl: String? = null,
+)
+
+@Serializable
+data class NotificationItem(
+    val id: String = "",
+    val kind: String = "reply",
+    val fromUid: Int = 0,
+    val fromName: String = "",
+    val time: Long = 0L,
+    val aboutId: Int = 0,
+    val aboutId2: Int = 0,
+    val aboutId4: Int = 0,
+    val text: String = "",
+)
+
+@Serializable
+data class MessageConversation(
+    val mid: Int = 0,
+    val subject: String = "",
+    val fromUid: Int = 0,
+    val fromUsername: String = "",
+    val postsNum: Int = 0,
+    val lastModify: Long = 0L,
+    val lastFromUsername: String = "",
+)
+
+@Serializable
+data class MessageItem(
+    val id: Int = 0,
+    val subject: String = "",
+    val content: String = "",
+    val addTime: Long = 0L,
+    val fromUid: Int = 0,
+    val fromUsername: String = "",
+)
+
+data class NotificationData(
+    val replies: List<NotificationItem> = emptyList(),
+    val msgs: List<NotificationItem> = emptyList(),
+    val sys: List<NotificationItem> = emptyList(),
+    val unread: Int = 0,
+    val checkedIn: Boolean = false,
+) {
+    val all: List<NotificationItem> get() = replies + msgs + sys
+}
+
+data class MessageListData(
+    val conversations: List<MessageConversation> = emptyList(),
+    val currentPage: Int = 1,
+    val nextPage: Int = 0,
+) {
+    val hasMore: Boolean get() = nextPage > currentPage
+}
+
+data class MessageDetailData(
+    val messages: List<MessageItem> = emptyList(),
+    val currentPage: Int = 1,
+    val nextPage: Int = 0,
+) {
+    val hasMore: Boolean get() = nextPage > currentPage
+}
+
+data class AppReleaseInfo(
+    val tagName: String,
+    val name: String,
+    val body: String,
+    val htmlUrl: String,
+    val apkDownloadUrl: String?,
+    val apkSize: Long?,
+    val publishedAt: String?,
+)

@@ -1,6 +1,6 @@
 # NGA Material
 
-一个基于 **Google Flutter + Material Design 3（Material You）** 打造的第三方 NGA 玩家社区客户端，专为 **Android 手机与平板** 自适应阅读体验设计。
+一个基于 **Kotlin + Jetpack Compose + Material 3** 全量原生重写的第三方 NGA 玩家社区 Android 客户端，专为 **Android 手机** 阅读体验设计。
 
 > 仓库地址：[https://github.com/celestial520/nga-material](https://github.com/celestial520/nga-material)
 
@@ -16,10 +16,9 @@
 
 ## 核心特性
 
-### 1. Google Material Design 3 与手机/平板自适应
-- **手机端（`< 600dp`）**：底部 `NavigationBar` 单栏流畅浏览。
-- **平板 / 大屏（`>= 600dp` / `>= 840dp`）**：左侧自适应 `NavigationRail` + **左右双栏（Master-Detail）联动**，左侧浏览帖子列表、右侧直接阅读楼层正文与回复。
-- **三套 Material 3 配色预设**：
+### 1. Material 3 与原生 Compose 动效
+- **底部 NavigationBar 四 Tab 导航**：版块 / 收藏 / 搜索 / 我的，根 NavHost 与 Tab 内路由统一使用 `DefaultTransitions` 转场（400ms 水平 1/10 滑入淡入，NavBar 200ms 延迟淡入缩放，沿用 Bartuzen/qBitController 方案）。
+- **三套配色预设**：
   - **NGA 经典暖黄**（护眼米黄底色 + 琥珀金强调色）
   - **Material 3 靛蓝**
   - **Material 3 青绿**
@@ -43,37 +42,50 @@
 
 | 模块 | 选型 |
 | :--- | :--- |
-| UI 框架 | Flutter 3.50 + Material Design 3 (`material_ui`) |
-| 状态管理 | `flutter_riverpod` |
-| 网络与编码 | `dio` + `fast_gbk` |
-| 本地存储 | `sembast` + `shared_preferences` |
-| 富文本与媒体 | `flutter_widget_from_html_core`、`cached_network_image`、`photo_view`、`gal` |
-| 登录与更新 | `flutter_inappwebview`、`package_info_plus`、`url_launcher` |
+| 语言与 UI | Kotlin 2.0.21 + Jetpack Compose（BOM 2024.12.01）+ Material 3 |
+| 架构与状态 | 单 Activity + Navigation-Compose + `AppViewModel(AndroidViewModel)` |
+| 网络与编码 | OkHttp 4.12.0 + 原生 `Charset("GBK")` / UTF-8 混合解码 |
+| 本地存储 | Jetpack DataStore Preferences + `filesDir` JSON 文件 |
+| 富文本与媒体 | 自研原生 Compose BBCode 渲染器 + Coil 2.7.0 |
+| 序列化与协程 | kotlinx-serialization-json 1.7.3 + kotlinx-coroutines 1.9.0 |
+| 登录与更新 | 原生 Android WebView + `CookieManager`、`FileProvider`、应用内流式下载安装 |
+| 构建与签名 | AGP 8.7.2 + Gradle 8.9 + Java 17，GitHub Actions 云端固定签名 |
 
 ---
 
 ## 本地开发与固定签名构建
 
 ### 1. 环境要求
-- Flutter SDK >= 3.50（Dart >= 3.14）
-- Android SDK（API 35/36）与 JDK 17
+- Android SDK（API 35）与 JDK 17
+- Gradle 8.9（GitHub Actions 通过 `gradle/actions/setup-gradle` 自动安装）
 
 ### 2. 运行测试与编译
 ```bash
-flutter pub get
-flutter analyze
-flutter test
-flutter build apk --release
+gradle testDebugUnitTest
+gradle assembleRelease
 ```
 
 ### 3. 配置固定 Release 签名
-为保证每次构建都能覆盖安装而无需卸载，仓库忽略了私钥文件，请按模板配置本地签名：
-1. 复制 [android/key.properties.example](android/key.properties.example) 为 `android/key.properties`。
-2. 填入你的 `.jks` 密钥库路径与密码（本机打包时将自动读取 `android/key.properties` 对 Release APK 签名）。
+为保证每次构建都能覆盖安装而无需卸载，仓库忽略了私钥文件，请在仓库根目录配置 `key.properties`：
+```properties
+storeFile=nga-material-release.jks
+storePassword=你的密钥库密码
+keyAlias=你的密钥别名
+keyPassword=你的密钥密码
+```
+本机打包时将自动读取根目录 `key.properties` 对 Release APK 签名；缺失时回退使用 debug 签名。
 
 ---
 
 ## 更新日志
+
+### v2.0.0
+- **全量原生重写**：推倒旧 Flutter 实现，使用 **Kotlin + Jetpack Compose + Material 3** 从零重写 Android 客户端，严格沿用原包名 `com.nga.material.nga_material` 与云端固定 Release 签名，支持从 v1.x 直接覆盖安装升级。
+- **qBitController 转场动效**：新增 `DefaultTransitions`，根页面与二级页面统一 400ms 水平 1/10 滑入淡入转场，底部 NavigationBar 采用 200ms 延迟淡入缩放动画。
+- **全新 Compose 界面**：底部四 Tab（版块 / 收藏 / 搜索 / 我的），包含版块帖子列表（无限分页、精华切换、子版块、长按收藏/离线/屏蔽）、帖子详情（原生 BBCode 渲染、引用跳楼高亮、投票卡片、贴条平铺、赞踩、头像菜单）、递进树阅读、发帖与实时预览、收藏夹分类管理、浏览历史、离线整帖、搜索、通知与私信、用户主页、登录（WebView 自动抓 Cookie + 手动导入）、设置、备份与恢复、分享长图及图片缩放预览。
+- **原生协议与容错**：保留官方 App 签名通道（`__output=17`）、GBK/UTF-8 混合解码、脏 JSON 清洗、多域名与老图床改写、Cookie 域名隔离、整帖离线保存（上限 50 页）及 GitHub 多线路应用内更新。
+- **数据与备份**：DataStore + `filesDir` JSON 持久化；`nga_material` v1 备份 JSON 导出/导入仍严格排除 Cookie / CID / 账号 / 签到记录等敏感字段。
+- **单测与 CI**：新增 5 个核心单元测试（官方签名、投票解析、递进树、备份服务、BBCode 编辑工具）；GitHub Actions 执行 `gradle testDebugUnitTest assembleRelease` 并校验固定签名指纹后自动发布 Release APK。
 
 ### v1.1.22
 - **真物理弹簧引擎**：引入基于 `SpringSimulation` 的 `PhysicsSpringCurve`，提供容器展开 (`kFluidContainerSpring`)、选项页 (`kOptionPageSpring`) 与悬浮菜单 (`kPopupMenuSpring`) 三套真实弹簧参数，全站过渡从近似曲线升级为真实阻尼振荡物理动效。
