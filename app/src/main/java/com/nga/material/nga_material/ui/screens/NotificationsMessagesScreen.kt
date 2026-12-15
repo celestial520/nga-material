@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.MessageConversation
 import com.nga.material.nga_material.data.NotificationData
 import com.nga.material.nga_material.data.NotificationItem
@@ -76,14 +77,14 @@ fun NotificationsMessagesScreen(vm: AppViewModel, nav: NavController) {
         loading = true
         error = null
         if (tab == 0) {
-            runCatching { vm.messageRepo.getNotifications() }
+            runCatchingCancellable { vm.messageRepo.getNotifications() }
                 .onSuccess {
                     notificationData = it
                     vm.unreadCount = it.unread
                 }
                 .onFailure { error = it.message ?: "加载通知失败" }
         } else {
-            runCatching { vm.messageRepo.getMessageList(1) }
+            runCatchingCancellable { vm.messageRepo.getMessageList(1) }
                 .onSuccess {
                     conversations = it.conversations
                     msgPage = it.currentPage
@@ -231,7 +232,7 @@ fun NotificationsMessagesScreen(vm: AppViewModel, nav: NavController) {
                                         onClick = {
                                             scope.launch {
                                                 loadingMore = true
-                                                runCatching { vm.messageRepo.getMessageList(msgPage + 1) }
+                                                runCatchingCancellable { vm.messageRepo.getMessageList(msgPage + 1) }
                                                     .onSuccess {
                                                         conversations = conversations + it.conversations
                                                         msgPage = it.currentPage

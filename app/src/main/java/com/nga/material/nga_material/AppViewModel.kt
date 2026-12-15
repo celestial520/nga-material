@@ -247,6 +247,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             storage.saveAccounts(next)
             emit("登录成功：$name")
             refreshAccountProfile(uid)
+            syncFavouriteForumsFromCloud(silent = true)
         }
     }
 
@@ -297,6 +298,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             accounts = next
             storage.saveAccounts(next)
             emit("已切换账号")
+            syncFavouriteForumsFromCloud(silent = true)
         }
     }
 
@@ -331,6 +333,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val acc = defaultAccount
             if (acc != null) {
                 refreshAccountProfile(acc.uid)
+                syncFavouriteForumsFromCloud(silent = true)
                 runCatching { messageRepo.getNotifications() }
                     .onSuccess { unreadCount = it.unread }
                     .onFailure { /* 静默 */ }
@@ -455,6 +458,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun saveFavouriteForums(list: List<Forum>) {
         favouriteForums = list
         viewModelScope.launch { storage.saveFavouriteForums(list) }
+    }
+
+    /** 从云端拉取收藏版块并与本地合并；silent=false 时提示结果。 */
+    fun syncFavouriteForumsFromCloud(silent: Boolean = true) {
+        viewModelScope.launch {
+            val merged = runCatching { forumRepo.syncCloudFavouriteForums() }.getOrNull()
+            if (merged != null) {
+                favouriteForums = merged
+                if (!silent) emit("已同步云端收藏版块")
+            }
+        }
     }
 
     fun recordHistory(tid: Int, fid: Int?, subject: String, author: String?) {

@@ -2,12 +2,15 @@ package com.nga.material.nga_material.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -31,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -209,12 +214,56 @@ private fun BbBlockView(
 @Composable
 private fun RichTextView(block: BbBlock.Rich, fontScale: Double, lineHeightMult: Double) {
     val scheme = MaterialTheme.colorScheme
+    // 为每个表情占位符生成唯一 inlineContent id
+    val emoticonSpans = remember(block) { block.spans.filter { it.type == BbSpanType.EMOTICON } }
+    val inlineContent = remember(emoticonSpans) {
+        val map = LinkedHashMap<String, InlineTextContent>()
+        emoticonSpans.forEach { span ->
+            val emo = com.nga.material.nga_material.core.nga.EmoticonRepository.findByUrl(span.value)
+            val classic = emo?.isClassic ?: true
+            val size = if (classic) 20.sp else 48.sp
+            val imageUrl = normalizeImageUrl(span.value)
+            map[span.value.ifEmpty { "0" }] = InlineTextContent(
+                placeholder = Placeholder(
+                    width = size,
+                    height = size,
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+                ),
+            ) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = "表情",
+                    contentScale = ContentScale.FillHeight,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        map
+    }
     val text = remember(block, scheme) {
         buildAnnotatedString {
+            // 表情 span 的起始下标 -> inlineContent id；alternateText 用单字符占位保持 indices 对齐
+            val emoAt = HashMap<Int, String>()
+            block.spans.forEach { span ->
+                if (span.type == BbSpanType.EMOTICON) {
+                    emoAt[span.start.coerceIn(0, block.text.length)] = span.value.ifEmpty { "0" }
+                }
+            }
             withStyle(SpanStyle(color = scheme.onSurface)) {
-                append(block.text)
+                var i = 0
+                while (i < block.text.length) {
+                    val emoId = emoAt[i]
+                    if (emoId != null) {
+                        appendInlineContent(emoId, "\uFFFC")
+                        i++
+                    } else {
+                        append(block.text[i])
+                        i++
+                    }
+                }
             }
             for (span in block.spans) {
+                if (span.type == BbSpanType.EMOTICON) continue
                 val start = span.start.coerceIn(0, block.text.length)
                 val end = span.end.coerceIn(start, block.text.length)
                 if (end <= start) continue
@@ -232,6 +281,7 @@ private fun RichTextView(block: BbBlock.Rich, fontScale: Double, lineHeightMult:
                         textDecoration = TextDecoration.Underline,
                     )
                     BbSpanType.SPOILER -> SpanStyle(background = Color.Black)
+                    BbSpanType.EMOTICON -> SpanStyle()
                 }
                 addStyle(style, start, end)
             }
@@ -239,6 +289,7 @@ private fun RichTextView(block: BbBlock.Rich, fontScale: Double, lineHeightMult:
     }
     Text(
         text = text,
+        inlineContent = inlineContent,
         fontSize = (15 * fontScale).sp,
         lineHeight = (15 * fontScale * lineHeightMult).sp,
         modifier = Modifier.fillMaxWidth(),

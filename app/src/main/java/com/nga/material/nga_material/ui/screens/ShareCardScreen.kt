@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.NativeShareHelper
 import com.nga.material.nga_material.data.Reply
 import com.nga.material.nga_material.data.TopicDetailData
@@ -77,12 +78,12 @@ fun ShareCardScreen(vm: AppViewModel, nav: NavController, tid: Int) {
     LaunchedEffect(tid, refreshTick) {
         loading = true
         error = null
-        val offline = runCatching { vm.loadSavedTopic(tid)?.pages?.firstOrNull() }.getOrNull()
+        val offline = runCatchingCancellable { vm.loadSavedTopic(tid)?.pages?.firstOrNull() }.getOrNull()
         if (offline != null && offline.replies.isNotEmpty()) {
             detail = offline
             selected = setOf(0)
         } else {
-            val result = runCatching { vm.topicRepo.getTopicDetail(tid, page = 1) }
+            val result = runCatchingCancellable { vm.topicRepo.getTopicDetail(tid, page = 1) }
             result.onSuccess { data ->
                 detail = data
                 selected = if (data.replies.isEmpty()) emptySet() else setOf(0)

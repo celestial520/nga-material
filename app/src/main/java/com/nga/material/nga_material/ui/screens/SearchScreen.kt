@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.Forum
 import com.nga.material.nga_material.data.Topic
 import com.nga.material.nga_material.ui.components.EmptyView
@@ -81,11 +82,11 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
         page = 1
         maxPage = 1
         if (forumMode) {
-            runCatching { vm.forumRepo.searchForums(keyword) }
+            runCatchingCancellable { vm.forumRepo.searchForums(keyword) }
                 .onSuccess { forums = it }
                 .onFailure { error = it.message ?: "搜索失败" }
         } else {
-            runCatching { vm.topicRepo.searchTopics(keyword, page = 1) }
+            runCatchingCancellable { vm.topicRepo.searchTopics(keyword, page = 1) }
                 .onSuccess {
                     topics = it.topics
                     maxPage = it.maxPage
@@ -103,7 +104,7 @@ fun SearchScreen(vm: AppViewModel, nav: NavController) {
             if (!forumMode && searched && count > 0 && last >= count - 3 && page < maxPage && !loading && !loadingMore) {
                 loadingMore = true
                 val nextPage = page + 1
-                runCatching { vm.topicRepo.searchTopics(query.trim(), page = nextPage) }
+                runCatchingCancellable { vm.topicRepo.searchTopics(query.trim(), page = nextPage) }
                     .onSuccess {
                         topics = topics + it.topics
                         page = nextPage

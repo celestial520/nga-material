@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,43 +53,84 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.FavoriteFolder
 import com.nga.material.nga_material.data.Topic
 import com.nga.material.nga_material.ui.components.EmptyView
 import com.nga.material.nga_material.ui.components.formatTimestamp
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController) {
+fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController, showBackButton: Boolean = true) {
     val scope = rememberCoroutineScope()
+    val favListState = androidx.compose.foundation.lazy.rememberLazyListState()
     var tab by remember { mutableStateOf(0) }
     var folders by remember { mutableStateOf<List<FavoriteFolder>>(emptyList()) }
     var selectedFolderId by remember { mutableStateOf<String?>(null) }
     var favouriteTopics by remember { mutableStateOf<List<Topic>>(emptyList()) }
     var loadingFav by remember { mutableStateOf(false) }
+    var loadingMoreFav by remember { mutableStateOf(false) }
+    var favPage by remember { mutableStateOf(1) }
+    var favMaxPage by remember { mutableStateOf(1) }
     var favError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var showFolderManage by remember { mutableStateOf(false) }
 
     val uid = vm.defaultAccount?.uid
 
-    LaunchedEffect(tab, selectedFolderId, refreshTick, uid) {
+    // 单独拉取收藏夹列表：仅当未选中或所选收藏夹已不存在时才更新 selectedFolderId（自身 key）。
+    LaunchedEffect(uid, refreshTick) {
         if (tab == 0 && uid != null) {
-            loadingFav = true
-            favError = null
-            runCatching { vm.topicRepo.getFavoriteFolders(uid) }
+            runCatchingCancellable { vm.topicRepo.getFavoriteFolders(uid) }
                 .onSuccess { list ->
                     folders = list
-                    if (selectedFolderId == null) {
-                        selectedFolderId = list.firstOrNull { it.isDefault }?.id ?: list.firstOrNull()?.id
+                    if (selectedFolderId == null || list.none { it.id == selectedFolderId }) {
+                        selectedFolderId = list.firstOrNull { it.isDefault }?.id
+                            ?: list.firstOrNull()?.id ?: "0"
                     }
                 }
-            val fid = selectedFolderId
-            runCatching { vm.topicRepo.getFavouriteTopicList(1, fid) }
-                .onSuccess { favouriteTopics = it.topics }
+                .onFailure { favError = it.message ?: "加载收藏夹失败" }
+        }
+    }
+
+    // 收藏帖子首屏：绝不在本 Effect 内修改自身 key（tab/selectedFolderId/refreshTick/uid）。
+    LaunchedEffect(tab, selectedFolderId, refreshTick, uid) {
+        if (tab == 0 && uid != null) {
+            val fid = selectedFolderId ?: return@LaunchedEffect
+            loadingFav = true
+            favError = null
+            runCatchingCancellable { vm.topicRepo.getFavouriteTopicList(1, fid) }
+                .onSuccess {
+                    favouriteTopics = it.topics.distinctBy { t -> t.tid }
+                    favPage = 1
+                    favMaxPage = it.maxPage
+                }
                 .onFailure { favError = it.message ?: "加载收藏失败" }
             loadingFav = false
+        }
+    }
+
+    // 收藏帖子分页加载更多。
+    LaunchedEffect(tab, selectedFolderId, uid) {
+        if (tab != 0 || uid == null) return@LaunchedEffect
+        val fid = selectedFolderId ?: return@LaunchedEffect
+        snapshotFlow {
+            val last = favListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last to favouriteTopics.size
+        }.distinctUntilChanged().collect { (last, count) ->
+            if (count > 0 && last >= count - 3 && favPage < favMaxPage && !loadingMoreFav && !loadingFav) {
+                loadingMoreFav = true
+                val nextPage = favPage + 1
+                runCatchingCancellable { vm.topicRepo.getFavouriteTopicList(nextPage, fid) }
+                    .onSuccess {
+                        favouriteTopics = (favouriteTopics + it.topics).distinctBy { t -> t.tid }
+                        favPage = nextPage
+                        favMaxPage = it.maxPage
+                    }
+                loadingMoreFav = false
+            }
         }
     }
 
@@ -96,8 +138,10 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                    if (showBackButton) {
+                        IconButton(onClick = { nav.popBackStack() }) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        }
                     }
                 },
                 title = { Text("收藏与历史") },
@@ -145,6 +189,7 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController) {
                             favError != null -> EmptyView(favError ?: "加载失败")
                             favouriteTopics.isEmpty() -> EmptyView("该收藏夹暂无收藏")
                             else -> LazyColumn(
+                                state = favListState,
                                 contentPadding = PaddingValues(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxSize(),
@@ -163,7 +208,7 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController) {
                                                 },
                                                 onLongClick = {
                                                     scope.launch {
-                                                        runCatching { vm.topicRepo.removeFavoriteTopic(tid) }
+                                                        runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
                                                         vm.emit("已取消收藏")
                                                         refreshTick++
                                                     }
@@ -172,13 +217,23 @@ fun FavouritesHistoryScreen(vm: AppViewModel, nav: NavController) {
                                         }
                                         IconButton(onClick = {
                                             scope.launch {
-                                                runCatching { vm.topicRepo.removeFavoriteTopic(tid) }
+                                                runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
                                                 vm.emit("已取消收藏")
                                                 refreshTick++
                                             }
                                         }) {
                                             Icon(Icons.Default.Delete, contentDescription = "取消收藏")
                                         }
+                                    }
+                                }
+                                if (loadingMoreFav) {
+                                    item(key = "fav_loading_more") {
+                                        androidx.compose.material3.Text(
+                                            "加载更多…",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
                                     }
                                 }
                             }
@@ -330,7 +385,7 @@ private fun FolderManageDialog(
     var busy by remember { mutableStateOf(false) }
 
     suspend fun reload() {
-        folders = runCatching { vm.topicRepo.getFavoriteFolders(uid) }
+        folders = runCatchingCancellable { vm.topicRepo.getFavoriteFolders(uid) }
             .getOrDefault(listOf(FavoriteFolder("0", "默认收藏夹", 0, true)))
         onChanged()
     }
@@ -356,7 +411,7 @@ private fun FolderManageDialog(
                         onClick = {
                             scope.launch {
                                 busy = true
-                                runCatching { vm.topicRepo.createFavoriteFolder(newName.trim()) }
+                                runCatchingCancellable { vm.topicRepo.createFavoriteFolder(newName.trim()) }
                                     .onSuccess { vm.emit("已新建收藏夹"); newName = ""; reload() }
                                     .onFailure { vm.emit("新建失败：${it.message}") }
                                 busy = false
@@ -378,7 +433,7 @@ private fun FolderManageDialog(
                                     TextButton(onClick = {
                                         scope.launch {
                                             busy = true
-                                            runCatching {
+                                            runCatchingCancellable {
                                                 vm.topicRepo.renameFavoriteFolder(folder.id, folder.name, isDefault = true)
                                             }
                                             reload()
@@ -415,7 +470,7 @@ private fun FolderManageDialog(
                 TextButton(onClick = {
                     scope.launch {
                         busy = true
-                        runCatching {
+                        runCatchingCancellable {
                             vm.topicRepo.renameFavoriteFolder(folder.id, renameText.trim(), folder.isDefault)
                         }
                         val target = renameTarget
@@ -439,7 +494,7 @@ private fun FolderManageDialog(
                 TextButton(onClick = {
                     scope.launch {
                         busy = true
-                        runCatching { vm.topicRepo.deleteFavoriteFolder(folder.id) }
+                        runCatchingCancellable { vm.topicRepo.deleteFavoriteFolder(folder.id) }
                         deleteTarget = null
                         reload()
                         busy = false

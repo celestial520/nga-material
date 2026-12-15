@@ -67,6 +67,49 @@ fun formatPostDate(raw: String?): String {
     return raw
 }
 
+/** 将秒级时间戳格式化为「刚刚 / N分钟前 / N小时前 / 昨天 HH:mm / MM-dd HH:mm」。 */
+fun formatRelativeTime(seconds: Long?): String {
+    if (seconds == null || seconds <= 0L) return ""
+    val now = System.currentTimeMillis() / 1000L
+    val diff = now - seconds
+    if (diff < 0L) return formatSeconds(seconds)
+    if (diff < 60L) return "刚刚"
+    if (diff < 3600L) return "${diff / 60L}分钟前"
+    if (diff < 86400L) return "${diff / 3600L}小时前"
+    val cal = java.util.Calendar.getInstance()
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = seconds * 1000L }
+    val hm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(seconds * 1000L))
+    val dayDiff = (cal.get(java.util.Calendar.DAY_OF_YEAR) - then.get(java.util.Calendar.DAY_OF_YEAR))
+    if (dayDiff == 1 && cal.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR)) {
+        return "昨天 $hm"
+    }
+    return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(seconds * 1000L))
+}
+
+/**
+ * 解析 NGA titlefont：前段为颜色码（red/blue/green/orange/silver 等），
+ * 后段可含 B（加粗）、I（斜体）、U（下划线）。
+ */
+data class TitleFontStyle(
+    val colorName: String? = null,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+)
+
+fun parseTitleFont(raw: String?): TitleFontStyle {
+    if (raw.isNullOrBlank()) return TitleFontStyle()
+    val parts = raw.split("|")
+    val color = parts.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val flags = parts.getOrNull(1)?.trim().orEmpty()
+    return TitleFontStyle(
+        colorName = color,
+        bold = flags.contains("B", ignoreCase = true),
+        italic = flags.contains("I", ignoreCase = true),
+        underline = flags.contains("U", ignoreCase = true),
+    )
+}
+
 fun normalizeImageUrl(url: String): String {
     var u = url.trim()
     if (u.startsWith("//")) u = "https:$u"

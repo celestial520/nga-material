@@ -3,6 +3,7 @@ package com.nga.material.nga_material.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,9 +11,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -25,7 +32,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,16 +48,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import coil.compose.AsyncImage
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.nga.BbCodeEditorUtils
+import com.nga.material.nga_material.core.nga.EmoticonRepository
 import com.nga.material.nga_material.core.nga.TextEditValue
 import com.nga.material.nga_material.ui.components.BbBlocksView
+import com.nga.material.nga_material.ui.components.normalizeImageUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,7 +175,7 @@ fun PublishScreen(
         }
         scope.launch {
             submitting = true
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 if (isReply) {
                     vm.topicRepo.createReply(
                         tid = tid,
@@ -268,7 +284,7 @@ fun PublishScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ToolButton("上传图片", enabled = !uploading) { imagePicker.launch("image/*") }
-                ToolButton("表情") { showEmoji = true }
+                ToolButton(if (showEmoji) "收起表情" else "表情") { showEmoji = !showEmoji }
                 ToolButton("加粗") { wrap("[b]", "[/b]") }
                 ToolButton("斜体") { wrap("[i]", "[/i]") }
                 ToolButton("下划线") { wrap("[u]", "[/u]") }
@@ -279,6 +295,56 @@ fun PublishScreen(
                 ToolButton("文字颜色") { showColor = true }
                 ToolButton("超链接") { linkUrl = ""; linkLabel = ""; showLink = true }
                 ToolButton("代码块") { wrap("[code]", "[/code]") }
+            }
+            if (showEmoji) {
+                var selectedGroup by remember { mutableStateOf(0) }
+                val groups = EmoticonRepository.groups
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        TabRow(selectedTabIndex = selectedGroup.coerceIn(groups.indices)) {
+                            groups.forEachIndexed { index, group ->
+                                Tab(
+                                    selected = selectedGroup == index,
+                                    onClick = { selectedGroup = index },
+                                    text = { Text(group.name, fontSize = 12.sp) },
+                                )
+                            }
+                        }
+                        if (groups.isNotEmpty()) {
+                            val items = groups[selectedGroup.coerceIn(groups.indices)].items
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 52.dp),
+                                modifier = Modifier.height(200.dp).fillMaxWidth().padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items(items, key = { it.code }) { emo ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                insert("[${emo.code}]")
+                                            },
+                                    ) {
+                                        AsyncImage(
+                                            model = normalizeImageUrl(emo.url),
+                                            contentDescription = emo.code,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.padding(4.dp).fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (pendingAttachmentCheck.isNotEmpty()) {
                 Text(
@@ -295,31 +361,6 @@ fun PublishScreen(
                 Text(if (submitting) "发布中…" else if (isReply) "发表回复" else "发布主题")
             }
         }
-    }
-
-    if (showEmoji) {
-        val emoticons = listOf(
-            "ac:哭笑", "ac:心", "ac:赞同", "ac:反对", "ac:喷", "ac:怒",
-            "ac:衰", "ac:汗", "ac:晕", "ac:哭", "ac:怕", "ac:羞",
-        )
-        AlertDialog(
-            onDismissRequest = { showEmoji = false },
-            title = { Text("选择表情") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    for (code in emoticons) {
-                        TextButton(
-                            onClick = {
-                                insert("[s:$code]")
-                                showEmoji = false
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("[s:$code]") }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showEmoji = false }) { Text("关闭") } },
-        )
     }
 
     if (showLink) {

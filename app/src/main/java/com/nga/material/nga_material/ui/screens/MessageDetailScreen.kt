@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.MessageItem
 import com.nga.material.nga_material.ui.components.formatTimestamp
 import kotlinx.coroutines.launch
@@ -65,7 +66,7 @@ fun MessageDetailScreen(vm: AppViewModel, nav: NavController, did: Int) {
     LaunchedEffect(refreshTick) {
         loading = true
         error = null
-        runCatching { vm.messageRepo.getMessageDetail(did, 1) }
+        runCatchingCancellable { vm.messageRepo.getMessageDetail(did, 1) }
             .onSuccess {
                 messages = it.messages
                 page = it.currentPage
@@ -121,7 +122,7 @@ fun MessageDetailScreen(vm: AppViewModel, nav: NavController, did: Int) {
                             }
                             scope.launch {
                                 sending = true
-                                runCatching {
+                                runCatchingCancellable {
                                     vm.messageRepo.sendMessage(
                                         recipients = emptyList(),
                                         subject = "",

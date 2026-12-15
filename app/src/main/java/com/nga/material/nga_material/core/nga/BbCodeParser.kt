@@ -30,7 +30,7 @@ sealed class BbBlock {
     data class Spoiler(val blocks: List<BbBlock>) : BbBlock()
 }
 
-enum class BbSpanType { BOLD, ITALIC, UNDERLINE, STRIKE, COLOR, LINK, SPOILER }
+enum class BbSpanType { BOLD, ITALIC, UNDERLINE, STRIKE, COLOR, LINK, SPOILER, EMOTICON }
 
 data class BbSpan(
     val start: Int,
@@ -50,11 +50,61 @@ object BbCodeParser {
         "indigo" to 0xFF4B0082, "chocolate" to 0xFFD2691E, "silver" to 0xFFC0C0C0,
     )
 
+    private val brRegex = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    private val listItemRegex = Regex("\\[\\*\\]", RegexOption.IGNORE_CASE)
+    private val replyToPrefixRegex = Regex(
+        "^\\s*\\[b\\]\\s*Reply\\s+to\\s+\\[(?:tid|pid)=[^\\]]+\\][\\s\\S]*?\\[/b\\]\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun colorValue(name: String): Int? = colorMap[name.trim().lowercase()]?.toInt()
+
+    /**
+     * 贴条专用清洗：转换 <br/>、解 HTML 实体、剥离 NGA 自动拼在贴条头部的
+     * 「Reply to … Post by …」冗余回复头，并去掉开头连续空白/换行。
+     */
+    fun cleanCommentContent(raw: String): String {
+        var s = raw.replace("\r\n", "\n").replace("\n\r", "\n")
+        s = brRegex.replace(s, "\n")
+        s = NgaHtmlTopicParser.unescapeHtml(s)
+        s = replyToPrefixRegex.replace(s, "")
+        return s.trimStart()
+    }
 
     fun parse(raw: String): List<BbBlock> {
         if (raw.isBlank()) return emptyList()
-        return parseBlocks(raw.replace("\r\n", "\n"))
+        var s = raw.replace("\r\n", "\n").replace("\n\r", "\n")
+        s = brRegex.replace(s, "\n")
+        s = NgaHtmlTopicParser.unescapeHtml(s)
+        // [list]/[*]：去掉标签文本，[*] 转为项目换行，避免原样暴露标签
+        s = listItemRegex.replace(s, "\n• ")
+        return parseBlocks(s)
+    }
+
+    private data class InlineText(val text: String, val spans: List<BbSpan>)
+
+    /** 解析一段行内内容为纯文本 + 相对偏移的 spans，供嵌套样式递归叠加。 */
+    private fun parseInlineText(inner: String): InlineText {
+        val blocks = parseBlocks(inner)
+        val sb = StringBuilder()
+        val spans = ArrayList<BbSpan>()
+        for (block in blocks) {
+            when (block) {
+                is BbBlock.Rich -> {
+                    val offset = sb.length
+                    sb.append(block.text)
+                    for (s in block.spans) {
+                        val st = s.start + offset
+                        val en = s.end + offset
+                        if (en > st) spans.add(s.copy(start = st, end = en))
+                    }
+                }
+                is BbBlock.Image -> sb.append(block.url)
+                is BbBlock.Code -> sb.append(block.text)
+                else -> Unit
+            }
+        }
+        return InlineText(sb.toString(), spans)
     }
 
     private fun parseBlocks(input: String): List<BbBlock> {
@@ -180,15 +230,21 @@ object BbCodeParser {
                 continue
             }
 
-            // 表情码 [s:xxx]
+            // 表情码 [s:xxx]：命中官方表情时插入占位符并记录 EMOTICON span
             if (lower.startsWith("s:")) {
-                val emoji = tagContent.substringAfter("s:").trim()
-                textBuffer.append('[').append(emoji).append(']')
+                val emoticon = EmoticonRepository.findByCode(tagContent)
+                if (emoticon != null) {
+                    val start = textBuffer.length
+                    textBuffer.append('\uFFFC')
+                    spans.add(BbSpan(start, textBuffer.length, BbSpanType.EMOTICON, emoticon.url))
+                } else {
+                    textBuffer.append('[').append(tagContent.substringAfter("s:")).append(']')
+                }
                 i = close + 1
                 continue
             }
 
-            // 未知标签直接忽略
+            // 未知标签（含 [list]/[/list]）直接忽略标签文本，保留内容
             i = close + 1
         }
         flushText()
@@ -222,14 +278,16 @@ object BbCodeParser {
             val closeTag = simpleTags[baseName]!!
             val endIdx = input.indexOf(closeTag, close + 1, ignoreCase = true)
             if (endIdx >= 0) {
-                val inner = input.substring(close + 1, endIdx)
-                val innerBlocks = parseBlocks(inner)
-                val plain = innerBlocks.filterIsInstance<BbBlock.Rich>().joinToString("") { it.text }
+                val innerText = parseInlineText(input.substring(close + 1, endIdx))
                 val type = typeMap[baseName] ?: BbSpanType.BOLD
+                val combined = ArrayList<BbSpan>(innerText.spans)
+                if (innerText.text.isNotEmpty()) {
+                    combined.add(BbSpan(0, innerText.text.length, type))
+                }
                 return InlineResult(
                     nextIndex = endIdx + closeTag.length,
-                    plainText = plain,
-                    spans = listOf(BbSpan(0, plain.length, type)),
+                    plainText = innerText.text,
+                    spans = combined,
                 )
             }
         }
@@ -238,11 +296,29 @@ object BbCodeParser {
             val colorName = tagContent.substringAfter('=').trim()
             val endIdx = input.indexOf("[/color]", close + 1, ignoreCase = true)
             if (endIdx >= 0) {
-                val inner = input.substring(close + 1, endIdx)
+                val innerText = parseInlineText(input.substring(close + 1, endIdx))
+                val combined = ArrayList<BbSpan>(innerText.spans)
+                if (innerText.text.isNotEmpty()) {
+                    combined.add(BbSpan(0, innerText.text.length, BbSpanType.COLOR, colorName))
+                }
                 return InlineResult(
                     nextIndex = endIdx + "[/color]".length,
-                    plainText = inner,
-                    spans = listOf(BbSpan(0, inner.length, BbSpanType.COLOR, colorName)),
+                    plainText = innerText.text,
+                    spans = combined,
+                )
+            }
+        }
+
+        // [size=...] / [align=...]：去除标签文本，保留内容与内层样式
+        if (lower.startsWith("size=") || lower.startsWith("align=")) {
+            val closeTag = if (lower.startsWith("size=")) "[/size]" else "[/align]"
+            val endIdx = input.indexOf(closeTag, close + 1, ignoreCase = true)
+            if (endIdx >= 0) {
+                val innerText = parseInlineText(input.substring(close + 1, endIdx))
+                return InlineResult(
+                    nextIndex = endIdx + closeTag.length,
+                    plainText = innerText.text,
+                    spans = innerText.spans,
                 )
             }
         }
@@ -251,14 +327,16 @@ object BbCodeParser {
             val url = if (lower.startsWith("url=")) tagContent.substringAfter('=').trim() else ""
             val endIdx = input.indexOf("[/url]", close + 1, ignoreCase = true)
             if (endIdx >= 0) {
-                val inner = input.substring(close + 1, endIdx)
-                val label = if (inner.isBlank()) url else inner
+                val innerText = parseInlineText(input.substring(close + 1, endIdx))
+                val label = if (innerText.text.isBlank()) url else innerText.text
+                val combined = ArrayList<BbSpan>(innerText.spans)
+                if (label.isNotEmpty()) {
+                    combined.add(BbSpan(0, label.length, BbSpanType.LINK, url.ifEmpty { innerText.text }))
+                }
                 return InlineResult(
                     nextIndex = endIdx + "[/url]".length,
                     plainText = label,
-                    spans = listOf(
-                        BbSpan(0, label.length, BbSpanType.LINK, url.ifEmpty { inner }),
-                    ),
+                    spans = combined,
                 )
             }
         }
@@ -267,20 +345,30 @@ object BbCodeParser {
             val endName = if (lower.startsWith("pid=")) "[/pid]" else "[/tid]"
             val endIdx = input.indexOf(endName, close + 1, ignoreCase = true)
             if (endIdx >= 0) {
-                val inner = input.substring(close + 1, endIdx)
-                return InlineResult(nextIndex = endIdx + endName.length, plainText = inner)
+                val innerText = parseInlineText(input.substring(close + 1, endIdx))
+                return InlineResult(nextIndex = endIdx + endName.length, plainText = innerText.text, spans = innerText.spans)
             }
         }
 
         if (lower.startsWith("uid=")) {
             val endIdx = input.indexOf("[/uid]", close + 1, ignoreCase = true)
             if (endIdx >= 0) {
-                val inner = input.substring(close + 1, endIdx)
-                return InlineResult(nextIndex = endIdx + "[/uid]".length, plainText = inner)
+                val innerText = parseInlineText(input.substring(close + 1, endIdx))
+                return InlineResult(nextIndex = endIdx + "[/uid]".length, plainText = innerText.text, spans = innerText.spans)
             }
         }
 
-        if (lower.startsWith("@" ) || lower.startsWith("dice") || lower.startsWith("crypt") || lower.startsWith("dict")) {
+        // [dice]...[/dice]：显示为可读的投掷文本
+        if (lower.startsWith("dice")) {
+            val endIdx = input.indexOf("[/dice]", close + 1, ignoreCase = true)
+            if (endIdx >= 0) {
+                val inner = input.substring(close + 1, endIdx).trim()
+                return InlineResult(endIdx + "[/dice]".length, "🎲 投掷：$inner")
+            }
+            return InlineResult(close + 1, "")
+        }
+
+        if (lower.startsWith("@") || lower.startsWith("crypt") || lower.startsWith("dict")) {
             return InlineResult(nextIndex = close + 1, plainText = "")
         }
         return null

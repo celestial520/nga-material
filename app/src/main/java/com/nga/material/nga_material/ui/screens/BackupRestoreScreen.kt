@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.NativeShareHelper
 import com.nga.material.nga_material.core.backup.BackupFormatException
 import com.nga.material.nga_material.core.backup.BackupPayload
@@ -213,7 +214,7 @@ fun BackupRestoreScreen(vm: AppViewModel, nav: NavController) {
                     val target = pendingPayload
                     pendingPayload = null
                     if (target != null) {
-                        runCatching { vm.applyBackup(target) }
+                        runCatchingCancellable { vm.applyBackup(target) }
                             .onFailure { vm.emit("恢复失败：${it.message}") }
                         inputText = ""
                         errorText = null
@@ -228,7 +229,7 @@ fun BackupRestoreScreen(vm: AppViewModel, nav: NavController) {
 }
 
 private fun readClipboardText(context: Context): String? {
-    return runCatching {
+    return runCatchingCancellable {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = cm.primaryClip ?: return null
         if (clip.itemCount == 0) return null

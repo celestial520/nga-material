@@ -53,9 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.nga.VoteParser
 import com.nga.material.nga_material.data.Reply
 import com.nga.material.nga_material.data.TopicDetailData
@@ -133,7 +131,7 @@ fun TopicDetailScreen(
             loading = false
             return@LaunchedEffect
         }
-        runCatching {
+        runCatchingCancellable {
             vm.topicRepo.getTopicDetail(
                 tid = tid,
                 page = currentPage,
@@ -234,11 +232,11 @@ fun TopicDetailScreen(
                                     } else {
                                         scope.launch {
                                             if (isFavourited) {
-                                                runCatching { vm.topicRepo.removeFavoriteTopic(tid) }
+                                                runCatchingCancellable { vm.topicRepo.removeFavoriteTopic(tid) }
                                                     .onSuccess { isFavourited = false; vm.emit("已取消收藏") }
                                                     .onFailure { vm.emit("操作失败：${it.message}") }
                                             } else {
-                                                runCatching { vm.topicRepo.addFavoriteTopic(tid, "0") }
+                                                runCatchingCancellable { vm.topicRepo.addFavoriteTopic(tid, "0") }
                                                     .onSuccess { isFavourited = true; vm.emit("已收藏帖子") }
                                                     .onFailure { vm.emit("收藏失败：${it.message}") }
                                             }
@@ -278,7 +276,7 @@ fun TopicDetailScreen(
                                 text = { Text("在浏览器打开") },
                                 onClick = {
                                     menuExpanded = false
-                                    runCatching {
+                                    runCatchingCancellable {
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(vm.topicUrl(tid)))
                                         context.startActivity(intent)
                                     }
@@ -351,7 +349,7 @@ fun TopicDetailScreen(
                                             vm.emit("请先登录账号")
                                         } else {
                                             scope.launch {
-                                                val ok = runCatching { vm.topicRepo.submitVote(tid, ids) }.getOrDefault(false)
+                                                val ok = runCatchingCancellable { vm.topicRepo.submitVote(tid, ids) }.getOrDefault(false)
                                                 if (ok) {
                                                     voteRaw = VoteParser.mergeVotes(voteRaw, ids)
                                                     vm.emit("投票成功")
@@ -418,7 +416,7 @@ fun TopicDetailScreen(
                                 onLike = {
                                     reply.pid?.let { pid ->
                                         scope.launch {
-                                            runCatching { vm.topicRepo.likeReply(tid, pid) }
+                                            runCatchingCancellable { vm.topicRepo.likeReply(tid, pid) }
                                                 .onSuccess { (msg, change) ->
                                                     updateReplyScore(detail, pid, change, isLike = true)?.let {
                                                         detail = it
@@ -432,7 +430,7 @@ fun TopicDetailScreen(
                                 onDislike = {
                                     reply.pid?.let { pid ->
                                         scope.launch {
-                                            runCatching { vm.topicRepo.dislikeReply(tid, pid) }
+                                            runCatchingCancellable { vm.topicRepo.dislikeReply(tid, pid) }
                                                 .onSuccess { (msg, change) ->
                                                     updateReplyScore(detail, pid, change, isLike = false)?.let {
                                                         detail = it
@@ -736,21 +734,32 @@ private fun ReplyFloorCard(
                             UserAvatar(uid = cUid, name = cName, avatarUrl = comment.authorAvatar, size = 18)
                             Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                val inline: AnnotatedString = buildAnnotatedString {
-                                    val nameColor = scheme.primary
-                                    val nameStyle = SpanStyle(color = nameColor, fontWeight = FontWeight.SemiBold)
-                                    val text = "${cName}：${comment.content}"
-                                    append(text)
-                                    addStyle(nameStyle, 0, cName.length + 1)
-                                }
-                                Text(text = inline, fontSize = 12.5.sp, lineHeight = 17.sp)
-                                if (!comment.postDate.isNullOrBlank()) {
+                                // 第一行：用户名（加粗主色）+ 发布时间（右侧小号灰字）
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = formatPostDate(comment.postDate),
-                                        fontSize = 10.5.sp,
-                                        color = scheme.onSurfaceVariant,
+                                        text = cName,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.primary,
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    if (!comment.postDate.isNullOrBlank()) {
+                                        Text(
+                                            text = formatPostDate(comment.postDate),
+                                            fontSize = 10.5.sp,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
+                                // 下一行：清洗 Reply to 前缀后走 BBCode 富文本渲染
+                                BbBlocksView(
+                                    raw = com.nga.material.nga_material.core.nga.BbCodeParser.cleanCommentContent(comment.content),
+                                    fontScale = contentFontScale * 0.88,
+                                    lineHeightMult = lineHeight,
+                                    onOpenImage = onOpenImage,
+                                    onOpenPid = onOpenPid,
+                                    compact = true,
+                                )
                             }
                         }
                     }

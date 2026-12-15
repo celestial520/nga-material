@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.core.nga.ThreadTreeBuilder
 import com.nga.material.nga_material.core.nga.ThreadTreeData
 import com.nga.material.nga_material.data.Reply
@@ -92,7 +93,7 @@ fun ThreadTreeScreen(
         progressText = "正在加载第 1 页…"
         val collected = ArrayList<Reply>()
         val seenPids = HashSet<Int>()
-        val first = runCatching { vm.topicRepo.getTopicDetail(tid, page = 1, authorId = onlyAuthorId) }
+        val first = runCatchingCancellable { vm.topicRepo.getTopicDetail(tid, page = 1, authorId = onlyAuthorId) }
             .getOrElse {
                 error = it.message ?: "加载失败"
                 loading = false
@@ -111,7 +112,7 @@ fun ThreadTreeScreen(
         for (p in 2..first.totalPage.coerceAtMost(50)) {
             if (cancelRequested) break
             progressText = "正在加载第 $p / ${first.totalPage} 页…"
-            val page = runCatching { vm.topicRepo.getTopicDetail(tid, page = p, authorId = onlyAuthorId) }.getOrNull() ?: break
+            val page = runCatchingCancellable { vm.topicRepo.getTopicDetail(tid, page = p, authorId = onlyAuthorId) }.getOrNull() ?: break
             addPage(page)
             allReplies = collected.toList()
             tree = ThreadTreeBuilder.buildThreadTree(collected, tid, onlyAuthorId)

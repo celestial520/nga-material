@@ -1,6 +1,7 @@
 package com.nga.material.nga_material.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -9,9 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -45,18 +49,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.Forum
 import com.nga.material.nga_material.data.Topic
 import com.nga.material.nga_material.ui.components.EmptyView
 import com.nga.material.nga_material.ui.components.ErrorRetryView
 import com.nga.material.nga_material.ui.components.LoadingView
 import com.nga.material.nga_material.ui.components.TopicLongPressDialog
+import com.nga.material.nga_material.ui.components.formatRelativeTime
+import com.nga.material.nga_material.ui.components.parseTitleFont
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -92,7 +102,7 @@ fun ForumDetailScreen(
     LaunchedEffect(activeFid, activeType, essential, refreshTick) {
         loading = true
         error = null
-        runCatching {
+        runCatchingCancellable {
             vm.topicRepo.getTopicList(fid = activeFid, type = activeType, page = 1, recommend = essential)
         }.onSuccess {
             if (it.forumName.isNotBlank() && selectedSub == null) title = it.forumName
@@ -114,7 +124,7 @@ fun ForumDetailScreen(
             if (count > 0 && last >= count - 3 && page < maxPage && !loadingMore && !loading) {
                 loadingMore = true
                 val nextPage = page + 1
-                runCatching {
+                runCatchingCancellable {
                     vm.topicRepo.getTopicList(
                         fid = activeFid,
                         type = activeType,
@@ -248,6 +258,8 @@ fun ForumDetailScreen(
                                 TopicRow(
                                     topic = topic,
                                     listFontScale = vm.settings.listFontScale,
+                                    readTids = vm.history.map { it.tid }.toSet(),
+                                    userNotes = vm.settings.userNotes,
                                     onClick = {
                                         val t = topic.tid ?: return@TopicRow
                                         vm.recordHistory(t, topic.fid ?: activeFid, topic.subject, topic.author)
@@ -319,8 +331,26 @@ fun TopicRow(
     listFontScale: Double,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    readTids: Set<Int> = emptySet(),
+    userNotes: Map<String, String> = emptyMap(),
 ) {
     val scheme = MaterialTheme.colorScheme
+    val titleFont = remember(topic.titleFont) { parseTitleFont(topic.titleFont) }
+    val isRead = topic.tid != null && topic.tid in readTids
+
+    // titlefont 颜色码 -> Compose Color
+    val titleColor = when (titleFont.colorName?.lowercase()) {
+        "red", "firebrick", "darkred", "crimson", "orangered" -> Color(0xFFE53935)
+        "blue", "royalblue", "darkblue", "skyblue" -> Color(0xFF1E88E5)
+        "green", "seagreen", "limegreen", "teal" -> Color(0xFF43A047)
+        "orange", "chocolate" -> Color(0xFFFB8C00)
+        "purple", "indigo", "deeppink" -> Color(0xFF8E24AA)
+        "silver", "gray" -> Color(0xFF9E9E9E)
+        else -> if (isRead) scheme.onSurfaceVariant else scheme.onSurface
+    }
+    val finalTitleColor = if (isRead) scheme.onSurfaceVariant else titleColor
+    val replyBadge = topic.replyCount?.coerceAtLeast(0) ?: 0
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -328,33 +358,80 @@ fun TopicRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = topic.subject.ifBlank { "（无标题）" },
-                fontSize = (15 * listFontScale).sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val meta = buildString {
-                if (!topic.author.isNullOrBlank()) append(topic.author)
-                if (topic.replyCount != null) {
-                    if (isNotEmpty()) append(" · ")
-                    append("${topic.replyCount} 回复")
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = topic.subject.ifBlank { "（无标题）" },
+                    fontSize = (15 * listFontScale).sp,
+                    fontWeight = if (titleFont.bold) FontWeight.Bold else FontWeight.Medium,
+                    fontStyle = if (titleFont.italic) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (titleFont.underline) TextDecoration.Underline else null,
+                    color = finalTitleColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // 底部元信息：作者（含备注） · 时间 · 附件 · 锁帖/精华徽章
+                val authorText = buildString {
+                    if (!topic.author.isNullOrBlank()) {
+                        append(topic.author)
+                        val uid = (topic.authorId ?: 0).toString()
+                        userNotes[uid]?.takeIf { it.isNotBlank() }?.let { append("（$it）") }
+                    }
                 }
-                if (!topic.lastReplyDate.isNullOrBlank()) {
-                    if (isNotEmpty()) append(" · ")
-                    append(topic.lastReplyDate)
+                val timeText = formatRelativeTime(topic.lastPostSec ?: topic.postDateSec)
+                if (authorText.isNotBlank() || timeText.isNotBlank() || topic.hasAttachment ||
+                    topic.typeFlags and 1 != 0 || topic.typeFlags and 2 != 0
+                ) {
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (authorText.isNotBlank() || timeText.isNotBlank()) {
+                            Text(
+                                text = listOfNotNull(
+                                    authorText.takeIf { it.isNotBlank() },
+                                    timeText.takeIf { it.isNotBlank() },
+                                ).joinToString(" · "),
+                                fontSize = (11.5 * listFontScale).sp,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                        if (topic.hasAttachment) {
+                            Text(
+                                "图",
+                                fontSize = 10.sp,
+                                color = scheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(scheme.primaryContainer)
+                                    .padding(horizontal = 4.dp),
+                            )
+                        }
+                        // typeFlags：bit0 锁帖、bit1 精华（与解析约定一致）
+                        if (topic.typeFlags and 1 != 0) {
+                            Text("锁", fontSize = 10.sp, color = scheme.onSurfaceVariant)
+                        }
+                        if (topic.typeFlags and 2 != 0) {
+                            Text("精", fontSize = 10.sp, color = Color(0xFFFB8C00))
+                        }
+                    }
                 }
             }
-            if (meta.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            // 右侧圆角回复数徽章
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = scheme.surfaceContainerHighest,
+            ) {
                 Text(
-                    text = meta,
-                    fontSize = (11.5 * listFontScale).sp,
+                    text = if (replyBadge > 999) "999+" else replyBadge.toString(),
+                    fontSize = 11.sp,
                     color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 )
             }
         }

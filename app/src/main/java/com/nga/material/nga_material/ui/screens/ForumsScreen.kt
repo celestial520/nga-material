@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.Forum
 import com.nga.material.nga_material.data.ForumCategory
 import com.nga.material.nga_material.ui.components.normalizeImageUrl
@@ -75,10 +77,10 @@ fun ForumsScreen(vm: AppViewModel, nav: NavController) {
     var editMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        runCatching { vm.forumRepo.fetchCategories() }
+        runCatchingCancellable { vm.forumRepo.fetchCategories() }
         val acc = vm.defaultAccount
         if (acc != null) {
-            runCatching { vm.messageRepo.getNotifications() }
+            runCatchingCancellable { vm.messageRepo.getNotifications() }
                 .onSuccess { vm.unreadCount = it.unread }
         }
     }
@@ -88,6 +90,9 @@ fun ForumsScreen(vm: AppViewModel, nav: NavController) {
             TopAppBar(
                 title = { Text("NGA Material", fontWeight = FontWeight.Bold) },
                 actions = {
+                    IconButton(onClick = { vm.syncFavouriteForumsFromCloud(silent = false) }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "同步云端收藏版块")
+                    }
                     IconButton(onClick = { showAdd = true }) {
                         Icon(Icons.Default.Add, contentDescription = "添加版块")
                     }
@@ -278,7 +283,7 @@ private fun AddForumDialog(
     var selectedCategory by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        val fetched = runCatching { vm.forumRepo.fetchCategories() }.getOrDefault(emptyList())
+        val fetched = runCatchingCancellable { vm.forumRepo.fetchCategories() }.getOrDefault(emptyList())
         if (fetched.isNotEmpty()) categories = fetched
         loading = false
     }

@@ -79,6 +79,14 @@ keyPassword=你的密钥密码
 
 ## 更新日志
 
+### v2.0.2
+- **恢复云端收藏版块同步**：按原版协议重写云端收藏读取与同步（带 `access_token`/`access_uid`、GB18030 解码），登录后 / 切换账号 / 启动时自动拉取并与本地顺序合并；新增版块页顶部手动同步按钮。修正默认收藏中原神（650）、崩坏：星穹铁道（806）、英雄联盟（-152678）、DOTA2（321）的 FID。
+- **根治收藏夹协程报错**：新增 `runCatchingCancellable`，全量替换各页面 `LaunchedEffect` 中的 `runCatching`，取消异常不再被吞掉；收藏夹拆分收藏夹列表与帖子列表为独立 Effect（不再互相取消自身 key），支持分页加载与 `distinctBy` 去重；底部 Tab 内不再显示多余返回箭头。
+- **贴条富文本**：`BbCodeParser` 入口统一转换 `<br/>` 与 HTML 实体，新增 `cleanCommentContent` 剥离 NGA 自动拼装的 `Reply to` 头；修复行内标签嵌套样式丢失，支持 `size`/`align`/`list`/`dice`；贴条改为用户名+时间+BBCode 富文本渲染。
+- **官方表情包**：迁移完整官方表情映射（默认 / AC娘 / 新AC娘 / NG娘 / 潘斯特 / 外域三人组 / 企鹅），正文与贴条内 `[s:...]` 以行内真实图片渲染；发帖 / 回复工具栏新增表情面板（分组 Tab + 图片网格，点击插入表情码）。
+- **帖子列表信息密度**：标题按 `titlefont` 上色加粗、已读自动变灰、右侧回复数徽章、作者备注与相对时间、附件「图」标签及锁帖/精华徽章。
+- 新增 3 项单元测试（贴条清洗、表情查表、取消异常透传），本地 `testDebugUnitTest assembleRelease` 全绿（共 47 项）。
+
 ### v2.0.0
 - **全量原生重写**：推倒旧 Flutter 实现，使用 **Kotlin + Jetpack Compose + Material 3** 从零重写 Android 客户端，严格沿用原包名 `com.nga.material.nga_material` 与云端固定 Release 签名，支持从 v1.x 直接覆盖安装升级。
 - **qBitController 转场动效**：新增 `DefaultTransitions`，根页面与二级页面统一 400ms 水平 1/10 滑入淡入转场，底部 NavigationBar 采用 200ms 延迟淡入缩放动画。

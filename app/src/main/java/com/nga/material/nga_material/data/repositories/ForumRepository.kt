@@ -107,16 +107,32 @@ class ForumRepository(
     }
 
     private suspend fun syncFavouriteCloud(fid: Int, action: String) {
+        val acc = client.currentAccount() ?: return
         client.postForm(
-            "nuke.php?__lib=forum_favor2&__act=forum_favor&__inchst=UTF8&__output=8",
-            mapOf("action" to action, "fid" to fid.toString()),
+            path = "nuke.php?__lib=forum_favor2&__act=forum_favor&__inchst=UTF8&__output=8",
+            form = mapOf(
+                "action" to action,
+                "fid" to fid.toString(),
+                "access_token" to acc.cid,
+                "access_uid" to acc.uid,
+            ),
+            charset = Charsets.UTF_8,
+            decodeCharset = client.gbk,
         )
     }
 
+    /** 严格参照原版协议读取云端收藏版块；未登录直接返回空。 */
     suspend fun fetchCloudFavouriteForums(): List<Forum> {
-        val raw = client.getText(
-            "nuke.php?__lib=forum_favor2&__act=forum_favor&__inchst=UTF8&__output=8",
-            gbk = true,
+        val acc = client.currentAccount() ?: return emptyList()
+        val raw = client.postForm(
+            path = "nuke.php?__lib=forum_favor2&__act=forum_favor&__inchst=UTF8&__output=8",
+            form = mapOf(
+                "action" to "get",
+                "access_token" to acc.cid,
+                "access_uid" to acc.uid,
+            ),
+            charset = Charsets.UTF_8,
+            decodeCharset = client.gbk,
         )
         val root = parseJsonObject(raw) ?: return emptyList()
         val result = root["0"] ?: root.obj("data") ?: root
@@ -124,9 +140,10 @@ class ForumRepository(
         fun collect(element: JsonElement?) {
             when (element) {
                 is JsonArray -> element.filterIsInstance<JsonObject>().forEach { obj ->
-                    val fid = obj.intOrNull("fid") ?: obj.intOrNull("stid") ?: return@forEach
-                    val name = obj.str("name")
-                    if (name.isNotEmpty()) list.add(Forum(fid, name, if (obj.intOrNull("stid") != null) 1 else 0))
+                    val stid = obj.intOrNull("stid")?.takeIf { it != 0 }
+                    val fid = if (stid != null) stid else obj.intOrNull("fid") ?: return@forEach
+                    val name = unescapeHtml(obj.str("name"))
+                    if (name.isNotEmpty()) list.add(Forum(fid, name, if (stid != null) 1 else 0))
                 }
                 is JsonObject -> element.values.forEach { collect(it) }
                 else -> Unit
@@ -134,6 +151,22 @@ class ForumRepository(
         }
         collect(result)
         return list.distinctBy { it.key }
+    }
+
+    /**
+     * 拉取云端收藏并与本地合并：保留本地顺序中仍在云端的项，再追加云端新增项。
+     * 未登录或云端为空时回退本地收藏。
+     */
+    suspend fun syncCloudFavouriteForums(): List<Forum> {
+        val remoteForums = fetchCloudFavouriteForums()
+        if (remoteForums.isEmpty()) return loadFavouriteForums()
+        val local = loadFavouriteForums()
+        val remoteKeys = remoteForums.map { it.key }.toSet()
+        val kept = local.filter { it.key in remoteKeys }
+        val keptKeys = kept.map { it.key }.toSet()
+        val merged = (kept + remoteForums.filterNot { it.key in keptKeys }).distinctBy { it.key }
+        storage.saveFavouriteForums(merged)
+        return merged
     }
 
     companion object {
@@ -144,11 +177,11 @@ class ForumRepository(
             Forum(334, "硬件配置"),
             Forum(436, "消费电子 IT新闻"),
             Forum(-447601, "二次元国家地理"),
-            Forum(540, "原神"),
-            Forum(650, "崩坏：星穹铁道"),
+            Forum(650, "原神"),
+            Forum(806, "崩坏：星穹铁道"),
             Forum(422, "炉石传说"),
-            Forum(310, "英雄联盟"),
-            Forum(-152678, "DOTA2"),
+            Forum(-152678, "英雄联盟"),
+            Forum(321, "DOTA2"),
             Forum(485, "篮球足球"),
         )
     }

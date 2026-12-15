@@ -251,7 +251,7 @@ private fun MainTabsScreen(vm: AppViewModel, rootNav: androidx.navigation.NavCon
             popExitTransition = { DefaultTransitions.navBarExit },
         ) {
             composable("forums") { ForumsScreen(vm, rootNav) }
-            composable("favourites") { FavouritesHistoryScreen(vm, rootNav) }
+            composable("favourites") { FavouritesHistoryScreen(vm, rootNav, showBackButton = false) }
             composable("search") { SearchScreen(vm, rootNav) }
             composable("mine") { MineScreen(vm, rootNav) }
         }

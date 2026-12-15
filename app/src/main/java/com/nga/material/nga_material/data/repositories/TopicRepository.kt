@@ -15,6 +15,7 @@ import com.nga.material.nga_material.data.TopicDetailData
 import com.nga.material.nga_material.data.bool
 import com.nga.material.nga_material.data.int
 import com.nga.material.nga_material.data.intOrNull
+import com.nga.material.nga_material.data.longOrNull
 import com.nga.material.nga_material.data.obj
 import com.nga.material.nga_material.data.parseJsonObject
 import com.nga.material.nga_material.data.str
@@ -151,6 +152,14 @@ class TopicRepository(
             authorId = obj.intOrNull("authorid"),
             replyCount = obj.intOrNull("replies"),
             lastReplyDate = obj.strOrNull("lastposter") ?: obj.strOrNull("last_postdate"),
+            postDateSec = obj.longOrNull("postdate"),
+            lastPostSec = obj.longOrNull("lastpost"),
+            titleFont = obj.strOrNull("titlefont"),
+            typeFlags = obj.intOrNull("type") ?: 0,
+            hasAttachment = obj.intOrNull("attachs")?.let { it != 0 }
+                ?: obj.strOrNull("attachs")?.let { it.isNotBlank() && it != "0" }
+                ?: (obj["attachs"] as? kotlinx.serialization.json.JsonArray)?.isNotEmpty()
+                ?: false,
         )
     }
 

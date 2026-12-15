@@ -26,6 +26,11 @@ data class Topic(
     val authorId: Int? = null,
     val replyCount: Int? = null,
     val lastReplyDate: String? = null,
+    val postDateSec: Long? = null,
+    val lastPostSec: Long? = null,
+    val titleFont: String? = null,
+    val typeFlags: Int = 0,
+    val hasAttachment: Boolean = false,
 )
 
 @Serializable

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.nga.material.nga_material.AppViewModel
+import com.nga.material.nga_material.core.runCatchingCancellable
 import com.nga.material.nga_material.data.Topic
 import com.nga.material.nga_material.data.UserInfo
 import com.nga.material.nga_material.ui.components.EmptyView
@@ -70,7 +71,7 @@ fun UserProfileScreen(
     LaunchedEffect(uid, refreshTick) {
         loading = true
         error = null
-        runCatching { vm.userRepo.getUserInfo(uid) }
+        runCatchingCancellable { vm.userRepo.getUserInfo(uid) }
             .onSuccess { info = it }
             .onFailure { error = it.message ?: "加载用户信息失败" }
         loading = false
@@ -81,11 +82,11 @@ fun UserProfileScreen(
         if (tab == signatureIndex) return@LaunchedEffect
         contentLoading = true
         when {
-            tab == 0 -> runCatching { vm.topicRepo.getTopicList(authorId = authorUid, page = 1) }
+            tab == 0 -> runCatchingCancellable { vm.topicRepo.getTopicList(authorId = authorUid, page = 1) }
                 .onSuccess { topics = it.topics }
-            tab == 1 -> runCatching { vm.topicRepo.getTopicList(authorId = authorUid, page = 1, searchPost = true) }
+            tab == 1 -> runCatchingCancellable { vm.topicRepo.getTopicList(authorId = authorUid, page = 1, searchPost = true) }
                 .onSuccess { replies = it.topics }
-            tab == 2 && isSelf -> runCatching { vm.topicRepo.getFavouriteTopicList(1) }
+            tab == 2 && isSelf -> runCatchingCancellable { vm.topicRepo.getFavouriteTopicList(1) }
                 .onSuccess { favourites = it.topics }
         }
         contentLoading = false
