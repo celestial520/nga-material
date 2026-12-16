@@ -9,6 +9,7 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
 import '../../core/page_transitions.dart';
+import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
 import '../../parser/content_parser.dart';
@@ -16,12 +17,14 @@ import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/favorite_folder_sheet.dart';
 import '../widgets/reply_card.dart';
+import '../widgets/save_topic_dialog.dart';
 import '../widgets/send_message_dialog.dart';
 import '../widgets/spring_popup_menu.dart';
 import 'forum_detail_page.dart';
 import 'publish_page.dart';
 import 'share_card_page.dart';
 import 'thread_tree_page.dart';
+import 'topic_images_page.dart';
 import 'user_profile_page.dart';
 
 typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
@@ -630,11 +633,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final fid = _data?.topic.fid ?? widget.fid ?? 7;
     var quotePrefix = '';
     if (quoteReply != null && quoteReply.pid != null) {
-      final user = _data?.userList['${quoteReply.authorId}'];
-      final name = user?.username ?? '${quoteReply.authorId ?? ''}';
+      final user = _mergedUsers['${quoteReply.authorId}'];
+      final rawName = user?.username ?? '';
+      final uidPart = rawName.startsWith('#anony_')
+          ? '[uid]$rawName[/uid][color=gray](${quoteReply.lou ?? 0}楼)[/color]'
+          : quoteReply.authorId != null
+          ? '[uid=${quoteReply.authorId}]${rawName.isEmpty ? '${quoteReply.authorId}' : rawName}[/uid]'
+          : '[b]匿名用户[/b]';
       final snippet = NgaContentParser.extractQuoteSnippet(quoteReply.content);
+      final bodyPart = snippet.isEmpty ? '' : '\n$snippet';
       quotePrefix =
-          '[quote][pid=${quoteReply.pid},${widget.tid},1]Reply[/pid] [b]Post by [uid=${quoteReply.authorId}]$name[/uid]:[/b]\n$snippet[/quote]\n';
+          '[quote][pid=${quoteReply.pid},${widget.tid},1]Reply[/pid] [b]Post by $uidPart:[/b]$bodyPart[/quote]\n';
     }
     final sent = await Navigator.of(context).push<bool>(
       SpringOptionPageRoute<bool>(
@@ -704,9 +713,31 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   Future<void> _pushShareCard(String subject, List<Reply> replies) async {
     if (!mounted || replies.isEmpty) return;
+    // 用全部已加载楼层构建引用正文缓存，避免单层卡片丢失 Reply-to 引用内容。
     final quoteCache = NgaContentParser.buildQuoteBodyCache([
-      for (final r in replies) (pid: r.pid, content: r.content),
+      for (final r in _mergedReplies) (pid: r.pid, content: r.content),
     ]);
+    if (!_offline) {
+      final missingPids = <int>{};
+      for (final r in replies) {
+        for (final pid in NgaContentParser.extractReferencedPids(r.content)) {
+          if (!quoteCache.containsKey(pid)) missingPids.add(pid);
+        }
+      }
+      for (final pid in missingPids.take(5)) {
+        try {
+          final single = await ref
+              .read(topicRepositoryProvider)
+              .getTopicByPid(pid);
+          final target = single.replyList.values.firstOrNull;
+          if (target != null) {
+            final snippet = NgaContentParser.extractQuoteSnippet(target.content);
+            if (snippet.isNotEmpty) quoteCache[pid] = snippet;
+          }
+        } catch (_) {}
+      }
+    }
+    if (!mounted) return;
     await Navigator.of(context).push(
       SpringOptionPageRoute<void>(
         builder: (_) => ShareCardPage(
@@ -934,6 +965,73 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     );
   }
 
+  Future<void> _saveOffline() async {
+    if (_offline) return;
+    final t = _data?.topic;
+    final opId = int.tryParse('${t?.authorId ?? ''}');
+    final opName = opId != null ? _mergedUsers['$opId']?.username : null;
+    final topic = Topic(
+      tid: widget.tid,
+      fid: t?.fid ?? widget.fid,
+      subject: code_utils.unescapeHtml(t?.subject ?? widget.subject ?? ''),
+      author: t?.author ?? opName,
+      authorId: t?.authorId,
+    );
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await showSaveTopicDialog(
+      context: context,
+      topic: topic,
+      repository: ref.read(topicRepositoryProvider),
+      store: ref.read(savedTopicStoreProvider),
+      initialPages: _onlyAuthorId == null ? _pagesData : null,
+      baseUrl: ref.read(settingsProvider).baseUrlPreset.url,
+    );
+    if (!mounted || result == null) return;
+    if (result.cancelled) {
+      messenger.showSnackBar(const SnackBar(content: Text('已取消保存')));
+      return;
+    }
+    if (result.error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('保存失败：${result.error}')),
+      );
+      return;
+    }
+    ref.invalidate(savedTopicIdsProvider);
+    final imgText = result.imageCount > 0 ? ' · ${result.imageCount} 张图片' : '';
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.capped
+              ? '已保存前 ${result.savedPages} 页$imgText（单次上限 ${result.savedPages} 页）'
+              : '整帖已保存到离线列表（共 ${result.savedPages} 页$imgText）',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAllImages() async {
+    if (_pagesData.isEmpty) return;
+    final jumpPid = await Navigator.of(context).push<int>(
+      SpringOptionPageRoute<int>(
+        builder: (_) => TopicImagesPage(
+          tid: widget.tid,
+          subject: code_utils.unescapeHtml(
+            _data?.topic.subject ?? widget.subject ?? '',
+          ),
+          initialPages: _pagesData,
+          maxPage: _maxPage,
+          onlyAuthorId: _onlyAuthorId,
+          opAuthorId: int.tryParse('${_data?.topic.authorId ?? ''}'),
+          offline: _offline,
+        ),
+      ),
+    );
+    if (jumpPid != null && mounted) {
+      await _jumpToPid(jumpPid);
+    }
+  }
+
   void _handleMenuAction(String action) {
     final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
     switch (action) {
@@ -951,6 +1049,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
             ),
           ),
         );
+      case 'all_images':
+        _openAllImages();
+      case 'save_offline':
+        _saveOffline();
       case 'fav':
         _toggleFavourite();
       case 'card':
@@ -970,6 +1072,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   @override
   Widget build(BuildContext context) {
     final blockMatcher = ref.watch(blockMatcherProvider);
+    final isSavedOffline =
+        ref.watch(savedTopicIdsProvider).value?.contains(widget.tid) ?? false;
     final subject = code_utils.unescapeHtml(
       _data?.topic.subject ?? widget.subject ?? '帖子详情',
     );
@@ -1033,6 +1137,19 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 icon: Icons.account_tree_outlined,
                 label: '切换为递进树阅读',
               ),
+              const SpringPopupMenuItem(
+                value: 'all_images',
+                icon: Icons.photo_library_outlined,
+                label: '查看全部图片',
+              ),
+              if (!_offline)
+                SpringPopupMenuItem(
+                  value: 'save_offline',
+                  icon: isSavedOffline
+                      ? Icons.offline_pin_outlined
+                      : Icons.download_outlined,
+                  label: isSavedOffline ? '更新离线副本' : '保存整帖',
+                ),
               SpringPopupMenuItem(
                 value: 'fav',
                 icon: _isFavourited ? Icons.bookmark : Icons.bookmark_border,
@@ -1111,6 +1228,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                           );
                                         }
                                       : null,
+                                ),
+                              if (_offline)
+                                Chip(
+                                  avatar: const Icon(
+                                    Icons.offline_pin_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('离线副本'),
+                                  visualDensity: VisualDensity.compact,
+                                  side: BorderSide.none,
+                                  backgroundColor: scheme.secondaryContainer,
                                 ),
                               if (_onlyAuthorId != null)
                                 InputChip(
@@ -1443,6 +1571,19 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                   label: _onlyAuthorId == null
                                       ? '只看楼主'
                                       : '查看全部楼层',
+                                ),
+                              const SpringPopupMenuItem(
+                                value: 'all_images',
+                                icon: Icons.photo_library_outlined,
+                                label: '查看全部图片',
+                              ),
+                              if (!_offline)
+                                SpringPopupMenuItem(
+                                  value: 'save_offline',
+                                  icon: isSavedOffline
+                                      ? Icons.offline_pin_outlined
+                                      : Icons.download_outlined,
+                                  label: isSavedOffline ? '更新离线副本' : '保存整帖',
                                 ),
                               SpringPopupMenuItem(
                                 value: 'fav',

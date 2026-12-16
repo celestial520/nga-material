@@ -17,12 +17,92 @@ class NgaContentParser {
     r'\[quote\][\s\S]*?\[/quote\]',
     caseSensitive: false,
   );
+  static final _strayQuoteTagRegex = RegExp(
+    r'\[/?quote\]',
+    caseSensitive: false,
+  );
   static final _replyToLineRegex = RegExp(
-    r'^\[b\]Reply to \[pid=\d+,\d+,\d+\]Reply\[/pid\] Post by .+?\[/b\]\s*',
+    r'^(?:\s|<br\s*/?>)*\[b\]Reply to \[(?:pid=\d+,\d+,\d+\](?:Reply|Topic)\[/pid|tid=\d+\]Topic\[/tid)\] Post by .+?\[/b\](?:\s|<br\s*/?>)*',
+    caseSensitive: false,
+  );
+  static final _unclosedPostByHeaderRegex = RegExp(
+    r'^(?:\s|<br\s*/?>)*\[(?:pid=\d+,\d+,\d+\](?:Reply|Topic)\[/pid|tid=\d+\]Topic\[/tid)\] \[b\]Post by .+?\[/b\](?:\s|<br\s*/?>)*',
     caseSensitive: false,
   );
   static final _expandReplyToPidRegex = RegExp(
-    r'\[b\]Reply to \[pid=(\d+),(\d+)?,(\d+)?\]Reply\[/pid\] Post by (\[uid(?:=\d+)?\][\s\S]*?\[/uid\](?:\[color=gray\]\([\s\S]*?\)\[/color\])? \([\s\S]*?\))\[/b\]',
+    r'\[b\]Reply to \[pid=(\d+),(\d+)?,(\d+)?\](?:Reply|Topic)\[/pid\] Post by (\[uid(?:=\d+)?\][\s\S]*?\[/uid\](?:\[color=gray\]\([\s\S]*?\)\[/color\])?(?:\s*\([\s\S]*?\))?)\[/b\]',
+    caseSensitive: false,
+  );
+  static final _expandReplyToTidRegex = RegExp(
+    r'\[b\]Reply to \[tid=(\d+)\]Topic\[/tid\] Post by (\[uid(?:=\d+)?\][\s\S]*?\[/uid\](?:\[color=gray\]\([\s\S]*?\)\[/color\])?(?:\s*\([\s\S]*?\))?)\[/b\]',
+    caseSensitive: false,
+  );
+  static final _htmlScriptStyleRegex = RegExp(
+    r'<(script|style)\b[^>]*>[\s\S]*?</\1>',
+    caseSensitive: false,
+  );
+  static final _htmlCommentRegex = RegExp(r'<!--[\s\S]*?-->');
+  static final _htmlBreakRegex = RegExp(
+    r'<br\s*/?>|</(?:p|div|li|tr)>',
+    caseSensitive: false,
+  );
+  static final _htmlTagStripRegex = RegExp(r'</?[a-zA-Z][^>]*>');
+  static final _dictSnippetRegex = RegExp(
+    r'\[dict\]\[[^\]\r\n]+\][\s\S]*?\[/dict\]',
+    caseSensitive: false,
+  );
+  static final _collapseSnippetRegex = RegExp(
+    r'\[collapse(?:=([^\]\r\n]*))?\][\s\S]*?\[/collapse\]',
+    caseSensitive: false,
+  );
+  static final _cryptSnippetRegex = RegExp(
+    r'\[crypt\][\s\S]*?\[/crypt\]',
+    caseSensitive: false,
+  );
+  static final _diceSnippetRegex = RegExp(
+    r'\[dice\][\s\S]*?\[/dice\]',
+    caseSensitive: false,
+  );
+  static final _headlineSnippetRegex = RegExp(
+    r'\[headline\][\s\S]*?\[/headline\]',
+    caseSensitive: false,
+  );
+  static final _randomBlockSnippetRegex = RegExp(
+    r'\[randomblock\][\s\S]*?\[/randomblock\]',
+    caseSensitive: false,
+  );
+  static final _imgSnippetRegex = RegExp(
+    r'\[(?:noimg|img-?\d{0,3})\][\s\S]*?\[/(?:noimg|img)\]',
+    caseSensitive: false,
+  );
+  static final _attachSnippetRegex = RegExp(
+    r'\[attach\][\s\S]*?\[/attach\]',
+    caseSensitive: false,
+  );
+  static final _flashSnippetRegex = RegExp(
+    r'\[(flash|media)(?:=[a-z]*)?\][\s\S]*?\[/\1\]',
+    caseSensitive: false,
+  );
+  static final _urlWithTitleSnippetRegex = RegExp(
+    r'\[url=[^\]]*\]([\s\S]*?)\[/url\]',
+    caseSensitive: false,
+  );
+  static final _urlSnippetRegex = RegExp(
+    r'\[url\][\s\S]*?\[/url\]',
+    caseSensitive: false,
+  );
+  static final _uidSnippetRegex = RegExp(
+    r'\[uid(?:=[^\]]*)?\]([\s\S]*?)\[/uid\]',
+    caseSensitive: false,
+  );
+  static final _atSnippetRegex = RegExp(r'\[@([^\]\r\n]+)\]');
+  static final _redundantBbCodeRegex = RegExp(
+    r'\[/?(?:b|i|u|del|sup|sub|h|l|r|list(?:=[^\]]*)?|color(?:=[^\]]*)?|size(?:=[^\]]*)?|font(?:=[^\]]*)?|align(?:=[^\]]*)?|table|tr(?:=[^\]]*)?|td(?:=[^\]]*)?|album(?:=[^\]]*)?)\]|\[\*\]',
+    caseSensitive: false,
+  );
+  static final _signatureSepRegex = RegExp(r'\n?={6,}[\s\S]*$');
+  static final _deviceTailRegex = RegExp(
+    r'(?:\n|\s)*(?:[-—]{2,}\s*(?:来自|发自|Sent from)[^\n]*|发自我的[^\n]*)$',
     caseSensitive: false,
   );
 
@@ -32,26 +112,91 @@ class NgaContentParser {
     final map = <int, String>{};
     for (final post in posts) {
       final pid = post.pid;
-      if (pid == null || pid == 0) continue;
+      if (pid == null) continue;
       final snippet = extractQuoteSnippet(post.content);
-      if (snippet.isNotEmpty) map[pid] = snippet;
+      if (snippet.isNotEmpty) map.putIfAbsent(pid, () => snippet);
     }
     return map;
   }
 
+  /// 提取用于「引用回复」与「引用卡片正文」的干净摘要，过滤嵌套引用、
+  /// HTML 残留、Reply-to 头部、小尾巴、签名与冗余标签。
   static String extractQuoteSnippet(String content) {
-    var text = content;
+    if (content.isEmpty) return '';
+    var text = code_utils.unescapeHtml(content);
+    text = text
+        .replaceAll(_htmlScriptStyleRegex, '')
+        .replaceAll(_htmlCommentRegex, '')
+        .replaceAll(_htmlBreakRegex, '\n')
+        .replaceAll(_htmlTagStripRegex, '')
+        .replaceAll('\u00A0', ' ');
+
     for (var i = 0; i < 8; i++) {
       final next = text.replaceAll(_quoteBlockRegex, '');
       if (next == text) break;
       text = next;
     }
-    text = text.replaceFirst(_replyToLineRegex, '');
-    text = text.replaceAll(_LesserNukeParser._tagRegex, '').trim();
+    text = text
+        .replaceAll(_strayQuoteTagRegex, '')
+        .replaceFirst(_replyToLineRegex, '')
+        .replaceFirst(_unclosedPostByHeaderRegex, '')
+        .replaceAll(_LesserNukeParser._tagRegex, '')
+        .replaceAll(_dictSnippetRegex, '')
+        .replaceAll(_headlineSnippetRegex, '')
+        .replaceAll(_randomBlockSnippetRegex, '')
+        .replaceAllMapped(_collapseSnippetRegex, (m) {
+          final title = (m.group(1) ?? '').trim();
+          return title.isEmpty ? '[折叠内容]' : '[折叠: $title]';
+        })
+        .replaceAll(_cryptSnippetRegex, '[加密内容]')
+        .replaceAll(_diceSnippetRegex, '[骰子]')
+        .replaceAll(_imgSnippetRegex, '[图片]')
+        .replaceAll(_attachSnippetRegex, '[附件]')
+        .replaceAll(_flashSnippetRegex, '[音视频]')
+        .replaceAllMapped(_urlWithTitleSnippetRegex, (m) => m.group(1) ?? '')
+        .replaceAll(_urlSnippetRegex, '[链接]')
+        .replaceAllMapped(_uidSnippetRegex, (m) => m.group(1) ?? '')
+        .replaceAllMapped(_atSnippetRegex, (m) => '@${m.group(1) ?? ''}')
+        .replaceAll(_redundantBbCodeRegex, '');
+
+    text = text
+        .replaceAll('\r\n', '\n')
+        .replaceFirst(_signatureSepRegex, '')
+        .replaceFirst(_deviceTailRegex, '')
+        .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+
     if (text.length > quoteSnippetMaxLength) {
-      text = text.substring(0, quoteSnippetMaxLength);
+      var cut = quoteSnippetMaxLength;
+      // 避免把 `[s:ac:xxx]` 表情标签从中间截断。
+      final lastOpen = text.lastIndexOf('[s:', cut);
+      if (lastOpen >= 0) {
+        final close = text.indexOf(']', lastOpen);
+        if (close < 0 || close >= cut) {
+          cut = lastOpen;
+        }
+      }
+      text = text.substring(0, cut).trimRight();
     }
     return text;
+  }
+
+  static final _referencedPidRegex = RegExp(
+    r'\[pid=(\d+),\d*,\d*\]',
+    caseSensitive: false,
+  );
+
+  /// 提取正文中引用到的目标 pid（用于生成卡片时补全未加载页的被引用楼层）。
+  static Set<int> extractReferencedPids(String content) {
+    if (content.isEmpty) return const {};
+    final text = code_utils.unescapeHtml(content);
+    final pids = <int>{};
+    for (final m in _referencedPidRegex.allMatches(text)) {
+      final pid = int.tryParse(m.group(1) ?? '');
+      if (pid != null && pid > 0) pids.add(pid);
+    }
+    return pids;
   }
 
   static String expandReplyToWithCachedBody(
@@ -63,7 +208,7 @@ class NgaContentParser {
         !content.contains('Reply to')) {
       return content;
     }
-    return content.replaceAllMapped(_expandReplyToPidRegex, (m) {
+    var out = content.replaceAllMapped(_expandReplyToPidRegex, (m) {
       final pid = int.tryParse(m.group(1) ?? '');
       if (pid == null) return m.group(0)!;
       final body = quoteBodyByPid[pid];
@@ -73,6 +218,15 @@ class NgaContentParser {
       final postBy = m.group(4) ?? '';
       return '[quote][pid=$pid,$tid,$flag]Reply[/pid] [b]Post by $postBy:[/b]\n\n$body[/quote]';
     });
+    final mainBody = quoteBodyByPid[0];
+    if (mainBody != null && mainBody.isNotEmpty) {
+      out = out.replaceAllMapped(_expandReplyToTidRegex, (m) {
+        final tid = m.group(1) ?? '';
+        final postBy = m.group(2) ?? '';
+        return '[quote][tid=$tid]Topic[/tid] [b]Post by $postBy:[/b]\n\n$mainBody[/quote]';
+      });
+    }
+    return out;
   }
 
   static String parse(
@@ -408,27 +562,31 @@ class _ReplyParser {
   static final _innermostQuoteRegex = RegExp(
     r'\[quote\]((?:(?!\[quote\])[\s\S])*?)\[/quote\]',
   );
+  static final _nestedNgaQuoteRegex = RegExp(
+    r'<nga_quote\b[^>]*>[\s\S]*?</nga_quote>',
+    caseSensitive: false,
+  );
   static final _leadingBreaksRegex = RegExp(r'^(?:\s|<br\s*/?>)*');
   static final _topicRegex = RegExp(
-    r'\[tid=(\d+)?\]Topic\[/tid\] \[b\]Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\] \(([\s\S]*?)\):\[/b\]',
+    r'\[tid=(\d+)?\]Topic\[/tid\] \[b\]Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\](?:\s*\(([\s\S]*?)\))?:?\[/b\]',
   );
   static final _replyRegex = RegExp(
-    r'\[pid=(\d+)?,(\d+)?,(\d+)?\]Reply\[/pid\] \[b\]Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\] \(([\s\S]*?)\):\[/b\]',
+    r'\[pid=(\d+)?,(\d+)?,(\d+)?\](?:Reply|Topic)\[/pid\] \[b\]Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\](?:\s*\(([\s\S]*?)\))?:?\[/b\]',
   );
   static final _anonyRegex = RegExp(
-    r'\[pid=(\d+)?,(\d+)?,(\d+)?\]Reply\[/pid\] \[b\]Post by \[uid\]#anony_([0-9a-zA-Z]*)\[/uid\]\[color=gray\]\((\d+)?楼\)\[/color\] \(([\s\S]*?)\):\[/b\]',
+    r'\[pid=(\d+)?,(\d+)?,(\d+)?\](?:Reply|Topic)\[/pid\] \[b\]Post by \[uid\]#anony_([0-9a-zA-Z]*)\[/uid\]\[color=gray\]\((\d+)?楼\)\[/color\](?:\s*\(([\s\S]*?)\))?:?\[/b\]',
   );
   static final _replyTopicRegex = RegExp(
-    r'\[b\]Reply to \[tid=(\d+)?\]Topic\[/tid\] Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\] \(([\s\S]*?)\)\[/b\]',
+    r'\[b\]Reply to \[tid=(\d+)?\]Topic\[/tid\] Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\](?:\s*\(([\s\S]*?)\))?\[/b\]',
   );
   static final _replyPostRegex = RegExp(
-    r'\[b\]Reply to \[pid=(\d+)?,(\d+)?,(\d+)?\]Reply\[/pid\] Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\] \(([\s\S]*?)\)\[/b\]',
+    r'\[b\]Reply to \[pid=(\d+)?,(\d+)?,(\d+)?\](?:Reply|Topic)\[/pid\] Post by \[uid=(\d+)?\]([\s\S]*?)\[/uid\](?:\s*\(([\s\S]*?)\))?\[/b\]',
   );
   static final _anonyReplyTopicRegex = RegExp(
-    r'\[b\]Reply to \[tid=(\d+)?\]Topic\[/tid\] Post by \[uid\]#anony_([0-9a-zA-Z]*)\[/uid\]\[color=gray\]\((\d+)?楼\)\[/color\] \(([\s\S]*?)\)\[/b\]',
+    r'\[b\]Reply to \[tid=(\d+)?\]Topic\[/tid\] Post by \[uid\]#anony_([0-9a-zA-Z]*)\[/uid\]\[color=gray\]\((\d+)?楼\)\[/color\](?:\s*\(([\s\S]*?)\))?\[/b\]',
   );
   static final _anonyReplyPostRegex = RegExp(
-    r'\[b\]Reply to \[pid=(\d+)?,(\d+)?,(\d+)?\]Reply\[/pid\] Post by \[uid\]#anony_([0-9a-zA-Z]*)\[/uid\]\[color=gray\]\((\d+)?楼\)\[/color\] \(([\s\S]*?)\)\[/b\]',
+    r'\[b\]Reply to \[pid=(\d+)?,(\d+)?,(\d+)?\](?:Reply|Topic)\[/pid\] Post by \[uid\]#anony_([0-9a-zA-Z]*)\[/uid\]\[color=gray\]\((\d+)?楼\)\[/color\](?:\s*\(([\s\S]*?)\))?\[/b\]',
   );
 
   String parse(String content) {
@@ -550,9 +708,14 @@ class _ReplyParser {
       return null;
     }
 
-    final body = trimmed
-        .substring(m.end)
-        .replaceFirst(_leadingBreaksRegex, '');
+    var body = trimmed.substring(m.end).replaceFirst(_leadingBreaksRegex, '');
+    // 清理多余的嵌套引用，避免引用卡片内层叠展示多层引用。
+    for (var i = 0; i < 4; i++) {
+      final next = body.replaceAll(_nestedNgaQuoteRegex, '');
+      if (next == body) break;
+      body = next;
+    }
+    body = body.replaceFirst(_leadingBreaksRegex, '').trimRight();
     return _buildQuoteTag(
       pid: pid,
       tid: tid,

@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -819,4 +819,9 @@ final favouriteForumsProvider =
 
 final historyTopicIdsProvider = FutureProvider<Set<int>>((ref) async {
   return ref.watch(topicRepositoryProvider).getHistoryTopicIds();
+});
+
+final savedTopicIdsProvider = FutureProvider<Set<int>>((ref) async {
+  final records = await ref.watch(savedTopicStoreProvider).list();
+  return {for (final r in records) r.tid};
 });

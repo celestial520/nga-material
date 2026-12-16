@@ -346,6 +346,8 @@ class _ShareCardPageState extends State<ShareCardPage> {
       pid: entry.pid,
       postDateTimestamp: entry.postDateTimestamp,
       quoteBodyByPid: entry.quoteBodyByPid,
+      expandQuotes: true,
+      isShareCard: true,
     );
   }
 }

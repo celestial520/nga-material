@@ -1,4 +1,4 @@
-﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
@@ -25,6 +25,8 @@ class NgaHtmlContentView extends ConsumerWidget {
     this.postDateTimestamp,
     this.quoteBodyByPid,
     this.isComment = false,
+    this.expandQuotes = false,
+    this.isShareCard = false,
     this.onTapLink,
     this.onTapQuote,
   });
@@ -36,6 +38,8 @@ class NgaHtmlContentView extends ConsumerWidget {
   final int? postDateTimestamp;
   final Map<int, String>? quoteBodyByPid;
   final bool isComment;
+  final bool expandQuotes;
+  final bool isShareCard;
   final NgaLinkHandler? onTapLink;
   final void Function(String? pid, String? tid)? onTapQuote;
 
@@ -86,6 +90,8 @@ class NgaHtmlContentView extends ConsumerWidget {
         height: settings.$2,
         color: Theme.of(context).colorScheme.onSurface,
       ),
+      expandQuotes: expandQuotes,
+      isShareCard: isShareCard,
       onTapLink: onTapLink,
       onTapQuote: onTapQuote,
     );
@@ -97,12 +103,16 @@ class NgaHtml extends StatelessWidget {
     this.html, {
     super.key,
     this.textStyle,
+    this.expandQuotes = false,
+    this.isShareCard = false,
     this.onTapLink,
     this.onTapQuote,
   });
 
   final String html;
   final TextStyle? textStyle;
+  final bool expandQuotes;
+  final bool isShareCard;
   final NgaLinkHandler? onTapLink;
   final void Function(String? pid, String? tid)? onTapQuote;
 
@@ -132,6 +142,8 @@ class NgaHtml extends StatelessWidget {
       buildAsync: false,
       factoryBuilder: () => _NgaWidgetFactory(
         quoteBodyStyle: quoteBodyStyle,
+        expandQuotes: expandQuotes,
+        isShareCard: isShareCard,
         onTapQuote: onTapQuote,
         onTapImage: (url) {
           Navigator.of(context).push(
@@ -271,12 +283,16 @@ class _RenderEmoticonBaseline extends RenderProxyBox {
 class _NgaWidgetFactory extends WidgetFactory {
   _NgaWidgetFactory({
     required this.quoteBodyStyle,
+    this.expandQuotes = false,
+    this.isShareCard = false,
     this.onTapQuote,
     required this.onTapImage,
   });
 
   /// 引用正文统一样式（折叠态测量、折叠态文本、短引用正文共用）。
   final TextStyle quoteBodyStyle;
+  final bool expandQuotes;
+  final bool isShareCard;
 
   /// 正文内嵌图片解码目标宽度。看大图走 [PhotoPreviewPage]，那里仍是原图。
   static const int inlineImageDecodeWidth = 1080;
@@ -307,6 +323,8 @@ class _NgaWidgetFactory extends WidgetFactory {
           BuildOp(
             onRenderBlock: (tree, placeholder) => _QuoteCard(
               quoteBodyStyle: quoteBodyStyle,
+              expandByDefault: expandQuotes,
+              isShareCard: isShareCard,
               attributes: {
                 for (final e in tree.element.attributes.entries)
                   '${e.key}': e.value,
@@ -443,6 +461,8 @@ class _QuoteCard extends StatefulWidget {
     required this.attributes,
     required this.previewText,
     required this.hasMedia,
+    this.expandByDefault = false,
+    this.isShareCard = false,
     this.body,
     required this.onTap,
   });
@@ -451,6 +471,8 @@ class _QuoteCard extends StatefulWidget {
   final Map<String, String> attributes;
   final String previewText;
   final bool hasMedia;
+  final bool expandByDefault;
+  final bool isShareCard;
   final Widget? body;
   final VoidCallback onTap;
 
@@ -496,6 +518,7 @@ class _QuoteCardState extends State<_QuoteCard> {
         final contentWidth =
             (constraints.maxWidth.isFinite ? constraints.maxWidth : 320.0) - 27;
         final needsCollapse =
+            !widget.expandByDefault &&
             widget.body != null &&
             _exceedsCollapsedLines(
               widget.previewText,
@@ -503,6 +526,45 @@ class _QuoteCardState extends State<_QuoteCard> {
               contentWidth,
               MediaQuery.textScalerOf(context),
             );
+
+        final headerContent = Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+          child: Row(
+            children: [
+              Icon(
+                Icons.format_quote,
+                size: 15,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  headerText,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        );
+
+        final bodyWidget = widget.body == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: (!_expanded && needsCollapse)
+                    ? Text(
+                        widget.previewText,
+                        maxLines: _collapsedMaxLines,
+                        overflow: TextOverflow.ellipsis,
+                        style: baseBodyStyle,
+                      )
+                    : widget.body!,
+              );
 
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 6),
@@ -520,34 +582,12 @@ class _QuoteCardState extends State<_QuoteCard> {
               Row(
                 children: [
                   Expanded(
-                    child: InkWell(
-                      onTap: widget.onTap,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.format_quote,
-                              size: 15,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                headerText,
-                                style: Theme.of(context).textTheme.labelMedium
-                                    ?.copyWith(
-                                      color: scheme.primary,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    child: widget.isShareCard
+                        ? headerContent
+                        : InkWell(
+                            onTap: widget.onTap,
+                            child: headerContent,
+                          ),
                   ),
                   if (needsCollapse)
                     InkWell(
@@ -568,7 +608,7 @@ class _QuoteCardState extends State<_QuoteCard> {
                         ),
                       ),
                     )
-                  else
+                  else if (!widget.isShareCard)
                     InkWell(
                       onTap: widget.onTap,
                       child: Padding(
@@ -582,21 +622,13 @@ class _QuoteCardState extends State<_QuoteCard> {
                     ),
                 ],
               ),
-              if (widget.body != null)
-                InkWell(
-                  onTap: widget.onTap,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                    child: (!_expanded && needsCollapse)
-                        ? Text(
-                            widget.previewText,
-                            maxLines: _collapsedMaxLines,
-                            overflow: TextOverflow.ellipsis,
-                            style: baseBodyStyle,
-                          )
-                        : widget.body!,
-                  ),
-                ),
+              if (bodyWidget != null)
+                widget.isShareCard
+                    ? bodyWidget
+                    : InkWell(
+                        onTap: widget.onTap,
+                        child: bodyWidget,
+                      ),
             ],
           ),
         );

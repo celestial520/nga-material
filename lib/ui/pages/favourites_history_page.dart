@@ -1,4 +1,4 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
@@ -562,6 +562,7 @@ class _OfflineTabState extends ConsumerState<_OfflineTab> {
 
   Future<void> _delete(SavedTopicRecord record) async {
     await ref.read(savedTopicStoreProvider).delete(record.tid);
+    ref.invalidate(savedTopicIdsProvider);
     if (!mounted) return;
     setState(_reload);
   }
@@ -578,7 +579,7 @@ class _OfflineTabState extends ConsumerState<_OfflineTab> {
         }
         final list = snap.data ?? const <SavedTopicRecord>[];
         if (list.isEmpty) {
-          return const Center(child: Text('暂无离线帖子\n长按帖子选择「保存整帖」即可离线阅读'));
+          return const Center(child: Text('暂无离线帖子\n在帖子菜单或长按帖子选择「保存整帖」即可离线阅读'));
         }
         return RefreshIndicator(
           onRefresh: () async => setState(_reload),
@@ -626,7 +627,8 @@ class _OfflineTabState extends ConsumerState<_OfflineTab> {
                           if (record.author != null && record.author!.isNotEmpty)
                             record.author!,
                           '已存 ${record.savedPages}/${record.totalPages} 页'
-                              '${record.capped ? '（上限 50 页）' : ''}',
+                              '${record.capped ? '（已达单次上限）' : ''}',
+                          if (record.imageCount > 0) '${record.imageCount} 图',
                           code_utils.formatDate(savedAt),
                         ].join(' · '),
                         style: textTheme.bodySmall?.copyWith(

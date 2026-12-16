@@ -15,6 +15,7 @@ class SavedTopicRecord {
     this.fid,
     this.author,
     this.capped = false,
+    this.imageCount = 0,
   });
 
   final int tid;
@@ -26,8 +27,11 @@ class SavedTopicRecord {
   /// 云端真实总页数（可能大于 [savedPages]）。
   final int totalPages;
 
-  /// 是否因页数上限（50 页）被截断。
+  /// 是否因页数上限被截断。
   final bool capped;
+
+  /// 已缓存的图片数量。
+  final int imageCount;
 
   /// 每页 [TopicDetailData.toJson] 的结果。
   final List<Map<String, dynamic>> pages;
@@ -47,6 +51,7 @@ class SavedTopicRecord {
         'savedAtMs': savedAtMs,
         'totalPages': totalPages,
         'capped': capped,
+        if (imageCount > 0) 'imageCount': imageCount,
         'pages': pages,
       };
 
@@ -67,6 +72,7 @@ class SavedTopicRecord {
       savedAtMs: (map['savedAtMs'] as num?)?.toInt() ?? 0,
       totalPages: (map['totalPages'] as num?)?.toInt() ?? pages.length,
       capped: map['capped'] == true,
+      imageCount: (map['imageCount'] as num?)?.toInt() ?? 0,
       pages: pages,
     );
   }

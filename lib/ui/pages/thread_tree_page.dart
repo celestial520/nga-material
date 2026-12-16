@@ -8,13 +8,17 @@ import '../../core/page_transitions.dart';
 import '../../core/name_utils.dart';
 import '../../parser/content_parser.dart';
 import '../../parser/thread_tree_builder.dart';
+import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/nga_html_view.dart';
 import '../widgets/reply_card.dart';
+import '../widgets/save_topic_dialog.dart';
+import 'share_card_page.dart';
 import 'topic_detail_page.dart';
+import 'topic_images_page.dart';
 import 'user_profile_page.dart';
 
 /// 楼中楼递进树阅读页：全帖抓取后按引用关系构建两层树展示。
@@ -86,6 +90,8 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
   Future<void> _loadAll() async {
     final offline = widget.offlinePages;
     if (offline != null && offline.isNotEmpty) {
+      _loadedPages = List.unmodifiable(offline);
+      _total = offline.length;
       _applyPages(offline);
       return;
     }
@@ -260,6 +266,106 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
     return getShowName(user?.username ?? '$uid');
   }
 
+  Future<void> _openAllImages() async {
+    if (_loadedPages.isEmpty) return;
+    final pageMap = <int, TopicDetailData>{
+      for (var i = 0; i < _loadedPages.length; i++) i + 1: _loadedPages[i],
+    };
+    final jumpPid = await Navigator.of(context).push<int>(
+      SpringOptionPageRoute<int>(
+        builder: (_) => TopicImagesPage(
+          tid: widget.tid,
+          subject: code_utils.unescapeHtml(widget.subject ?? ''),
+          initialPages: pageMap,
+          maxPage: _total,
+          onlyAuthorId: widget.authorId,
+          opAuthorId: _mainAuthorId,
+          offline: widget.offlinePages != null,
+        ),
+      ),
+    );
+    if (jumpPid != null && mounted) {
+      _jumpToParent(jumpPid);
+    }
+  }
+
+  Future<void> _saveOffline() async {
+    if (widget.offlinePages != null) return;
+    final pageMap = <int, TopicDetailData>{
+      for (var i = 0; i < _loadedPages.length; i++) i + 1: _loadedPages[i],
+    };
+    final firstTopic = _loadedPages.firstOrNull?.topic;
+    final topic = Topic(
+      tid: widget.tid,
+      fid: widget.fid ?? firstTopic?.fid,
+      subject: code_utils.unescapeHtml(
+        widget.subject ?? firstTopic?.subject ?? '',
+      ),
+      author: _mainAuthorId != null ? _users['$_mainAuthorId']?.username : null,
+      authorId: _mainAuthorId,
+    );
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await showSaveTopicDialog(
+      context: context,
+      topic: topic,
+      repository: ref.read(topicRepositoryProvider),
+      store: ref.read(savedTopicStoreProvider),
+      initialPages: pageMap,
+      baseUrl: ref.read(settingsProvider).baseUrlPreset.url,
+    );
+    if (!mounted || result == null) return;
+    if (result.cancelled) {
+      messenger.showSnackBar(const SnackBar(content: Text('已取消保存')));
+      return;
+    }
+    if (result.error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('保存失败：${result.error}')),
+      );
+      return;
+    }
+    ref.invalidate(savedTopicIdsProvider);
+    final imgText = result.imageCount > 0 ? ' · ${result.imageCount} 张图片' : '';
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          result.capped
+              ? '已保存前 ${result.savedPages} 页$imgText（单次上限 ${result.savedPages} 页）'
+              : '整帖已保存到离线列表（共 ${result.savedPages} 页$imgText）',
+        ),
+      ),
+    );
+  }
+
+  void _openShareCard(Reply reply) {
+    final user = _users['${reply.authorId}'];
+    final name = getShowName(user?.username ?? '${reply.authorId ?? ''}');
+    final ts = reply.postDateTimestamp;
+    final timeText = ts != null && ts > 0
+        ? code_utils.formatPostDate(ts * 1000)
+        : (reply.postDate ?? '');
+    Navigator.of(context).push(
+      SpringOptionPageRoute<void>(
+        builder: (_) => ShareCardPage(
+          subject: code_utils.unescapeHtml(widget.subject ?? ''),
+          entries: [
+            ShareCardEntry(
+              author: name,
+              lou: reply.lou ?? 0,
+              timeText: timeText,
+              content: reply.content,
+              authorId: reply.authorId,
+              tid: reply.tid ?? widget.tid,
+              pid: reply.pid,
+              postDateTimestamp: ts,
+              quoteBodyByPid: _quoteCache,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -271,6 +377,17 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
       appBar: AppBar(
         title: Text('递进树 · $subject', maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            tooltip: '查看全部图片',
+            onPressed: _built ? _openAllImages : null,
+            icon: const Icon(Icons.photo_library_outlined),
+          ),
+          if (widget.offlinePages == null)
+            IconButton(
+              tooltip: '保存整帖',
+              onPressed: _built ? _saveOffline : null,
+              icon: const Icon(Icons.download_outlined),
+            ),
           IconButton(
             tooltip: _onlyAuthor ? '查看全部楼层' : '只看楼主',
             onPressed: _built
@@ -428,6 +545,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
         quoteBodyByPid: _quoteCache,
         users: _users,
         onReply: () => _toast('切回常规列表后可回复楼层'),
+        onGenerateCard: () => _openShareCard(reply),
         onLike: () => _toast('切回常规列表后可点赞'),
         onDislike: () => _toast('切回常规列表后可点踩'),
         onTapLink: (url) => _toast('请在常规列表打开链接'),

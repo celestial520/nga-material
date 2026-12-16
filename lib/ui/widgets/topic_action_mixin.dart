@@ -48,6 +48,7 @@ mixin TopicActionMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       topic: topic,
       repository: ref.read(topicRepositoryProvider),
       store: ref.read(savedTopicStoreProvider),
+      baseUrl: ref.read(settingsProvider).baseUrlPreset.url,
     );
     if (!mounted || result == null) return;
     if (result.cancelled) {
@@ -60,12 +61,14 @@ mixin TopicActionMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       );
       return;
     }
+    ref.invalidate(savedTopicIdsProvider);
+    final imgText = result.imageCount > 0 ? ' · ${result.imageCount} 张图片' : '';
     messenger.showSnackBar(
       SnackBar(
         content: Text(
           result.capped
-              ? '已保存前 ${result.savedPages} 页（单次上限 50 页）'
-              : '整帖已保存到离线列表（共 ${result.savedPages} 页）',
+              ? '已保存前 ${result.savedPages} 页$imgText（单次上限 ${result.savedPages} 页）'
+              : '整帖已保存到离线列表（共 ${result.savedPages} 页$imgText）',
         ),
       ),
     );

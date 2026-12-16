@@ -91,6 +91,9 @@ class NgaHtmlTopicParser {
       if (m != null) {
         final idx = int.tryParse(m.group(1)!);
         if (idx != null) {
+          for (final noise in el.querySelectorAll('script, style')) {
+            noise.remove();
+          }
           contentByIdx[idx] = el.innerHtml.trim();
         }
       }
