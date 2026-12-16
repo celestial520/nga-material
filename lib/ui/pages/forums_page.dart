@@ -150,6 +150,10 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   Widget _buildFavouriteGrid(List<Forum> activeForums, ColorScheme scheme) {
     final grid = GridView.builder(
       padding: const EdgeInsets.all(14),
+      scrollCacheExtent: ScrollCacheExtent.pixels(1000),
+      physics: _kForumScrollPhysics,
+      addRepaintBoundaries: false,
+      addAutomaticKeepAlives: false,
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 190,
         mainAxisSpacing: 10,
@@ -249,12 +253,17 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
         );
       },
     );
-    if (_editingFavs) return grid;
-    return RefreshIndicator(
-      onRefresh: () async {
-        await ref.read(favouriteForumsProvider.notifier).syncRemote();
-      },
-      child: grid,
+    final content = _editingFavs
+        ? grid
+        : RefreshIndicator(
+            onRefresh: () async {
+              await ref.read(favouriteForumsProvider.notifier).syncRemote();
+            },
+            child: grid,
+          );
+    return ScrollConfiguration(
+      behavior: const _BouncingNoStretchScrollBehavior(),
+      child: content,
     );
   }
 
@@ -269,6 +278,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('NGA 玩家社区'),
+          scrolledUnderElevation: 0,
           actions: [
             IconButton(
               tooltip: '通知与私信',
@@ -346,6 +356,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
               },
             ),
             _AllCategoriesTab(
+              enableNetworkIcons: widget.enableNetworkIcons,
               onOpenForum: (f, rect) =>
                   _openForum(context, f, sourceRect: rect),
             ),
@@ -357,9 +368,13 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
 }
 
 class _AllCategoriesTab extends ConsumerWidget {
-  const _AllCategoriesTab({required this.onOpenForum});
+  const _AllCategoriesTab({
+    required this.onOpenForum,
+    this.enableNetworkIcons = true,
+  });
 
   final void Function(Forum forum, Rect? sourceRect) onOpenForum;
+  final bool enableNetworkIcons;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -384,6 +399,7 @@ class _AllCategoriesTab extends ConsumerWidget {
       ),
       data: (categories) => _AllCategoriesSliverView(
         categories: categories,
+        enableNetworkIcons: enableNetworkIcons,
         onOpenForum: onOpenForum,
         onRefresh: () async {
           try {
@@ -406,11 +422,13 @@ class _AllCategoriesSliverView extends StatefulWidget {
   const _AllCategoriesSliverView({
     required this.categories,
     required this.onOpenForum,
+    this.enableNetworkIcons = true,
     this.onRefresh,
   });
 
   final List<ForumCategory> categories;
   final void Function(Forum forum, Rect? sourceRect) onOpenForum;
+  final bool enableNetworkIcons;
   final Future<void> Function()? onRefresh;
 
   @override
@@ -436,9 +454,8 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
     final scheme = Theme.of(context).colorScheme;
     final scrollView = CustomScrollView(
       key: ValueKey('cat-${activeCategory.id}'),
-      physics: widget.onRefresh != null
-          ? const AlwaysScrollableScrollPhysics()
-          : null,
+      scrollCacheExtent: ScrollCacheExtent.pixels(1000),
+      physics: _kForumScrollPhysics,
       slivers: [
         for (final group in activeCategory.groups) ...[
           SliverPadding(
@@ -456,6 +473,8 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             sliver: SliverGrid.builder(
+              addRepaintBoundaries: false,
+              addAutomaticKeepAlives: false,
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 190,
                 mainAxisSpacing: 8,
@@ -467,6 +486,7 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
                 final forum = group.forumList[i];
                 return _ForumGridCard(
                   forum: forum,
+                  enableNetworkIcons: widget.enableNetworkIcons,
                   onTap: () => widget.onOpenForum(forum, null),
                   onTapWithRect: (rect) => widget.onOpenForum(forum, rect),
                 );
@@ -478,34 +498,43 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
       ],
     );
 
+    final bodyScroll = widget.onRefresh != null
+        ? RefreshIndicator(
+            onRefresh: widget.onRefresh!,
+            child: scrollView,
+          )
+        : scrollView;
+
     return Column(
       children: [
         SizedBox(
           height: 52,
-          child: ListView.separated(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            scrollDirection: Axis.horizontal,
-            itemCount: widget.categories.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, idx) {
-              final cat = widget.categories[idx];
-              final selected = idx == safeIdx;
-              return ChoiceChip(
-                label: Text(cat.name),
-                selected: selected,
-                onSelected: (_) => setState(() => _selectedCategoryIdx = idx),
-              );
-            },
+          child: ScrollConfiguration(
+            behavior: const _BouncingNoStretchScrollBehavior(),
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: widget.categories.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, idx) {
+                final cat = widget.categories[idx];
+                final selected = idx == safeIdx;
+                return ChoiceChip(
+                  label: Text(cat.name),
+                  selected: selected,
+                  onSelected: (_) => setState(() => _selectedCategoryIdx = idx),
+                );
+              },
+            ),
           ),
         ),
         const Divider(height: 1),
         Expanded(
-          child: widget.onRefresh != null
-              ? RefreshIndicator(
-                  onRefresh: widget.onRefresh!,
-                  child: scrollView,
-                )
-              : scrollView,
+          child: ScrollConfiguration(
+            behavior: const _BouncingNoStretchScrollBehavior(),
+            child: bodyScroll,
+          ),
         ),
       ],
     );
@@ -534,106 +563,147 @@ class _ForumGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return RepaintBoundary(
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: Card(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: editing
-                    ? null
-                    : () {
-                        if (onTapWithRect != null) {
-                          onTapWithRect!(captureWidgetRect(context));
-                        } else {
-                          onTap();
-                        }
-                      },
-                onLongPress: editing ? null : onLongPress,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: enableNetworkIcons
-                            ? CachedNetworkImage(
-                                imageUrl: forum.iconUrl,
-                                width: 34,
-                                height: 34,
-                                memCacheWidth: 96,
-                                memCacheHeight: 96,
-                                fadeInDuration: Duration.zero,
-                                fadeOutDuration: Duration.zero,
-                                fit: BoxFit.cover,
-                                placeholder: (_, _) => Image.asset(
-                                  'assets/images/default_forum_icon.png',
-                                  width: 34,
-                                  height: 34,
-                                ),
-                                errorWidget: (_, _, _) => Image.asset(
-                                  'assets/images/default_forum_icon.png',
-                                  width: 34,
-                                  height: 34,
-                                ),
-                              )
-                            : Image.asset(
-                                'assets/images/default_forum_icon.png',
-                                width: 34,
-                                height: 34,
-                              ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          forum.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (editing)
-                        Icon(
-                          Icons.drag_handle,
-                          size: 18,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                    ],
-                  ),
+    final card = Material(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: editing
+            ? null
+            : () {
+                if (onTapWithRect != null) {
+                  onTapWithRect!(captureWidgetRect(context));
+                } else {
+                  onTap();
+                }
+              },
+        onLongPress: editing ? null : onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 8,
+          ),
+          child: Row(
+            children: [
+              _ForumIconBox(
+                imageUrl: forum.iconUrl,
+                enableNetworkIcons: enableNetworkIcons,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  forum.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
+              ),
+              if (editing)
+                Icon(
+                  Icons.drag_handle,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!editing || onRemove == null) return card;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(child: card),
+        Positioned(
+          right: -4,
+          top: -4,
+          child: InkWell(
+            onTap: onRemove,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: scheme.error,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.close,
+                size: 14,
+                color: scheme.onError,
               ),
             ),
           ),
-          if (editing && onRemove != null)
-            Positioned(
-              right: -4,
-              top: -4,
-              child: InkWell(
-                onTap: onRemove,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: scheme.error,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.close,
-                    size: 14,
-                    color: scheme.onError,
-                  ),
-                ),
-              ),
-            ),
-        ],
+        ),
+      ],
+    );
+  }
+}
+
+class _ForumIconBox extends StatelessWidget {
+  const _ForumIconBox({
+    required this.imageUrl,
+    required this.enableNetworkIcons,
+  });
+
+  final String imageUrl;
+  final bool enableNetworkIcons;
+
+  static final ImageProvider<Object> _defaultAsset = ResizeImage(
+    const AssetImage('assets/images/default_forum_icon.png'),
+    width: 96,
+    height: 96,
+  );
+
+  Widget _buildDecorated(ImageProvider<Object> provider) {
+    return SizedBox(
+      width: 34,
+      height: 34,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: const BorderRadius.all(Radius.circular(8)),
+          image: DecorationImage(image: provider, fit: BoxFit.cover),
+        ),
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enableNetworkIcons) {
+      return _buildDecorated(_defaultAsset);
+    }
+    return CachedNetworkImage(
+      imageUrl: imageUrl,
+      width: 34,
+      height: 34,
+      memCacheWidth: 96,
+      memCacheHeight: 96,
+      useOldImageOnUrlChange: true,
+      placeholderFadeInDuration: Duration.zero,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+      imageBuilder: (_, provider) => _buildDecorated(
+        ResizeImage.resizeIfNeeded(96, 96, provider),
+      ),
+      placeholder: (_, _) => _buildDecorated(_defaultAsset),
+      errorWidget: (_, _, _) => _buildDecorated(_defaultAsset),
+    );
+  }
+}
+
+const ScrollPhysics _kForumScrollPhysics = BouncingScrollPhysics(
+  parent: AlwaysScrollableScrollPhysics(),
+);
+
+class _BouncingNoStretchScrollBehavior extends MaterialScrollBehavior {
+  const _BouncingNoStretchScrollBehavior();
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
 }

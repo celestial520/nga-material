@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,8 @@ import 'ui/pages/home_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 高刷屏触控重采样：对齐手指采样与 120Hz 屏幕刷新节奏，减少上下滑动微抖动。
+  GestureBinding.instance.resamplingEnabled = true;
   // 图片解码缓存上调：帖子详情一屏内常有大量头像/表情/正文图，
   // 默认 1000 张 / 100MB 在长贴滚动时容易反复解码重绘。
   PaintingBinding.instance.imageCache.maximumSize = 500;

@@ -338,6 +338,110 @@ void main() {
       },
     );
 
+    testWidgets(
+      'ForumsPage uses 1000px cacheExtent, bouncing no-stretch physics, zero scrolledUnderElevation, and zero ClipRRect cards on both tabs',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        const sampleCategory = ForumCategory(
+          'cat1',
+          '综合讨论',
+          [
+            ForumGroup('主版块', [Forum(7, '艾泽拉斯议事厅')]),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              favouriteForumsProvider.overrideWith(
+                () => _StaticFavouriteForumsNotifier(const [Forum(7, '议事厅')]),
+              ),
+              forumCategoriesProvider.overrideWith((ref) async {
+                return const [sampleCategory];
+              }),
+            ],
+            child: const MaterialApp(
+              home: ForumsPage(enableNetworkIcons: false),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final appBar = tester.widget<AppBar>(find.byType(AppBar));
+        expect(appBar.scrolledUnderElevation, 0);
+
+        final favGrid = tester.widget<GridView>(find.byType(GridView));
+        expect(favGrid.scrollCacheExtent, const ScrollCacheExtent.pixels(1000));
+        expect(favGrid.physics, isA<BouncingScrollPhysics>());
+        expect(
+          find.descendant(
+            of: find.byType(GridView),
+            matching: find.byType(StretchingOverscrollIndicator),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester
+              .widgetList<StretchingOverscrollIndicator>(
+                find.byType(StretchingOverscrollIndicator),
+              )
+              .where(
+                (w) =>
+                    w.axisDirection == AxisDirection.down ||
+                    w.axisDirection == AxisDirection.up,
+              ),
+          isEmpty,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(GridView),
+            matching: find.byType(ClipRRect),
+          ),
+          findsNothing,
+        );
+
+        await tester.tap(find.text('全部版块'));
+        await tester.pumpAndSettle();
+
+        final catScroll = tester.widget<CustomScrollView>(
+          find.byType(CustomScrollView),
+        );
+        expect(
+          catScroll.scrollCacheExtent,
+          const ScrollCacheExtent.pixels(1000),
+        );
+        expect(catScroll.physics, isA<BouncingScrollPhysics>());
+        expect(
+          find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(StretchingOverscrollIndicator),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester
+              .widgetList<StretchingOverscrollIndicator>(
+                find.byType(StretchingOverscrollIndicator),
+              )
+              .where(
+                (w) =>
+                    w.axisDirection == AxisDirection.down ||
+                    w.axisDirection == AxisDirection.up,
+              ),
+          isEmpty,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(ClipRRect),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
     group('forumCategoriesProvider cache-first', () {
       Future<void> seedCategories(
         Database db, {

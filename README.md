@@ -75,6 +75,11 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.10
+- **版块页（「我的收藏」与「全部版块」）滚动流畅度专项优化**：为两个版块网格补齐 `1000px` 预缓存区，移除卡片双重 `RepaintBoundary` 与非编辑态冗余 `Stack`/`Card` 层级，用 `DecorationImage` 替代每格图标 `ClipRRect` 裁切，复用 `96×96` 默认图标解码缓存并消除网图与占位图尺寸切换开销，同时设置版块页 `AppBar` `scrolledUnderElevation: 0` 取消首帧滑动重绘抖动。
+- **版块页轻柔回弹边缘手感**：开启 `BouncingScrollPhysics` 并移除 Android Material 3 顶部/底部边缘拉伸变形（保留下拉同步收藏/刷新目录与长按拖动排序）。
+- **修复 120Hz 高刷锁帧跳过与触控重采样**：修正 `MainActivity.enableHighRefreshRate` 在开屏已处于 120Hz 时提前跳过导致 LTPO 机型滚动中途降频的问题并在窗口获焦时补锁，同时在应用启动时启用 `GestureBinding.instance.resamplingEnabled` 平滑高刷滑动跟手性。
+
 ### v2.0.9
 - **新增 5 条 GitHub 镜像下载加速线路**：保留原 `ghfast.top` 选项避免既有配置失效，新增 `gh-proxy.org`、`hk.gh-proxy.com`、`edgeone.gh-proxy.com`、`wget.la`、`ghfile.geekertao.top` 共 5 条实测可用代理线路，默认线路切换为 `gh-proxy.com`，并优化关于页与更新弹窗线路下拉框的长域名省略显示。
 - **重构帖子内极简贴底回复弹窗**：帖子内回复由全屏发帖页升级为轻量贴底弹窗（`ReplyComposerSheet`），打开即空白输入框自动聚焦；引用信息改为顶部单行摘要条（支持一键取消），不再把 `[quote]` 原始代码填进正文框；回复标题、匿名发布、引用正文开关、BBCode 快捷工具栏与预览统一收进可展开高级抽屉。

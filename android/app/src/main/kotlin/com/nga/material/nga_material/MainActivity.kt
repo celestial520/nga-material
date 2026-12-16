@@ -36,8 +36,13 @@ class MainActivity : FlutterActivity() {
         enableHighRefreshRate()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableHighRefreshRate()
+    }
+
     /**
-     * 请求当前分辨率下支持的最高刷新率（120Hz 等高刷屏默认往往只给 60Hz）。
+     * 请求当前分辨率下支持的最高刷新率（120Hz 等高刷屏默认往往只给 60Hz，LTPO 机型即使开屏在 120Hz 也可能在滚动中降频）。
      * 个别厂商 ROM 会抛异常，统一 runCatching 兜底，失败时保持系统默认行为。
      */
     private fun enableHighRefreshRate() {
@@ -58,9 +63,14 @@ class MainActivity : FlutterActivity() {
                 }
                 .maxByOrNull { it.refreshRate } ?: return
 
-            if (best.refreshRate <= current.refreshRate) return
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId == best.modeId &&
+                attrs.preferredRefreshRate == best.refreshRate
+            ) {
+                return
+            }
 
-            window.attributes = window.attributes.apply {
+            window.attributes = attrs.apply {
                 preferredDisplayModeId = best.modeId
                 preferredRefreshRate = best.refreshRate
             }
