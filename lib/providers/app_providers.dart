@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -39,7 +40,7 @@ class AppSettingsState {
     required this.followedUsers,
     required this.userNotes,
     this.blockedTopics = const [],
-    this.downloadMirror = DownloadMirror.ghFast,
+    this.downloadMirror = DownloadMirror.ghProxy,
     this.appIconStyle = AppIconStyle.iconN02,
     this.autoCheckIn = true,
     this.autoCheckUpdate = true,
@@ -623,18 +624,22 @@ final savedTopicStoreProvider = Provider<SavedTopicStore>((ref) {
 });
 
 final blockMatcherProvider = Provider<BlockMatcher>((ref) {
-  final settings = ref.watch(settingsProvider);
-  return BlockMatcher(users: settings.blockUsers, words: settings.blockWords);
+  final (blockUsers, blockWords) = ref.watch(
+    settingsProvider.select((s) => (s.blockUsers, s.blockWords)),
+  );
+  return BlockMatcher(users: blockUsers, words: blockWords);
 });
 
 final dioProvider = Provider<Dio>((ref) {
   final storage = ref.watch(appStorageProvider);
-  final settings = ref.watch(settingsProvider);
+  final (baseUrlPreset, userAgentPreset) = ref.watch(
+    settingsProvider.select((s) => (s.baseUrlPreset, s.userAgentPreset)),
+  );
   final userRepoForCookie = UserRepository(storage.database, Dio());
   final dio = Dio(
     BaseOptions(
-      baseUrl: settings.baseUrlPreset.url,
-      headers: {'User-Agent': settings.userAgentPreset.userAgent},
+      baseUrl: baseUrlPreset.url,
+      headers: {'User-Agent': userAgentPreset.userAgent},
     ),
   );
   NgaDioConfigurator(userRepoForCookie.getDefaultUser).configure(dio);
@@ -770,13 +775,28 @@ final activeUserAvatarProvider = FutureProvider<String?>((ref) async {
 
 final forumCategoriesProvider = FutureProvider<List<ForumCategory>>((ref) async {
   final repo = ref.watch(forumRepositoryProvider);
-  try {
-    return await repo.fetchForumCategories();
-  } catch (e) {
-    final cached = await repo.getCachedForumCategories();
-    if (cached != null && cached.isNotEmpty) return cached;
-    rethrow;
+  final cached = await repo.getCachedForumCategoriesEntry();
+  if (cached != null && cached.categories.isNotEmpty) {
+    final updatedAt = cached.updatedAt;
+    final isStale = updatedAt == null ||
+        DateTime.now().difference(updatedAt) > ForumRepository.categoryCacheTtl;
+    if (isStale) {
+      var disposed = false;
+      ref.onDispose(() => disposed = true);
+      unawaited(
+        repo
+            .fetchForumCategories()
+            .then((_) {
+              if (!disposed) {
+                ref.invalidateSelf();
+              }
+            })
+            .catchError((_) {}),
+      );
+    }
+    return cached.categories;
   }
+  return repo.fetchForumCategories();
 });
 
 class FavouriteForumsNotifier extends AsyncNotifier<List<Forum>> {

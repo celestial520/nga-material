@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,7 +97,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    final baseUrl = ref.watch(settingsProvider).baseUrlPreset.url;
+    final baseUrl = ref.watch(
+      settingsProvider.select((s) => s.baseUrlPreset.url),
+    );
     final loginUrl = Uri.parse(baseUrl).resolve(kLoginUrlPath);
 
     return Scaffold(

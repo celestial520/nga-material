@@ -181,20 +181,32 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                   leading: const Icon(Icons.route_outlined),
                   title: const Text('更新下载线路'),
                   subtitle: const Text('直连慢时可切换国内镜像加速'),
-                  trailing: DropdownButton<DownloadMirror>(
-                    value: ref.watch(
-                      settingsProvider.select((s) => s.downloadMirror),
+                  trailing: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 196),
+                    child: DropdownButton<DownloadMirror>(
+                      value: ref.watch(
+                        settingsProvider.select((s) => s.downloadMirror),
+                      ),
+                      isExpanded: true,
+                      underline: const SizedBox.shrink(),
+                      onChanged: (mirror) {
+                        if (mirror != null) {
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setDownloadMirror(mirror);
+                        }
+                      },
+                      items: [
+                        for (final m in DownloadMirror.values)
+                          DropdownMenuItem(
+                            value: m,
+                            child: Text(
+                              m.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
                     ),
-                    underline: const SizedBox.shrink(),
-                    onChanged: (mirror) {
-                      if (mirror != null) {
-                        ref.read(settingsProvider.notifier).setDownloadMirror(mirror);
-                      }
-                    },
-                    items: [
-                      for (final m in DownloadMirror.values)
-                        DropdownMenuItem(value: m, child: Text(m.label)),
-                    ],
                   ),
                 ),
                 const Divider(height: 1),
@@ -438,7 +450,13 @@ class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
                   ),
                   items: [
                     for (final m in DownloadMirror.values)
-                      DropdownMenuItem(value: m, child: Text(m.label)),
+                      DropdownMenuItem(
+                        value: m,
+                        child: Text(
+                          m.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                   ],
                   onChanged: (m) {
                     if (m == null) return;

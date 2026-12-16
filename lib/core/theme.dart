@@ -18,7 +18,16 @@ enum AppColorPreset {
 class AppThemeBuilder {
   AppThemeBuilder._();
 
-  static ThemeData buildLight(AppColorPreset preset) {
+  static final Map<AppColorPreset, ThemeData> _lightCache = {};
+  static final Map<AppColorPreset, ThemeData> _darkCache = {};
+
+  static ThemeData buildLight(AppColorPreset preset) =>
+      _lightCache.putIfAbsent(preset, () => _createLight(preset));
+
+  static ThemeData buildDark(AppColorPreset preset) =>
+      _darkCache.putIfAbsent(preset, () => _createDark(preset));
+
+  static ThemeData _createLight(AppColorPreset preset) {
     var scheme = ColorScheme.fromSeed(
       seedColor: preset.seedColor,
       brightness: Brightness.light,
@@ -36,7 +45,7 @@ class AppThemeBuilder {
     return _buildFromScheme(scheme);
   }
 
-  static ThemeData buildDark(AppColorPreset preset) {
+  static ThemeData _createDark(AppColorPreset preset) {
     final scheme = ColorScheme.fromSeed(
       seedColor: preset.seedColor,
       brightness: Brightness.dark,

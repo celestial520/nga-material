@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -14,7 +16,24 @@ import 'mine_page.dart';
 import 'search_page.dart';
 
 class HomeShell extends ConsumerStatefulWidget {
-  const HomeShell({super.key});
+  static const Duration defaultAccountTasksDelay = Duration(milliseconds: 1200);
+  static const Duration defaultUpdateCheckDelay = Duration(milliseconds: 2800);
+
+  const HomeShell({
+    super.key,
+    this.accountTasksDelay = defaultAccountTasksDelay,
+    this.updateCheckDelay = defaultUpdateCheckDelay,
+    this.tabBuilder,
+  });
+
+  final Duration accountTasksDelay;
+  final Duration updateCheckDelay;
+  @visibleForTesting
+  final Widget Function(int index)? tabBuilder;
+
+  @visibleForTesting
+  static void resetStartupTasksForTest() =>
+      _HomeShellState._startupTasksDone = false;
 
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
@@ -33,42 +52,69 @@ class _HomeShellState extends ConsumerState<HomeShell>
     value: 1.0,
   );
 
-  static const _pages = [
-    RepaintBoundary(child: ForumsPage()),
-    RepaintBoundary(child: FavouritesHistoryPage()),
-    RepaintBoundary(child: SearchPage()),
-    RepaintBoundary(child: MinePage()),
-  ];
+  final List<Widget?> _mountedPages = List<Widget?>.filled(4, null);
+  Timer? _accountTasksTimer;
+  Timer? _updateCheckTimer;
+
+  Widget _buildTabPage(int index) {
+    final custom = widget.tabBuilder;
+    if (custom != null) {
+      return RepaintBoundary(child: custom(index));
+    }
+    final Widget page = switch (index) {
+      0 => const ForumsPage(),
+      1 => const FavouritesHistoryPage(),
+      2 => const SearchPage(),
+      _ => const MinePage(),
+    };
+    return RepaintBoundary(child: page);
+  }
 
   @override
   void initState() {
     super.initState();
+    _mountedPages[0] = _buildTabPage(0);
     if (!_startupTasksDone) {
       _startupTasksDone = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _runStartupTasks();
+        if (!mounted) return;
+        _scheduleStartupTasks();
       });
     }
   }
 
   @override
   void dispose() {
+    _accountTasksTimer?.cancel();
+    _updateCheckTimer?.cancel();
     _tabAnimCtrl.dispose();
     super.dispose();
   }
 
   void _selectTab(int index) {
     if (index == _selectedIndex) return;
-    setState(() => _selectedIndex = index);
+    setState(() {
+      _selectedIndex = index;
+      _mountedPages[index] ??= _buildTabPage(index);
+    });
     _tabAnimCtrl.forward(from: 0.0);
   }
 
-  Future<void> _runStartupTasks() async {
-    // 读取时先记录当前值，后续异步不得再用 context（可能已 dispose）。
-    final settings = ref.read(settingsProvider);
-    if (settings.autoCheckUpdate) {
-      _silentCheckUpdate();
+  void _scheduleStartupTasks() {
+    _accountTasksTimer = Timer(widget.accountTasksDelay, () {
+      if (!mounted) return;
+      _runAccountStartupTasks();
+    });
+    if (ref.read(settingsProvider).autoCheckUpdate) {
+      _updateCheckTimer = Timer(widget.updateCheckDelay, () {
+        if (!mounted) return;
+        _silentCheckUpdate();
+      });
     }
+  }
+
+  Future<void> _runAccountStartupTasks() async {
+    final autoCheckIn = ref.read(settingsProvider).autoCheckIn;
     CacheUser? user;
     try {
       final account = await ref.read(accountProvider.future);
@@ -76,12 +122,11 @@ class _HomeShellState extends ConsumerState<HomeShell>
     } catch (_) {
       user = ref.read(accountProvider).value?.activeUser;
     }
+    if (!mounted || user == null) return;
+    await _refreshUnread();
     if (!mounted) return;
-    if (user != null) {
-      _refreshUnread();
-      if (settings.autoCheckIn) {
-        _autoCheckIn(user.uid);
-      }
+    if (autoCheckIn) {
+      await _autoCheckIn(user.uid);
     }
   }
 
@@ -191,12 +236,18 @@ class _HomeShellState extends ConsumerState<HomeShell>
               animation: _tabAnimCtrl,
               child: IndexedStack(
                 index: _selectedIndex,
-                children: _pages,
+                children: [
+                  for (final page in _mountedPages)
+                    page ?? const SizedBox.shrink(),
+                ],
               ),
               builder: (context, child) {
-                final t = Curves.easeOutCubic.transform(_tabAnimCtrl.value);
+                final scale = _tabAnimCtrl.value == 1.0
+                    ? 1.0
+                    : 0.988 +
+                        0.012 * Curves.easeOutCubic.transform(_tabAnimCtrl.value);
                 return Transform.scale(
-                  scale: 0.988 + 0.012 * t,
+                  scale: scale,
                   alignment: Alignment.center,
                   child: child,
                 );

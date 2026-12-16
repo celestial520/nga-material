@@ -1,4 +1,4 @@
-﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -190,14 +190,17 @@ class ReplyCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final settings = ref.watch(settingsProvider);
+    final uidKey = reply.authorId != null ? '${reply.authorId}' : '';
+    final (isFollowed, userNote) = ref.watch(
+      settingsProvider.select(
+        (s) => uidKey.isEmpty
+            ? (false, null)
+            : (s.followedUsers.containsKey(uidKey), s.userNotes[uidKey]),
+      ),
+    );
 
     final rawName = user?.username ?? '${reply.authorId ?? ''}';
     final displayName = getShowName(rawName);
-    final uidKey = reply.authorId != null ? '${reply.authorId}' : '';
-    final isFollowed =
-        uidKey.isNotEmpty && settings.followedUsers.containsKey(uidKey);
-    final userNote = uidKey.isNotEmpty ? settings.userNotes[uidKey] : null;
     final isOp =
         topicAuthorId != null &&
         reply.authorId != null &&
@@ -231,15 +234,18 @@ class ReplyCard extends ConsumerWidget {
                     Builder(
                       builder: (avatarCtx) => InkWell(
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => _showAvatarMenu(
-                          avatarCtx,
-                          ref,
-                          uidKey,
-                          isFollowed,
-                          userNote != null && userNote.isNotEmpty,
-                          settings.followedUsers.length,
-                          settings.userNotes.length,
-                        ),
+                        onTap: () {
+                          final s = ref.read(settingsProvider);
+                          _showAvatarMenu(
+                            avatarCtx,
+                            ref,
+                            uidKey,
+                            isFollowed,
+                            userNote != null && userNote.isNotEmpty,
+                            s.followedUsers.length,
+                            s.userNotes.length,
+                          );
+                        },
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(10),
                           child: avatarUrl != null &&

@@ -17,11 +17,11 @@ import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/favorite_folder_sheet.dart';
 import '../widgets/reply_card.dart';
+import '../widgets/reply_composer_sheet.dart';
 import '../widgets/save_topic_dialog.dart';
 import '../widgets/send_message_dialog.dart';
 import '../widgets/spring_popup_menu.dart';
 import 'forum_detail_page.dart';
-import 'publish_page.dart';
 import 'share_card_page.dart';
 import 'thread_tree_page.dart';
 import 'topic_images_page.dart';
@@ -631,30 +631,34 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   Future<void> _openReplyComposer({Reply? quoteReply}) async {
     final fid = _data?.topic.fid ?? widget.fid ?? 7;
-    var quotePrefix = '';
+    ReplyQuoteContext? quote;
     if (quoteReply != null && quoteReply.pid != null) {
       final user = _mergedUsers['${quoteReply.authorId}'];
       final rawName = user?.username ?? '';
-      final uidPart = rawName.startsWith('#anony_')
-          ? '[uid]$rawName[/uid][color=gray](${quoteReply.lou ?? 0}楼)[/color]'
-          : quoteReply.authorId != null
-          ? '[uid=${quoteReply.authorId}]${rawName.isEmpty ? '${quoteReply.authorId}' : rawName}[/uid]'
-          : '[b]匿名用户[/b]';
+      final fallbackName = quoteReply.authorId != null
+          ? 'UID ${quoteReply.authorId}'
+          : '匿名用户';
+      final displayName = getShowName(
+        rawName.isEmpty ? fallbackName : rawName,
+      );
       final snippet = NgaContentParser.extractQuoteSnippet(quoteReply.content);
-      final bodyPart = snippet.isEmpty ? '' : '\n$snippet';
-      quotePrefix =
-          '[quote][pid=${quoteReply.pid},${widget.tid},1]Reply[/pid] [b]Post by $uidPart:[/b]$bodyPart[/quote]\n';
+      quote = ReplyQuoteContext(
+        pid: quoteReply.pid!,
+        tid: widget.tid,
+        authorName: displayName,
+        rawAuthorName: rawName,
+        snippet: snippet,
+        authorId: quoteReply.authorId,
+        lou: quoteReply.lou,
+      );
     }
-    final sent = await Navigator.of(context).push<bool>(
-      SpringOptionPageRoute<bool>(
-        builder: (_) => PublishPage(
-          fid: fid,
-          tid: widget.tid,
-          initialContent: quotePrefix,
-        ),
-      ),
+    final sent = await showReplyComposerSheet(
+      context: context,
+      fid: fid,
+      tid: widget.tid,
+      quote: quote,
     );
-    if (sent == true) {
+    if (sent == true && mounted) {
       await _loadPage(_maxPage);
     }
   }

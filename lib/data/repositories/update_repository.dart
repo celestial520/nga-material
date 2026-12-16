@@ -15,19 +15,24 @@ const String kGithubLatestReleaseApi =
 enum DownloadMirror {
   direct('GitHub 官方直连', ''),
   ghFast('镜像加速 1 (ghfast.top)', 'https://ghfast.top/'),
-  ghProxy('镜像加速 2 (gh-proxy.com)', 'https://gh-proxy.com/');
+  ghProxy('镜像加速 2 (gh-proxy.com)', 'https://gh-proxy.com/'),
+  ghProxyOrg('镜像加速 3 (gh-proxy.org)', 'https://gh-proxy.org/'),
+  ghProxyHk('镜像加速 4 (hk.gh-proxy.com)', 'https://hk.gh-proxy.com/'),
+  ghProxyEdgeOne('镜像加速 5 (edgeone.gh-proxy.com)', 'https://edgeone.gh-proxy.com/'),
+  wgetLa('镜像加速 6 (wget.la)', 'https://wget.la/'),
+  ghFileGeeker('镜像加速 7 (ghfile.geekertao.top)', 'https://ghfile.geekertao.top/');
 
   const DownloadMirror(this.label, this.prefix);
 
   final String label;
   final String prefix;
 
-  /// Parse a persisted [DownloadMirror] name, defaulting to [ghFast].
+  /// Parse a persisted [DownloadMirror] name, defaulting to [ghProxy].
   static DownloadMirror fromName(String? name) {
     for (final value in values) {
       if (value.name == name) return value;
     }
-    return DownloadMirror.ghFast;
+    return DownloadMirror.ghProxy;
   }
 
   String resolveUrl(String rawUrl) {

@@ -1,4 +1,4 @@
-﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -182,9 +182,13 @@ class MinePage extends ConsumerWidget {
                   title: const Text('关注与用户备注'),
                   subtitle: Consumer(
                     builder: (_, ref, _) {
-                      final s = ref.watch(settingsProvider);
+                      final (followedCount, noteCount) = ref.watch(
+                        settingsProvider.select(
+                          (s) => (s.followedUsers.length, s.userNotes.length),
+                        ),
+                      );
                       return Text(
-                        '已关注 ${s.followedUsers.length} 人 · 备注 ${s.userNotes.length} 人',
+                        '已关注 $followedCount 人 · 备注 $noteCount 人',
                       );
                     },
                   ),

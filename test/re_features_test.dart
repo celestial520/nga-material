@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,10 +7,13 @@ import 'package:nga_material/data/core/app_database.dart';
 import 'package:nga_material/data/models/saved_topic.dart';
 import 'package:nga_material/data/models/topic_detail.dart';
 import 'package:nga_material/data/models/user.dart';
+import 'package:nga_material/data/repositories/topic_repository.dart';
+import 'package:nga_material/data/repositories/update_repository.dart';
 import 'package:nga_material/parser/content_parser.dart';
 import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/share_card_page.dart';
 import 'package:nga_material/ui/pages/topic_images_page.dart';
+import 'package:nga_material/ui/widgets/reply_composer_sheet.dart';
 import 'package:sembast/sembast_memory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -285,4 +289,212 @@ void main() {
       expect(poppedPid, 101);
     });
   });
+
+  group('DownloadMirror & lightweight ReplyComposerSheet', () {
+    test('DownloadMirror includes all 8 routes and defaults to ghProxy', () {
+      expect(DownloadMirror.values.length, 8);
+      expect(DownloadMirror.fromName(null), DownloadMirror.ghProxy);
+      expect(DownloadMirror.fromName('invalid'), DownloadMirror.ghProxy);
+      expect(DownloadMirror.fromName('ghFast'), DownloadMirror.ghFast);
+
+      const apk =
+          'https://github.com/celestial520/nga-material/releases/download/v2.0.8/app.apk';
+      for (final m in DownloadMirror.values) {
+        expect(DownloadMirror.fromName(m.name), m);
+        final resolved = m.resolveUrl(apk);
+        if (m == DownloadMirror.direct) {
+          expect(resolved, apk);
+        } else {
+          expect(resolved, '${m.prefix}$apk');
+        }
+        expect(m.resolveUrl('https://example.com/a.apk'), 'https://example.com/a.apk');
+      }
+    });
+
+    test('ReplyQuoteContext formats summaryLine and buildQuotePrefix', () {
+      const normal = ReplyQuoteContext(
+        pid: 891094396,
+        tid: 48118143,
+        authorName: 'frey338',
+        rawAuthorName: 'frey338',
+        authorId: 63091061,
+        lou: 12,
+        snippet: '第一行\n第二行',
+      );
+      expect(normal.summaryLine, '回复 #12 frey338：第一行 第二行');
+      expect(
+        normal.buildQuotePrefix(includeBody: true),
+        '[quote][pid=891094396,48118143,1]Reply[/pid] [b]Post by [uid=63091061]frey338[/uid]:[/b]\n第一行\n第二行[/quote]\n',
+      );
+      expect(
+        normal.buildQuotePrefix(includeBody: false),
+        '[b]Reply to [pid=891094396,48118143,1]Reply[/pid] Post by [uid=63091061]frey338[/uid][/b]\n',
+      );
+
+      const anony = ReplyQuoteContext(
+        pid: 100,
+        tid: 200,
+        authorName: '匿名路人',
+        rawAuthorName: '#anony_abc123',
+        lou: 7,
+        snippet: '匿名内容',
+      );
+      expect(
+        anony.buildQuotePrefix(),
+        '[quote][pid=100,200,1]Reply[/pid] [b]Post by [uid]#anony_abc123[/uid][color=gray](7楼)[/color]:[/b]\n匿名内容[/quote]\n',
+      );
+    });
+
+    testWidgets(
+      'ReplyComposerSheet opens clean, hides advanced fields, and submits combined quote',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final db = await databaseFactoryMemory.openDatabase('reply_sheet_test.db');
+        addTearDown(() async => db.close());
+        final storage = AppStorage.forTesting(database: db, prefs: prefs);
+        final fakeRepo = _RecordingTopicRepository(db);
+
+        const quote = ReplyQuoteContext(
+          pid: 891094396,
+          tid: 48118143,
+          authorName: 'frey338',
+          rawAuthorName: 'frey338',
+          authorId: 63091061,
+          lou: 12,
+          snippet: '你淋浴的时候有没有对洗发水LOL过',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appStorageProvider.overrideWithValue(storage),
+              topicRepositoryProvider.overrideWithValue(fakeRepo),
+              accountProvider.overrideWith(_LoggedInAccountNotifier.new),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: FilledButton(
+                      onPressed: () {
+                        showReplyComposerSheet(
+                          context: context,
+                          fid: 7,
+                          tid: 48118143,
+                          quote: quote,
+                        );
+                      },
+                      child: const Text('reply'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('reply'));
+        await tester.pumpAndSettle();
+
+        // 1) 主输入框默认留白，绝不预填 [quote] 或 [pid=] 源码
+        final editable = tester.widget<EditableText>(find.byType(EditableText));
+        expect(editable.controller.text, isEmpty);
+        expect(
+          find.text('回复 #12 frey338：你淋浴的时候有没有对洗发水LOL过'),
+          findsOneWidget,
+        );
+
+        // 2) 回复标题与匿名发布默认收纳
+        expect(find.text('回复标题（可选）'), findsNothing);
+        expect(find.text('匿名发布'), findsNothing);
+
+        // 3) 展开更多选项后可见并可切换
+        await tester.tap(find.byTooltip('标题与更多选项'));
+        await tester.pumpAndSettle();
+        expect(find.text('回复标题（可选）'), findsOneWidget);
+        expect(find.text('匿名发布'), findsOneWidget);
+
+        await tester.enterText(
+          find.widgetWithText(TextField, '回复标题（可选）'),
+          '小标题',
+        );
+        await tester.tap(find.text('匿名发布'));
+        await tester.pump();
+
+        // 输入正文并发送
+        await tester.enterText(
+          find.widgetWithText(TextField, '回复 frey338...'),
+          '哈哈确实没有',
+        );
+        await tester.tap(find.text('发送'));
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.calls.length, 1);
+        final call = fakeRepo.calls.single;
+        expect(call.tid, 48118143);
+        expect(call.fid, 7);
+        expect(call.subject, '小标题');
+        expect(call.isAnonymous, isTrue);
+        expect(
+          call.content,
+          '[quote][pid=891094396,48118143,1]Reply[/pid] [b]Post by [uid=63091061]frey338[/uid]:[/b]\n你淋浴的时候有没有对洗发水LOL过[/quote]\n哈哈确实没有',
+        );
+
+        // 4) 再次打开后点 × 取消引用，应只发送纯回复正文
+        await tester.tap(find.text('reply'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('取消引用'));
+        await tester.pump();
+        expect(
+          find.text('回复 #12 frey338：你淋浴的时候有没有对洗发水LOL过'),
+          findsNothing,
+        );
+        await tester.enterText(
+          find.widgetWithText(TextField, '写下你的回复...'),
+          '纯回复正文',
+        );
+        await tester.tap(find.text('发送'));
+        await tester.pumpAndSettle();
+
+        expect(fakeRepo.calls.length, 2);
+        expect(fakeRepo.calls.last.content, '纯回复正文');
+        expect(fakeRepo.calls.last.isAnonymous, isFalse);
+      },
+    );
+  });
+}
+
+class _LoggedInAccountNotifier extends AccountNotifier {
+  @override
+  Future<AccountState> build() async => const AccountState(
+        activeUser: CacheUser('1001', 'cid_token', 'Tester', true),
+      );
+}
+
+class _RecordingTopicRepository extends TopicRepository {
+  _RecordingTopicRepository(Database db) : super(db, Dio());
+
+  final List<({int tid, int fid, String subject, String content, bool isAnonymous})>
+  calls = [];
+
+  @override
+  Future<String> createReply({
+    required int tid,
+    required int fid,
+    String subject = '',
+    required String content,
+    bool isAnonymous = false,
+    String attachments = '',
+    String attachmentsCheck = '',
+  }) async {
+    calls.add((
+      tid: tid,
+      fid: fid,
+      subject: subject,
+      content: content,
+      isAnonymous: isAnonymous,
+    ));
+    return '回复成功';
+  }
 }

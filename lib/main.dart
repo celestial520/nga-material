@@ -32,13 +32,15 @@ class NgaMaterialApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
+    final (themeMode, colorPreset) = ref.watch(
+      settingsProvider.select((s) => (s.themeMode, s.colorPreset)),
+    );
     return MaterialApp(
       title: 'NGA Material',
       debugShowCheckedModeBanner: false,
-      themeMode: settings.themeMode,
-      theme: AppThemeBuilder.buildLight(settings.colorPreset),
-      darkTheme: AppThemeBuilder.buildDark(settings.colorPreset),
+      themeMode: themeMode,
+      theme: AppThemeBuilder.buildLight(colorPreset),
+      darkTheme: AppThemeBuilder.buildDark(colorPreset),
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,

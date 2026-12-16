@@ -1,4 +1,4 @@
-﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -261,7 +261,6 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   @override
   Widget build(BuildContext context) {
     final favAsync = ref.watch(favouriteForumsProvider);
-    final catAsync = ref.watch(forumCategoriesProvider);
     final unread = ref.watch(notificationUnreadProvider);
     final scheme = Theme.of(context).colorScheme;
 
@@ -346,32 +345,58 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
                 );
               },
             ),
-            catAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('拉取版块目录失败：$e', textAlign: TextAlign.center),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () => ref.invalidate(forumCategoriesProvider),
-                        child: const Text('重试'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              data: (categories) => _AllCategoriesSliverView(
-                categories: categories,
-                onOpenForum: (f, rect) =>
-                    _openForum(context, f, sourceRect: rect),
-              ),
+            _AllCategoriesTab(
+              onOpenForum: (f, rect) =>
+                  _openForum(context, f, sourceRect: rect),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AllCategoriesTab extends ConsumerWidget {
+  const _AllCategoriesTab({required this.onOpenForum});
+
+  final void Function(Forum forum, Rect? sourceRect) onOpenForum;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final catAsync = ref.watch(forumCategoriesProvider);
+    return catAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('拉取版块目录失败：$e', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => ref.invalidate(forumCategoriesProvider),
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      data: (categories) => _AllCategoriesSliverView(
+        categories: categories,
+        onOpenForum: onOpenForum,
+        onRefresh: () async {
+          try {
+            await ref.read(forumRepositoryProvider).fetchForumCategories();
+            ref.invalidate(forumCategoriesProvider);
+          } catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('刷新版块目录失败：$e')),
+              );
+            }
+          }
+        },
       ),
     );
   }
@@ -381,10 +406,12 @@ class _AllCategoriesSliverView extends StatefulWidget {
   const _AllCategoriesSliverView({
     required this.categories,
     required this.onOpenForum,
+    this.onRefresh,
   });
 
   final List<ForumCategory> categories;
   final void Function(Forum forum, Rect? sourceRect) onOpenForum;
+  final Future<void> Function()? onRefresh;
 
   @override
   State<_AllCategoriesSliverView> createState() =>
@@ -407,6 +434,49 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
     final safeIdx = _selectedCategoryIdx.clamp(0, widget.categories.length - 1);
     final activeCategory = widget.categories[safeIdx];
     final scheme = Theme.of(context).colorScheme;
+    final scrollView = CustomScrollView(
+      key: ValueKey('cat-${activeCategory.id}'),
+      physics: widget.onRefresh != null
+          ? const AlwaysScrollableScrollPhysics()
+          : null,
+      slivers: [
+        for (final group in activeCategory.groups) ...[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                group.name,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            sliver: SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 190,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 2.4,
+              ),
+              itemCount: group.forumList.length,
+              itemBuilder: (context, i) {
+                final forum = group.forumList[i];
+                return _ForumGridCard(
+                  forum: forum,
+                  onTap: () => widget.onOpenForum(forum, null),
+                  onTapWithRect: (rect) => widget.onOpenForum(forum, rect),
+                );
+              },
+            ),
+          ),
+        ],
+        const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+      ],
+    );
 
     return Column(
       children: [
@@ -430,48 +500,12 @@ class _AllCategoriesSliverViewState extends State<_AllCategoriesSliverView>
         ),
         const Divider(height: 1),
         Expanded(
-          child: CustomScrollView(
-            key: ValueKey('cat-${activeCategory.id}'),
-            slivers: [
-              for (final group in activeCategory.groups) ...[
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                  sliver: SliverToBoxAdapter(
-                    child: Text(
-                      group.name,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  sliver: SliverGrid.builder(
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 190,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                          childAspectRatio: 2.4,
-                        ),
-                    itemCount: group.forumList.length,
-                    itemBuilder: (context, i) {
-                      final forum = group.forumList[i];
-                      return _ForumGridCard(
-                        forum: forum,
-                        onTap: () => widget.onOpenForum(forum, null),
-                        onTapWithRect: (rect) =>
-                            widget.onOpenForum(forum, rect),
-                      );
-                    },
-                  ),
-                ),
-              ],
-              const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
-            ],
-          ),
+          child: widget.onRefresh != null
+              ? RefreshIndicator(
+                  onRefresh: widget.onRefresh!,
+                  child: scrollView,
+                )
+              : scrollView,
         ),
       ],
     );

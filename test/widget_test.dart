@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:fast_gbk/fast_gbk.dart';
@@ -346,6 +346,26 @@ void main() {
       expect(
         DownloadMirror.ghProxy.resolveUrl(raw),
         'https://gh-proxy.com/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxyOrg.resolveUrl(raw),
+        'https://gh-proxy.org/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxyHk.resolveUrl(raw),
+        'https://hk.gh-proxy.com/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxyEdgeOne.resolveUrl(raw),
+        'https://edgeone.gh-proxy.com/$raw',
+      );
+      expect(
+        DownloadMirror.wgetLa.resolveUrl(raw),
+        'https://wget.la/$raw',
+      );
+      expect(
+        DownloadMirror.ghFileGeeker.resolveUrl(raw),
+        'https://ghfile.geekertao.top/$raw',
       );
     });
   });
@@ -744,14 +764,26 @@ window.script_muti_get_var_store={
   });
 
   group('Update Mirror Persistence', () {
-    test('DownloadMirror.fromName defaults to ghFast and parses saved routes', () {
-      expect(DownloadMirror.fromName(null), DownloadMirror.ghFast);
-      expect(DownloadMirror.fromName('unknown'), DownloadMirror.ghFast);
+    test('DownloadMirror.fromName defaults to ghProxy and parses saved routes', () {
+      expect(DownloadMirror.fromName(null), DownloadMirror.ghProxy);
+      expect(DownloadMirror.fromName('unknown'), DownloadMirror.ghProxy);
       expect(DownloadMirror.fromName('direct'), DownloadMirror.direct);
+      expect(DownloadMirror.fromName('ghFast'), DownloadMirror.ghFast);
       expect(DownloadMirror.fromName('ghProxy'), DownloadMirror.ghProxy);
+      expect(DownloadMirror.fromName('ghProxyOrg'), DownloadMirror.ghProxyOrg);
+      expect(DownloadMirror.fromName('ghProxyHk'), DownloadMirror.ghProxyHk);
+      expect(
+        DownloadMirror.fromName('ghProxyEdgeOne'),
+        DownloadMirror.ghProxyEdgeOne,
+      );
+      expect(DownloadMirror.fromName('wgetLa'), DownloadMirror.wgetLa);
+      expect(
+        DownloadMirror.fromName('ghFileGeeker'),
+        DownloadMirror.ghFileGeeker,
+      );
     });
 
-    testWidgets('InAppUpdateDialog defaults to ghFast and remembers user mirror selection', (
+    testWidgets('InAppUpdateDialog defaults to ghProxy and remembers user mirror selection', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(430, 844));
@@ -785,16 +817,19 @@ window.script_muti_get_var_store={
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('镜像加速 1 (ghfast.top)'), findsOneWidget);
+      expect(find.text('镜像加速 2 (gh-proxy.com)'), findsOneWidget);
 
       await tester.tap(find.byType(DropdownButtonFormField<DownloadMirror>));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('镜像加速 2 (gh-proxy.com)').last);
+      await tester.tap(find.text('镜像加速 3 (gh-proxy.org)').last);
       await tester.pumpAndSettle();
 
-      expect(container.read(settingsProvider).downloadMirror, DownloadMirror.ghProxy);
+      expect(
+        container.read(settingsProvider).downloadMirror,
+        DownloadMirror.ghProxyOrg,
+      );
 
-      // Reopen dialog with the same persisted state and confirm it stays ghProxy.
+      // Reopen dialog with the same persisted state and confirm it stays ghProxyOrg.
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -809,7 +844,7 @@ window.script_muti_get_var_store={
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('镜像加速 2 (gh-proxy.com)'), findsOneWidget);
+      expect(find.text('镜像加速 3 (gh-proxy.org)'), findsOneWidget);
     });
   });
 
@@ -1797,7 +1832,7 @@ class _TestAppSettingsNotifier extends AppSettingsNotifier {
         blockWords: [],
         followedUsers: {},
         userNotes: {},
-        downloadMirror: DownloadMirror.ghFast,
+        downloadMirror: DownloadMirror.ghProxy,
       );
 
   @override

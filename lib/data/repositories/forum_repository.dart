@@ -39,13 +39,32 @@ class ForumRepository {
     Forum(485, '篮球足球'),
   ];
 
-  Future<List<ForumCategory>?> getCachedForumCategories() async {
-    final value = await _categoryStore.record('categories').get(database);
-    if (value == null) return null;
-    final list = value['categories'];
-    if (list is! List) return null;
-    return list.map((e) => ForumCategory.fromJson(e as Map)).toList();
+  static const Duration categoryCacheTtl = Duration(hours: 24);
+
+  Future<({List<ForumCategory> categories, DateTime? updatedAt})?>
+      getCachedForumCategoriesEntry() async {
+    try {
+      final value = await _categoryStore.record('categories').get(database);
+      if (value == null) return null;
+      final list = value['categories'];
+      if (list is! List) return null;
+      final categories = list
+          .whereType<Map<dynamic, dynamic>>()
+          .map(ForumCategory.fromJson)
+          .toList();
+      if (categories.isEmpty) return null;
+      final rawUpdatedAt = value['updatedAt'];
+      final updatedAt = rawUpdatedAt is int
+          ? DateTime.fromMillisecondsSinceEpoch(rawUpdatedAt)
+          : null;
+      return (categories: categories, updatedAt: updatedAt);
+    } catch (_) {
+      return null;
+    }
   }
+
+  Future<List<ForumCategory>?> getCachedForumCategories() async =>
+      (await getCachedForumCategoriesEntry())?.categories;
 
   Future<List<ForumCategory>> fetchForumCategories() async {
     final response = await _dio.post<dynamic>(
