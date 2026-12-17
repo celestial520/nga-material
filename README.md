@@ -75,6 +75,12 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.12
+- **彻底根治 120Hz 开帖偶发掉帧（3 项底层渲染与线程优化）**：
+  - 新增常驻后台解析 Worker Isolate（`TopicParseWorker`），将官方 App 签名通道的 `utf8.decode`、`json.decode` 与大体积 HTML DOM 解析全部移出主线程，并在进入版块列表时提前预热，彻底消除快网速回包撞上进场动画或每次 `compute()` 冷启动 Isolate 引起的偶发卡顿。
+  - 为 `_RenderParallaxTransition` 强制开启 `alwaysNeedsCompositing => true` 锁死纯 GPU 图层合成，并将边缘阴影渐变改为全局静态单实例 `ui.Gradient.linear`（动画全程零 Shader 重新分配），同时微调转场时长为 `320ms / 260ms` 提升跟手响应感。
+  - 缓存帖子详情页 `buildQuoteBodyCache` 引用摘要、移除 `initState` 冗余 `setState`、在进场动画结束帧后错开 1 帧再挂载首屏富文本楼层，并为详情页 `AppBar` 关闭 `scrolledUnderElevation` 重绘开销。
+
 ### v2.0.11
 - **统一「浏览历史」与「收藏帖子」视觉风格**：将浏览历史页由分割线列表升级为与收藏帖子一致的圆角卡片布局（含作者图标、作者名、时间与版块标签），并支持平板双栏选中态高亮。
 - **优化收藏与历史交互手势**：移除收藏帖子卡片左滑删除（避免与 Tab 切换手势冲突），改为支持左右滑动在「收藏帖子」「浏览历史」「离线」之间顺滑切换；同时将「移出收藏夹」和「删除历史」统一收进长按卡片底部操作面板。

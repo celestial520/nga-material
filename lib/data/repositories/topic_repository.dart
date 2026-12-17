@@ -10,7 +10,7 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/json_cast.dart';
 import '../core/nga_app_signer.dart';
 import '../core/nga_dio_configurator.dart';
-import '../core/nga_html_topic_parser.dart';
+import '../core/topic_parse_worker.dart';
 import '../models/base_url_config.dart';
 import '../models/favorite_folder.dart';
 import '../models/topic.dart';
@@ -32,16 +32,6 @@ enum _TopicFetchStrategy {
   guestNoCookie,
 }
 
-TopicDetailData? _parseTopicHtmlInIsolate(
-  ({String html, int? tid, int page}) args,
-) {
-  return NgaHtmlTopicParser.parseTopicHtml(
-    args.html,
-    tid: args.tid,
-    page: args.page,
-  );
-}
-
 class TopicRepository {
   TopicRepository(this.database, this._dio, [this._loadDefaultUser]);
 
@@ -50,16 +40,17 @@ class TopicRepository {
   final Future<CacheUser?> Function()? _loadDefaultUser;
   final _historyStore = intMapStoreFactory.store('topic_histories');
 
-  /// HTML 体积超过 8KB 时丢到后台 Isolate 解析 DOM，避免在 120Hz 进场动画期间阻塞 UI 线程。
+  /// 通过常驻后台 Worker Isolate 解析桌面网页 HTML，避免主线程卡顿与反复拉起 Isolate。
   Future<TopicDetailData?> _parseTopicHtmlOffMainThread(
     String html, {
     required int? tid,
     required int page,
-  }) async {
-    if (html.length <= 8192) {
-      return NgaHtmlTopicParser.parseTopicHtml(html, tid: tid, page: page);
-    }
-    return compute(_parseTopicHtmlInIsolate, (html: html, tid: tid, page: page));
+  }) {
+    return TopicParseWorker.instance.parseDesktopHtml(
+      html,
+      tid: tid,
+      page: page,
+    );
   }
 
 
@@ -419,103 +410,35 @@ class TopicRepository {
     );
 
     final raw = resp.data;
-    final body = utf8.decode(
+    final outcome = await TopicParseWorker.instance.parseAppSignedBytes(
       raw is List<int> ? raw : const <int>[],
-      allowMalformed: true,
+      tid: tid,
+      page: page,
+      pid: pid,
+      statusCode: resp.statusCode ?? 0,
     );
-
-    dynamic decoded;
-    try {
-      decoded = json.decode(body);
-    } catch (_) {
-      throw FormatException(
-        '官方 App 通道返回非 JSON（HTTP ${resp.statusCode ?? 0}）',
-      );
-    }
-    if (decoded is! Map) {
-      throw const FormatException('官方 App 通道返回结构异常');
-    }
-    final map = Map<String, dynamic>.from(decoded);
-
-    if (map['error_code']?.toString() == '15') {
-      const message = '访问过于频繁，请稍后再试';
+    if (outcome.serverErrorMessage != null) {
+      final text = outcome.serverErrorMessage!;
       throw NgaDioException(
         requestOptions: resp.requestOptions,
         response: resp,
-        error: message,
-        message: message,
+        error: text,
+        message: text,
         kind: NgaDioErrorKind.serverError,
       );
     }
-
-    final html = map['html']?.toString() ?? '';
-    final template = map['template']?.toString() ?? '';
-    final msg = map['msg']?.toString() ?? '';
-
-    if (html.isNotEmpty) {
-      final looksLikeError = template == 'std_error' ||
-          (html.contains('<!--msginfostart-->') &&
-              !html.contains('commonui.postArg.proc('));
-      if (looksLikeError) {
-        final text =
-            _extractMsgInfo(html) ?? (msg.isEmpty ? 'NGA 返回错误页面' : msg);
-        throw NgaDioException(
-          requestOptions: resp.requestOptions,
-          response: resp,
-          error: text,
-          message: text,
-          kind: NgaDioErrorKind.serverError,
-        );
-      }
-      final parsed = await _parseTopicHtmlOffMainThread(
-        html,
-        tid: tid,
-        page: page,
+    if (outcome.data != null) {
+      AppLogger.instance.info(
+        'TopicRepo',
+        '帖子详情通过官方 App 通道加载成功 (tid=$tid, pid=$pid, page=$page)',
       );
-      if (parsed != null) {
-        AppLogger.instance.info(
-          'TopicRepo',
-          '帖子详情通过官方 App 通道加载成功 (tid=$tid, pid=$pid, page=$page)',
-        );
-        return parsed;
-      }
-      if (pid != null && template == 'read') {
-        const text = '目标楼层已删除或不可见';
-        throw NgaDioException(
-          requestOptions: resp.requestOptions,
-          response: resp,
-          error: text,
-          message: text,
-          kind: NgaDioErrorKind.serverError,
-        );
-      }
-      throw const FormatException('官方 App 通道 HTML 未提取到有效楼层');
+      return outcome.data!;
     }
-
-    if (msg.isNotEmpty) {
-      throw NgaDioException(
-        requestOptions: resp.requestOptions,
-        response: resp,
-        error: msg,
-        message: msg,
-        kind: NgaDioErrorKind.serverError,
-      );
-    }
-    throw const FormatException('官方 App 通道返回空内容');
+    throw FormatException(
+      outcome.formatErrorMessage ?? '官方 App 通道返回空内容',
+    );
   }
 
-  static String? _extractMsgInfo(String html) {
-    final match = RegExp(
-      r'<!--msginfostart-->([\s\S]*?)<!--msginfoend-->',
-      caseSensitive: false,
-    ).firstMatch(html);
-    final raw = match?.group(1);
-    if (raw == null) return null;
-    final text = raw
-        .replaceAll(RegExp(r'<!--[\s\S]*?-->|<[^>]+>'), '')
-        .trim();
-    return text.isEmpty ? null : text;
-  }
 
   Future<List<TopicTag>> getTopicTagList(int fid) async {
     final response = await _dio.get<Map<String, dynamic>>(

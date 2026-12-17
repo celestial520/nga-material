@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
 import '../../core/page_transitions.dart';
+import '../../data/core/topic_parse_worker.dart';
 import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
@@ -52,6 +53,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
   @override
   void initState() {
     super.initState();
+    TopicParseWorker.instance.warmUp();
     _load(refresh: true);
     _scrollCtrl.addListener(_onScroll);
   }

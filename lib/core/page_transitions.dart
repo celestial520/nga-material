@@ -1,5 +1,5 @@
 import 'dart:async' show Completer;
-import 'dart:ui' as ui show Gradient, lerpDouble;
+import 'dart:ui' as ui show Gradient, Shader, lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder;
@@ -184,12 +184,19 @@ class _RenderParallaxTransition extends RenderProxyBox {
   Animation<double> _primaryAnimation;
   Animation<double> _secondaryAnimation;
 
+  static final ui.Shader _edgeShadowShader = ui.Gradient.linear(
+    const Offset(-16.0, 0.0),
+    Offset.zero,
+    const [Color(0x00000000), Color(0xFF000000)],
+  );
+
   final LayerHandle<TransformLayer> _transformLayer =
       LayerHandle<TransformLayer>();
   final Paint _scrimPaint = Paint();
-  final Paint _shadowPaint = Paint();
-  double _cachedShadowAlpha = -1.0;
-  double _cachedShadowLeft = double.nan;
+  final Paint _shadowPaint = Paint()..shader = _edgeShadowShader;
+
+  @override
+  bool get alwaysNeedsCompositing => true;
 
   set primaryAnimation(Animation<double> value) {
     if (_primaryAnimation == value) return;
@@ -300,25 +307,15 @@ class _RenderParallaxTransition extends RenderProxyBox {
         ctx.canvas.drawRect(off & size, _scrimPaint);
       }
       if (m.primaryShadowAlpha > 0.001) {
-        final left = off.dx - 16.0;
         final alpha = m.primaryShadowAlpha.clamp(0.0, 1.0);
-        if ((alpha - _cachedShadowAlpha).abs() > 0.002 ||
-            left != _cachedShadowLeft) {
-          _cachedShadowAlpha = alpha;
-          _cachedShadowLeft = left;
-          _shadowPaint.shader = ui.Gradient.linear(
-            Offset(left, 0.0),
-            Offset(off.dx, 0.0),
-            [
-              const Color(0x00000000),
-              Colors.black.withValues(alpha: alpha),
-            ],
-          );
-        }
+        _shadowPaint.color = Color.fromARGB((alpha * 255).round(), 0, 0, 0);
+        ctx.canvas.save();
+        ctx.canvas.translate(off.dx, off.dy);
         ctx.canvas.drawRect(
-          Rect.fromLTWH(left, off.dy, 16.0, size.height),
+          Rect.fromLTWH(-16.0, 0.0, 16.0, size.height),
           _shadowPaint,
         );
+        ctx.canvas.restore();
       }
     }
 
@@ -383,10 +380,10 @@ class ParallaxPageRoute<T> extends PageRoute<T> {
   final WidgetBuilder builder;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 340);
+  Duration get transitionDuration => const Duration(milliseconds: 320);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
 
   @override
   bool get opaque => true;

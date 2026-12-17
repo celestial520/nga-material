@@ -84,6 +84,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   final Map<int, TopicDetailData> _pagesData = {};
   final Map<int, int> _pidPageMap = {};
   List<Reply> _mergedReplies = const [];
+  Map<int, String> _cachedQuoteCache = const {};
   Map<String, User> _mergedUsers = const {};
   Map<String, Group> _mergedGroups = const {};
   Set<int> _mergedHotReplies = const {};
@@ -106,9 +107,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       final pid = widget.initialPid;
       final page = widget.initialPage;
       if (pid != null && page != null && page > 1) {
-        _loadPage(page, highlightPid: pid);
+        _loadPage(page, highlightPid: pid, initial: true);
       } else {
-        _loadPage(1, highlightPid: pid);
+        _loadPage(1, highlightPid: pid, initial: true);
       }
     }
   }
@@ -203,6 +204,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _mergedGroups = groups;
     _mergedHotReplies = hot;
     _mergedReplies = replies;
+    _cachedQuoteCache = NgaContentParser.buildQuoteBodyCache([
+      for (final r in replies) (pid: r.pid, content: r.content),
+    ]);
     _anyPartialTruncated = partial;
   }
 
@@ -272,16 +276,25 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     int page, {
     double scrollToOffset = 0,
     int? highlightPid,
+    bool initial = false,
   }) async {
     if (_offline) return;
     final gen = ++_loadGeneration;
-    setState(() {
+    if (initial) {
       _loading = true;
       _loadingMore = false;
       _error = null;
       _loadMoreError = null;
       _currentPage = page;
-    });
+    } else {
+      setState(() {
+        _loading = true;
+        _loadingMore = false;
+        _error = null;
+        _loadMoreError = null;
+        _currentPage = page;
+      });
+    }
     try {
       final repo = ref.read(topicRepositoryProvider);
       final data = await repo.getTopicDetail(
@@ -290,7 +303,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         authorId: _onlyAuthorId,
       );
       if (!mounted || gen != _loadGeneration) return;
+      final wasAnimating =
+          _routeAnimation != null &&
+          _routeAnimation!.status != AnimationStatus.completed &&
+          _routeAnimation!.status != AnimationStatus.dismissed;
       await waitForRouteTransition(_routeAnimation);
+      if (wasAnimating) {
+        // 让进场动画最后一帧先提交上屏，再挂首屏楼层富文本，消除尾帧顿挫。
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
       if (!mounted || gen != _loadGeneration) return;
       _replyKeys.clear();
       _pagesData
@@ -1095,9 +1116,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       return !blockMatcher.matchesReply(r, username: user?.username);
     }).toList();
 
-    final quoteCache = NgaContentParser.buildQuoteBodyCache([
-      for (final r in replies) (pid: r.pid, content: r.content),
-    ]);
+    final quoteCache = _cachedQuoteCache;
 
     final lastJump = _jumpStack.lastOrNull;
     final scheme = Theme.of(context).colorScheme;
@@ -1105,6 +1124,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
     return Scaffold(
       appBar: AppBar(
+        scrolledUnderElevation: 0,
         leading: widget.embedded
             ? (widget.onClose != null
                   ? IconButton(
