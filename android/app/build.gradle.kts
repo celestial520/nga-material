@@ -30,6 +30,12 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // 按 Flutter 3.35+ 规范在 defaultConfig 中先清空默认全架构过滤器，再仅保留 arm64-v8a
+        ndk {
+            abiFilters.clear()
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     // 仅打包中英文资源，裁剪未使用的多语言包
@@ -50,16 +56,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            // 仅 release 保留主流 64 位架构，大幅缩减安装包体积且保持默认 app-release.apk 输出路径不变
-            ndk {
-                abiFilters += listOf("arm64-v8a")
-            }
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            // Flutter Gradle Plugin 已默认启用 R8 压缩、资源裁剪并自动加载 proguard-rules.pro 与 flutterProguardRules
             signingConfig = signingConfigs.findByName("release")
                 ?: signingConfigs.getByName("debug")
         }

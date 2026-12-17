@@ -75,6 +75,9 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.16
+- **修复 Release APK 瘦身构建冲突**：按 Flutter 3.35+ 规范将 `arm64-v8a` 的 `abiFilters` 移至 `defaultConfig.ndk`（先清空默认全架构过滤再设置），移除与 Flutter Gradle 插件重复的手动 `proguardFiles` 覆盖，并在 `proguard-rules.pro` 补齐插件 R8 `-dontwarn` 保护规则，使 v2.0.15 的动效优化与安装包瘦身顺利打包发版。
+
 ### v2.0.15
 - **Melodia 同款分级按压缩放与动效规范**：新增 `lib/core/ui_motion.dart`，统一 90ms 线性按下 / 130ms `FastOutSlowIn` 抬起的纯合成层按压反馈，并按卡片（0.96）、药丸（0.94）、主按钮（0.97）、列表行（0.99）分级接入版块网格、帖子列表、操作面板与悬浮回帖按钮；滑动超过 8px 自动复位，不干扰列表滚动与长按。
 - **弹窗首帧防掉帧与绘制隔离**：新增 `DeferredFrameMount` 分帧挂载机制及统一无过冲 `sheetAnimationStyle`，并为版块卡片、详情页顶栏与底部悬浮胶囊补充 `RepaintBoundary` 隔离，消除弹窗首帧与滚动显隐时的重绘掉帧。
