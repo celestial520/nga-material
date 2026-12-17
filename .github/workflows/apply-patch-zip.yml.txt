@@ -1,0 +1,96 @@
+name: Apply Patch Zip
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '*-update.zip'
+      - 'patches/*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Extract patch zip and clean up
+        id: extract
+        shell: bash
+        run: |
+          python3 - << 'EOF'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          repo_root = Path('.').resolve()
+          candidates = sorted(
+              list(repo_root.glob('*-update.zip')) + list((repo_root / 'patches').glob('*.zip'))
+          )
+          if not candidates:
+              print('No patch zip found.')
+              with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                  out.write('applied=false\n')
+              raise SystemExit(0)
+
+          applied_names = []
+          for zip_path in candidates:
+              print(f'Applying patch archive: {zip_path.relative_to(repo_root)}')
+              with zipfile.ZipFile(zip_path, 'r') as zf:
+                  members = [
+                      info for info in zf.infolist()
+                      if not info.is_dir() and not info.filename.startswith('__MACOSX/')
+                  ]
+                  # Strip single common top-level wrapper folder if user re-zipped a folder
+                  parts_list = [Path(m.filename).parts for m in members]
+                  strip_prefix = None
+                  if parts_list and all(len(p) > 1 and p[0] == parts_list[0][0] for p in parts_list):
+                      first = parts_list[0][0]
+                      if first not in {'lib', 'test', 'android', 'assets', 'ios', 'web', '.github'}:
+                          strip_prefix = first
+
+                  for info in members:
+                      rel = Path(info.filename)
+                      if strip_prefix and rel.parts[0] == strip_prefix:
+                          rel = Path(*rel.parts[1:])
+                      if rel.is_absolute() or '..' in rel.parts:
+                          raise ValueError(f'Unsafe zip path rejected: {info.filename}')
+                      if rel.parts and rel.parts[0] == '.github':
+                          print(f'Skipping .github path (not allowed via GITHUB_TOKEN): {rel}')
+                          continue
+                      target = (repo_root / rel).resolve()
+                      if not str(target).startswith(str(repo_root) + os.sep):
+                          raise ValueError(f'Escaped repo root: {info.filename}')
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with zf.open(info, 'r') as src, open(target, 'wb') as dst:
+                          dst.write(src.read())
+                      print(f'  Updated: {rel}')
+
+              zip_path.unlink()
+              applied_names.append(zip_path.name)
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write('applied=true\n')
+              out.write(f"names={', '.join(applied_names)}\n")
+          EOF
+
+      - name: Commit extracted files
+        if: steps.extract.outputs.applied == 'true'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore: apply patch (${{ steps.extract.outputs.names }})"
+          git push origin HEAD:main
