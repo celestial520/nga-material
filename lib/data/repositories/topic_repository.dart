@@ -32,6 +32,16 @@ enum _TopicFetchStrategy {
   guestNoCookie,
 }
 
+TopicDetailData? _parseTopicHtmlInIsolate(
+  ({String html, int? tid, int page}) args,
+) {
+  return NgaHtmlTopicParser.parseTopicHtml(
+    args.html,
+    tid: args.tid,
+    page: args.page,
+  );
+}
+
 class TopicRepository {
   TopicRepository(this.database, this._dio, [this._loadDefaultUser]);
 
@@ -39,6 +49,19 @@ class TopicRepository {
   final Dio _dio;
   final Future<CacheUser?> Function()? _loadDefaultUser;
   final _historyStore = intMapStoreFactory.store('topic_histories');
+
+  /// HTML 体积超过 8KB 时丢到后台 Isolate 解析 DOM，避免在 120Hz 进场动画期间阻塞 UI 线程。
+  Future<TopicDetailData?> _parseTopicHtmlOffMainThread(
+    String html, {
+    required int? tid,
+    required int page,
+  }) async {
+    if (html.length <= 8192) {
+      return NgaHtmlTopicParser.parseTopicHtml(html, tid: tid, page: page);
+    }
+    return compute(_parseTopicHtmlInIsolate, (html: html, tid: tid, page: page));
+  }
+
 
   Future<TopicListData> getTopicList({
     int? fid,
@@ -250,7 +273,7 @@ class TopicRepository {
               extra: const {NgaDioConfigurator.textResponseKey: true},
             ),
           );
-          final parsedHtml = NgaHtmlTopicParser.parseTopicHtml(
+          final parsedHtml = await _parseTopicHtmlOffMainThread(
             htmlResp.data ?? '',
             tid: tid,
             page: page,
@@ -444,7 +467,7 @@ class TopicRepository {
           kind: NgaDioErrorKind.serverError,
         );
       }
-      final parsed = NgaHtmlTopicParser.parseTopicHtml(
+      final parsed = await _parseTopicHtmlOffMainThread(
         html,
         tid: tid,
         page: page,

@@ -5,25 +5,40 @@ import '../../core/name_utils.dart';
 import '../../data/models/topic.dart';
 
 /// 长按帖子弹出的操作项。
-enum TopicAction { favourite, saveOffline, block }
+enum TopicAction { favourite, saveOffline, block, delete }
 
-/// 帖子长按操作面板（收藏 / 保存整帖 / 屏蔽主题）。
+/// 帖子长按操作面板（收藏 / 保存整帖 / 屏蔽主题 / 可选删除）。
+///
+/// - [showFavourite]：在「收藏帖子」页中可设为 `false`，避免重复显示「收藏」。
+/// - [deleteLabel]：传入文案（如 `'移出收藏夹'`、`'删除历史'`）时显示醒目的删除按钮。
 Future<TopicAction?> showTopicActionSheet(
   BuildContext context,
-  Topic topic,
-) {
+  Topic topic, {
+  bool showFavourite = true,
+  String? deleteLabel,
+}) {
   return showModalBottomSheet<TopicAction>(
     context: context,
     showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surface,
-    builder: (_) => _TopicActionSheet(topic: topic),
+    builder: (_) => _TopicActionSheet(
+      topic: topic,
+      showFavourite: showFavourite,
+      deleteLabel: deleteLabel,
+    ),
   );
 }
 
 class _TopicActionSheet extends StatelessWidget {
-  const _TopicActionSheet({required this.topic});
+  const _TopicActionSheet({
+    required this.topic,
+    required this.showFavourite,
+    this.deleteLabel,
+  });
 
   final Topic topic;
+  final bool showFavourite;
+  final String? deleteLabel;
 
   static const _avatarColors = [
     Color(0xFF90CAF9),
@@ -48,6 +63,46 @@ class _TopicActionSheet extends StatelessWidget {
     final letter = author.isEmpty ? '?' : author.characters.first;
     final seed = int.tryParse('${topic.authorId ?? ''}') ?? 0;
     final color = _avatarColors[seed.abs() % _avatarColors.length];
+
+    final actions = <Widget>[
+      if (showFavourite)
+        Expanded(
+          child: _ActionButton(
+            icon: Icons.star_outline,
+            label: '收藏',
+            onTap: () => Navigator.of(context).pop(TopicAction.favourite),
+          ),
+        ),
+      if (deleteLabel != null && deleteLabel!.isNotEmpty)
+        Expanded(
+          child: _ActionButton(
+            icon: Icons.delete_outline,
+            label: deleteLabel!,
+            destructive: true,
+            onTap: () => Navigator.of(context).pop(TopicAction.delete),
+          ),
+        ),
+      Expanded(
+        child: _ActionButton(
+          icon: Icons.download_outlined,
+          label: '保存整帖',
+          onTap: () => Navigator.of(context).pop(TopicAction.saveOffline),
+        ),
+      ),
+      Expanded(
+        child: _ActionButton(
+          icon: Icons.visibility_off_outlined,
+          label: '屏蔽主题',
+          onTap: () => Navigator.of(context).pop(TopicAction.block),
+        ),
+      ),
+    ];
+
+    final spacedActions = <Widget>[];
+    for (var i = 0; i < actions.length; i++) {
+      if (i > 0) spacedActions.add(const SizedBox(width: 8));
+      spacedActions.add(actions[i]);
+    }
 
     return SafeArea(
       child: Padding(
@@ -112,34 +167,7 @@ class _TopicActionSheet extends StatelessWidget {
               color: scheme.outlineVariant.withValues(alpha: 0.5),
             ),
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: _ActionButton(
-                    icon: Icons.star_outline,
-                    label: '收藏',
-                    onTap: () => Navigator.of(context).pop(TopicAction.favourite),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _ActionButton(
-                    icon: Icons.download_outlined,
-                    label: '保存整帖',
-                    onTap: () =>
-                        Navigator.of(context).pop(TopicAction.saveOffline),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _ActionButton(
-                    icon: Icons.visibility_off_outlined,
-                    label: '屏蔽主题',
-                    onTap: () => Navigator.of(context).pop(TopicAction.block),
-                  ),
-                ),
-              ],
-            ),
+            Row(children: spacedActions),
           ],
         ),
       ),
@@ -152,16 +180,24 @@ class _ActionButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.destructive = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final bgColor = destructive
+        ? scheme.errorContainer.withValues(alpha: 0.65)
+        : scheme.primaryContainer.withValues(alpha: 0.45);
+    final iconColor = destructive ? scheme.error : scheme.primary;
+    final labelColor = destructive ? scheme.error : scheme.onSurfaceVariant;
+
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
@@ -173,17 +209,17 @@ class _ActionButton extends StatelessWidget {
               width: 52,
               height: 46,
               decoration: BoxDecoration(
-                color: scheme.primaryContainer.withValues(alpha: 0.45),
+                color: bgColor,
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(icon, size: 22, color: scheme.primary),
+              child: Icon(icon, size: 22, color: iconColor),
             ),
             const SizedBox(height: 6),
             Text(
               label,
-              style: textTheme.labelSmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelSmall?.copyWith(color: labelColor),
             ),
           ],
         ),

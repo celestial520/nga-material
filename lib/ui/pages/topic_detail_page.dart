@@ -315,8 +315,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         }
       });
       if (data.topic.tid != null && data.topic.tid! > 0) {
-        await repo.insertTopicHistory(data.topic.createHistory());
-        ref.invalidate(historyTopicIdsProvider);
+        final history = data.topic.createHistory();
+        // 错开进场转场收尾与首帧楼层渲染，避免底层版块列表立即监听刷新抢占 UI 帧。
+        Future<void>.delayed(const Duration(milliseconds: 180), () async {
+          await repo.insertTopicHistory(history);
+          if (mounted) {
+            ref.invalidate(historyTopicIdsProvider);
+          }
+        });
       }
     } catch (e) {
       if (!mounted || gen != _loadGeneration) return;

@@ -29,6 +29,9 @@ mixin TopicActionMixin<T extends ConsumerStatefulWidget> on ConsumerState<T> {
         await _saveTopicOffline(topic);
       case TopicAction.block:
         await _blockTopic(topic);
+      case TopicAction.delete:
+        // 删除动作由具体宿主页面（收藏页 / 历史页）按业务语义自行处理。
+        break;
     }
   }
 

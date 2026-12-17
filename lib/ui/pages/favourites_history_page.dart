@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/layout.dart';
+import '../../core/name_utils.dart';
 import '../../core/page_transitions.dart';
 import '../../data/models/favorite_folder.dart';
 import '../../data/models/saved_topic.dart';
@@ -11,8 +12,8 @@ import '../../data/models/topic_history.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/favorite_folder_sheet.dart';
-import '../widgets/topic_action_sheet.dart';
 import '../widgets/topic_action_mixin.dart';
+import '../widgets/topic_action_sheet.dart';
 import '../widgets/topic_list_tile.dart';
 import 'topic_detail_page.dart';
 import 'topic_route_helper.dart';
@@ -94,6 +95,7 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
             ),
           ),
           body: TabBarView(
+            physics: const BouncingScrollPhysics(),
             children: [
               _FavouriteTopicsTab(
                 selectedTid: _selected?.tid,
@@ -111,6 +113,8 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
                 },
               ),
               _HistoryTab(
+                selectedTid: _selected?.tid,
+                isTwoPane: isTwoPane,
                 onTap: (h, sourceRect) => _openTopic(
                   isTwoPane,
                   h.tid,
@@ -328,6 +332,7 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
                       onRefresh: () async => setState(_reload),
                       child: ListView.builder(
                         controller: _scrollCtrl,
+                        padding: const EdgeInsets.only(bottom: 84),
                         itemCount: topics.length + (_hasMore ? 1 : 0),
                         itemBuilder: (context, i) {
                           if (i >= topics.length) {
@@ -339,29 +344,15 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
                             );
                           }
                           final topic = topics[i];
-                          return Dismissible(
+                          return TopicListTile(
                             key: ValueKey('fav-topic-${topic.tid ?? i}'),
-                            direction: DismissDirection.endToStart,
-                            background: Container(
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 24),
-                              color: scheme.errorContainer,
-                              child: Icon(
-                                Icons.delete_outline,
-                                color: scheme.onErrorContainer,
-                              ),
-                            ),
-                            onDismissed: (_) => _removeFavourite(topic),
-                            child: TopicListTile(
-                              topic: topic,
-                              isSelected:
-                                  widget.isTwoPane &&
-                                  widget.selectedTid == topic.tid,
-                              onTap: () => widget.onTap(topic, null),
-                              onTapWithRect: (rect) =>
-                                  widget.onTap(topic, rect),
-                              onLongPress: () => _showItemActions(topic),
-                            ),
+                            topic: topic,
+                            isSelected:
+                                widget.isTwoPane &&
+                                widget.selectedTid == topic.tid,
+                            onTap: () => widget.onTap(topic, null),
+                            onTapWithRect: (rect) => widget.onTap(topic, rect),
+                            onLongPress: () => _showItemActions(topic),
                           );
                         },
                       ),
@@ -430,12 +421,18 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
     );
   }
 
-  void _showItemActions(Topic topic) async {
-    final action = await showTopicActionSheet(context, topic);
+  Future<void> _showItemActions(Topic topic) async {
+    final action = await showTopicActionSheet(
+      context,
+      topic,
+      showFavourite: false,
+      deleteLabel: '移出收藏夹',
+    );
     if (!mounted || action == null) return;
     switch (action) {
+      case TopicAction.delete:
+        await _removeFavourite(topic);
       case TopicAction.favourite:
-        // 收藏页内再次收藏意义不大，直接提示。
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('该帖已在收藏夹中')),
         );
@@ -447,15 +444,22 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
 }
 
 class _HistoryTab extends ConsumerStatefulWidget {
-  const _HistoryTab({required this.onTap});
+  const _HistoryTab({
+    this.selectedTid,
+    required this.isTwoPane,
+    required this.onTap,
+  });
 
+  final int? selectedTid;
+  final bool isTwoPane;
   final void Function(TopicHistory history, Rect? sourceRect) onTap;
 
   @override
   ConsumerState<_HistoryTab> createState() => _HistoryTabState();
 }
 
-class _HistoryTabState extends ConsumerState<_HistoryTab> {
+class _HistoryTabState extends ConsumerState<_HistoryTab>
+    with TopicActionMixin<_HistoryTab> {
   late Future<List<TopicHistory>> _future;
 
   @override
@@ -466,6 +470,41 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
 
   void _reload() {
     _future = ref.read(topicRepositoryProvider).getTopicHistories();
+  }
+
+  Future<void> _deleteHistoryItem(TopicHistory item) async {
+    final id = item.id;
+    if (id == null) return;
+    await ref.read(topicRepositoryProvider).deleteHistoryById(id);
+    ref.invalidate(historyTopicIdsProvider);
+    if (!mounted) return;
+    setState(_reload);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已删除该条浏览历史')),
+    );
+  }
+
+  Future<void> _showHistoryActions(TopicHistory item) async {
+    final topic = Topic(
+      tid: item.tid,
+      fid: item.fid,
+      subject: item.subject,
+      author: item.author,
+    );
+    final action = await showTopicActionSheet(
+      context,
+      topic,
+      deleteLabel: '删除历史',
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case TopicAction.delete:
+        await _deleteHistoryItem(item);
+      case TopicAction.favourite:
+      case TopicAction.saveOffline:
+      case TopicAction.block:
+        await performTopicAction(action, topic);
+    }
   }
 
   @override
@@ -484,55 +523,147 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
           children: [
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () async {
-                  await ref.read(topicRepositoryProvider).deleteAllHistory();
-                  ref.invalidate(historyTopicIdsProvider);
-                  setState(_reload);
-                },
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('清空历史'),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8, top: 2),
+                child: TextButton.icon(
+                  onPressed: () async {
+                    await ref.read(topicRepositoryProvider).deleteAllHistory();
+                    ref.invalidate(historyTopicIdsProvider);
+                    if (!mounted) return;
+                    setState(_reload);
+                  },
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: const Text('清空历史'),
+                ),
               ),
             ),
             Expanded(
-              child: ListView.separated(
-                itemCount: list.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (context, i) {
-                  final item = list[i];
-                  final listScale = ref.watch(
-                    settingsProvider.select((s) => s.listFontScale),
-                  );
-                  return Builder(
-                    builder: (itemCtx) => ListTile(
-                      title: Text(
-                        code_utils.unescapeHtml(item.subject),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 15 * listScale),
-                      ),
-                      subtitle: Text(
-                        [
-                          if (item.author != null) item.author!,
-                          if (item.time != null)
-                            code_utils.formatPostDate(item.time!),
-                        ].join(' · '),
-                        style: TextStyle(
-                          fontSize: 12 * listScale.clamp(0.9, 1.25),
-                        ),
-                      ),
-                      onTap: () => widget.onTap(
-                        item,
-                        captureWidgetRect(itemCtx),
-                      ),
-                    ),
-                  );
-                },
+              child: RefreshIndicator(
+                onRefresh: () async => setState(_reload),
+                child: ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 84),
+                  itemCount: list.length,
+                  itemBuilder: (context, i) {
+                    final item = list[i];
+                    return _HistoryTopicCard(
+                      key: ValueKey('history-topic-${item.id ?? item.tid}'),
+                      item: item,
+                      isSelected:
+                          widget.isTwoPane && widget.selectedTid == item.tid,
+                      onTapWithRect: (rect) => widget.onTap(item, rect),
+                      onLongPress: () => _showHistoryActions(item),
+                    );
+                  },
+                ),
               ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+class _HistoryTopicCard extends ConsumerWidget {
+  const _HistoryTopicCard({
+    super.key,
+    required this.item,
+    required this.isSelected,
+    required this.onTapWithRect,
+    required this.onLongPress,
+  });
+
+  final TopicHistory item;
+  final bool isSelected;
+  final ValueChanged<Rect?> onTapWithRect;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final listScale = ref.watch(
+      settingsProvider.select((s) => s.listFontScale),
+    );
+    final baseTitleSize = textTheme.titleSmall?.fontSize ?? 14.0;
+    final baseMetaSize = textTheme.bodySmall?.fontSize ?? 12.0;
+    final subject = code_utils.unescapeHtml(item.subject);
+    final rawAuthor = item.author?.trim();
+    final hasAuthor = rawAuthor != null && rawAuthor.isNotEmpty;
+    final authorName = hasAuthor ? getShowName(rawAuthor) : '';
+    final timeStr = item.time != null
+        ? code_utils.formatPostDate(item.time!)
+        : '';
+
+    return RepaintBoundary(
+      child: Card(
+        color: isSelected
+            ? scheme.secondaryContainer.withValues(alpha: 0.55)
+            : scheme.surfaceContainerLow,
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => onTapWithRect(captureWidgetRect(context)),
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  subject,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontSize: baseTitleSize * listScale,
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w500,
+                    height: 1.35,
+                  ),
+                ),
+                if (hasAuthor || timeStr.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (hasAuthor)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.person_outline,
+                              size: 14 * listScale.clamp(0.9, 1.25),
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              authorName,
+                              style: textTheme.bodySmall?.copyWith(
+                                fontSize:
+                                    baseMetaSize * listScale.clamp(0.9, 1.25),
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      if (timeStr.isNotEmpty)
+                        Text(
+                          timeStr,
+                          style: textTheme.bodySmall?.copyWith(
+                            fontSize: baseMetaSize * listScale.clamp(0.9, 1.25),
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
