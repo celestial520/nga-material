@@ -48,7 +48,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   late final AnimationController _tabAnimCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 160),
+    duration: const Duration(milliseconds: 180),
     value: 1.0,
   );
 
@@ -245,7 +245,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
                 final scale = _tabAnimCtrl.value == 1.0
                     ? 1.0
                     : 0.988 +
-                        0.012 * Curves.easeOutCubic.transform(_tabAnimCtrl.value);
+                        0.012 * Curves.fastOutSlowIn.transform(_tabAnimCtrl.value);
                 return Transform.scale(
                   scale: scale,
                   alignment: Alignment.center,

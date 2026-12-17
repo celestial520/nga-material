@@ -32,6 +32,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // 仅打包中英文资源，裁剪未使用的多语言包
+    androidResources {
+        localeFilters += listOf("zh", "zh-rCN", "zh-rTW", "zh-rHK", "en")
+    }
+
     signingConfigs {
         if (releaseStorePath != null) {
             create("release") {
@@ -45,8 +50,38 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // 仅 release 保留主流 64 位架构，大幅缩减安装包体积且保持默认 app-release.apk 输出路径不变
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.findByName("release")
                 ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    packaging {
+        // 压缩存储 DEX 与原生库，进一步缩减 APK 体积
+        dex {
+            useLegacyPackaging = true
+        }
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json"
+            )
         }
     }
 }

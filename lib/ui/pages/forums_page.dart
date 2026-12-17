@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/page_transitions.dart';
+import '../../core/ui_motion.dart';
 import '../../data/models/forum.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/add_forum_sheet.dart';
@@ -132,8 +133,13 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => AddForumSheet(
-        onOpenForum: (forum) => _openForum(context, forum),
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
+      builder: (_) => DeferredFrameMount(
+        frames: 1,
+        placeholder: const SizedBox(height: 320),
+        child: AddForumSheet(
+          onOpenForum: (forum) => _openForum(context, forum),
+        ),
       ),
     );
   }
@@ -563,7 +569,11 @@ class _ForumGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final card = Material(
+    final card = RepaintBoundary(
+      child: PressScale(
+        style: AppPress.card,
+        enabled: !editing,
+        child: Material(
       color: scheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
@@ -607,6 +617,8 @@ class _ForumGridCard extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+      ),
         ),
       ),
     );

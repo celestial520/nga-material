@@ -11,6 +11,7 @@ import '../../core/nga_domains.dart';
 import '../../core/page_transitions.dart';
 import '../../core/scroll_behavior.dart';
 import '../../core/scroll_visibility_controller.dart';
+import '../../core/ui_motion.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
@@ -835,6 +836,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final choice = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1753,7 +1755,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   ),
                 ),
               ),
-              child: appBarWidget,
+              child: RepaintBoundary(child: appBarWidget),
             ),
           ),
           if (_data != null)
@@ -1777,7 +1779,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                     ),
                   ),
                 ),
-                child: SafeArea(
+                child: RepaintBoundary(
+                  child: SafeArea(
                   top: false,
                   child: Center(
                     child: Material(
@@ -1898,6 +1901,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   ),
                 ),
               ),
+              ),
             ),
           ),
           if (_data != null)
@@ -1920,9 +1924,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                     ),
                   ),
                 ),
-                child: SafeArea(
+                child: RepaintBoundary(
+                  child: SafeArea(
                   top: false,
-                  child: FloatingActionButton(
+                  child: PressScale(
+                    style: AppPress.action,
+                    child: FloatingActionButton(
                     heroTag: 'reply-fab-${widget.tid}',
                     tooltip: lastJump != null
                         ? '返回跳转前（${lastJump.label}）'
@@ -1935,6 +1942,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         : () => _openReplyComposer(),
                     child: Icon(lastJump != null ? Icons.undo : Icons.add),
                   ),
+                  ),
+                ),
                 ),
               ),
             ),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
+import '../../core/ui_motion.dart';
 import '../../data/models/topic.dart';
 
 /// 长按帖子弹出的操作项。
@@ -20,6 +21,7 @@ Future<TopicAction?> showTopicActionSheet(
   return showModalBottomSheet<TopicAction>(
     context: context,
     showDragHandle: true,
+    sheetAnimationStyle: AppMotion.sheetAnimationStyle,
     backgroundColor: Theme.of(context).colorScheme.surface,
     builder: (_) => _TopicActionSheet(
       topic: topic,
@@ -198,7 +200,9 @@ class _ActionButton extends StatelessWidget {
     final iconColor = destructive ? scheme.error : scheme.primary;
     final labelColor = destructive ? scheme.error : scheme.onSurfaceVariant;
 
-    return InkWell(
+    return PressScale(
+      style: AppPress.pill,
+      child: InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: Padding(
@@ -223,6 +227,7 @@ class _ActionButton extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

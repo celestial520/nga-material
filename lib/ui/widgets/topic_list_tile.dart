@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../core/page_transitions.dart';
+import '../../core/ui_motion.dart';
 import '../../data/models/topic.dart';
 import '../../providers/app_providers.dart';
 
@@ -60,7 +61,9 @@ class TopicListTile extends ConsumerWidget {
     final baseMetaSize = textTheme.bodySmall?.fontSize ?? 12.0;
 
     return RepaintBoundary(
-      child: Card(
+      child: PressScale(
+        style: AppPress.row,
+        child: Card(
         color: isSelected
             ? scheme.secondaryContainer.withValues(alpha: 0.55)
             : scheme.surfaceContainerLow,
@@ -207,6 +210,7 @@ class TopicListTile extends ConsumerWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }
