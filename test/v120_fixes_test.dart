@@ -8,7 +8,6 @@ import 'package:nga_material/core/thread_read_mode.dart';
 import 'package:nga_material/data/core/app_database.dart';
 import 'package:nga_material/data/models/vote.dart';
 import 'package:nga_material/providers/app_providers.dart';
-import 'package:nga_material/ui/pages/thread_tree_page.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
 import 'package:nga_material/ui/pages/topic_route_helper.dart';
 
@@ -97,15 +96,13 @@ void main() {
   });
 
   group('buildTopicPage 阅读样式路由', () {
-    test('tree 返回 ThreadTreePage，list 返回 TopicDetailPage', () {
-      expect(
-        buildTopicPage(mode: ThreadReadMode.tree, tid: 1),
-        isA<ThreadTreePage>(),
-      );
-      expect(
-        buildTopicPage(mode: ThreadReadMode.list, tid: 1),
-        isA<TopicDetailPage>(),
-      );
+    test('tree 与 list 均返回 TopicDetailPage 并设置 initialTreeMode', () {
+      final treePage = buildTopicPage(mode: ThreadReadMode.tree, tid: 1);
+      final listPage = buildTopicPage(mode: ThreadReadMode.list, tid: 1);
+      expect(treePage, isA<TopicDetailPage>());
+      expect((treePage as TopicDetailPage).initialTreeMode, isTrue);
+      expect(listPage, isA<TopicDetailPage>());
+      expect((listPage as TopicDetailPage).initialTreeMode, isFalse);
     });
   });
 }

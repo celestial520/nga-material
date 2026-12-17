@@ -15,6 +15,7 @@ import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
 import '../../parser/content_parser.dart';
+import '../../parser/thread_tree_builder.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/favorite_folder_sheet.dart';
@@ -25,11 +26,30 @@ import '../widgets/send_message_dialog.dart';
 import '../widgets/spring_popup_menu.dart';
 import 'forum_detail_page.dart';
 import 'share_card_page.dart';
-import 'thread_tree_page.dart';
 import 'topic_images_page.dart';
 import 'user_profile_page.dart';
 
 typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
+
+enum _InlineTreeKind { main, root, child, more }
+
+class _InlineTreeEntry {
+  const _InlineTreeEntry({
+    required this.kind,
+    this.reply,
+    this.parentPid,
+    this.parentAuthor,
+    this.hiddenCount = 0,
+    this.rootKey,
+  });
+
+  final _InlineTreeKind kind;
+  final Reply? reply;
+  final int? parentPid;
+  final int? parentAuthor;
+  final int hiddenCount;
+  final int? rootKey;
+}
 
 class TopicDetailPage extends ConsumerStatefulWidget {
   const TopicDetailPage({
@@ -43,6 +63,7 @@ class TopicDetailPage extends ConsumerStatefulWidget {
     this.offlinePages,
     this.initialPid,
     this.initialPage,
+    this.initialTreeMode = false,
   });
 
   final int tid;
@@ -61,6 +82,9 @@ class TopicDetailPage extends ConsumerStatefulWidget {
   /// 离线阅读：直接使用本地已保存的整帖楼层，不再请求网络。
   final List<TopicDetailData>? offlinePages;
 
+  /// 是否默认以递进树（楼中楼）模式展示。
+  final bool initialTreeMode;
+
   @override
   ConsumerState<TopicDetailPage> createState() => _TopicDetailPageState();
 }
@@ -71,6 +95,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int _loadedEndPage = 1;
   int _maxPage = 1;
   int? _onlyAuthorId;
+  late bool _treeMode;
+  final Set<int> _expandedTreeRoots = <int>{};
   bool _loading = true;
   bool _loadingMore = false;
   Object? _error;
@@ -102,6 +128,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   void initState() {
     super.initState();
     _onlyAuthorId = widget.authorId;
+    _treeMode = widget.initialTreeMode;
     _scrollCtrl.addListener(_onScroll);
     final offline = widget.offlinePages;
     if (offline != null && offline.isNotEmpty) {
@@ -1067,358 +1094,72 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
   }
 
-  void _handleMenuAction(String action) {
-    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
-    switch (action) {
-      case 'only_op':
-        _toggleOnlyAuthor(opId);
-      case 'tree':
-        Navigator.of(context).push(
-          SpringOptionPageRoute<void>(
-            builder: (_) => ThreadTreePage(
-              tid: widget.tid,
-              fid: widget.fid,
-              subject: widget.subject,
-              authorId: _onlyAuthorId,
-              offlinePages: widget.offlinePages,
-            ),
-          ),
-        );
-      case 'all_images':
-        _openAllImages();
-      case 'save_offline':
-        _saveOffline();
-      case 'fav':
-        _toggleFavourite();
-      case 'card':
-        final replies = _filteredReplies();
-        if (replies.isNotEmpty) _openShareCard(replies.first);
-      case 'top':
-        _jumpToTopOfThread();
-      case 'jump_page':
-        _showPagePicker();
-      case 'browser':
-        final url =
-            '${ref.read(settingsProvider).baseUrlPreset.url}read.php?tid=${widget.tid}&page=$_currentPage';
-        launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-    }
+  void _toggleTreeMode() {
+    _scrollVis.showAll();
+    setState(() {
+      _treeMode = !_treeMode;
+    });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final blockMatcher = ref.watch(blockMatcherProvider);
-    final isSavedOffline =
-        ref.watch(savedTopicIdsProvider).value?.contains(widget.tid) ?? false;
-    final subject = code_utils.unescapeHtml(
-      _data?.topic.subject ?? widget.subject ?? '帖子详情',
+  List<_InlineTreeEntry> _buildInlineTreeEntries(List<Reply> replies) {
+    final tree = ThreadTreeBuilder.buildThreadTree(
+      replies,
+      widget.tid,
+      onlyAuthorId: _onlyAuthorId,
     );
-    final forumName = _data?.topic.parent?.name;
-    final forumFid = _data?.topic.fid ?? widget.fid;
-
-    final replies = _mergedReplies.where((r) {
-      final user = _mergedUsers['${r.authorId}'];
-      return !blockMatcher.matchesReply(r, username: user?.username);
-    }).toList();
-
-    final quoteCache = _cachedQuoteCache;
-
-    final lastJump = _jumpStack.lastOrNull;
-    final scheme = Theme.of(context).colorScheme;
-    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
-
-    final statusBarHeight = MediaQuery.paddingOf(context).top;
-    final topBarHeight = statusBarHeight + kToolbarHeight;
-    final appBarWidget = AppBar(
-      scrolledUnderElevation: 0,
-        leading: widget.embedded
-            ? (widget.onClose != null
-                  ? IconButton(
-                      tooltip: '关闭详情',
-                      onPressed: widget.onClose,
-                      icon: const Icon(Icons.close),
-                    )
-                  : null)
-            : null,
-        titleSpacing: 0,
-        title: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: _jumpToTopOfThread,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-            child: Text(
-              subject,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-                height: 1.25,
-              ),
-            ),
-          ),
-        ),
-        actions: [
-          SpringPopupMenuButton<String>(
-            tooltip: '帖子选项',
-            onSelected: _handleMenuAction,
-            itemBuilder: (_) => [
-              SpringPopupMenuItem(
-                value: 'only_op',
-                icon: Icons.person_outline,
-                label: _onlyAuthorId == null ? '只看楼主' : '查看全部楼层',
-              ),
-              const SpringPopupMenuItem(
-                value: 'tree',
-                icon: Icons.account_tree_outlined,
-                label: '切换为递进树阅读',
-              ),
-              const SpringPopupMenuItem(
-                value: 'all_images',
-                icon: Icons.photo_library_outlined,
-                label: '查看全部图片',
-              ),
-              if (!_offline)
-                SpringPopupMenuItem(
-                  value: 'save_offline',
-                  icon: isSavedOffline
-                      ? Icons.offline_pin_outlined
-                      : Icons.download_outlined,
-                  label: isSavedOffline ? '更新离线副本' : '保存整帖',
-                ),
-              SpringPopupMenuItem(
-                value: 'fav',
-                icon: _isFavourited ? Icons.bookmark : Icons.bookmark_border,
-                label: _isFavourited ? '取消收藏' : '收藏帖子',
-              ),
-              const SpringPopupMenuItem(
-                value: 'card',
-                icon: Icons.share_outlined,
-                label: '生成主楼卡片',
-              ),
-              const SpringPopupMenuItem(
-                value: 'top',
-                icon: Icons.vertical_align_top,
-                label: '回到第 1 页主楼',
-              ),
-              if (_maxPage > 1)
-                const SpringPopupMenuItem(
-                  value: 'jump_page',
-                  icon: Icons.find_in_page_outlined,
-                  label: '跳转页码',
-                ),
-              const SpringPopupMenuItem(
-                value: 'browser',
-                icon: Icons.open_in_browser,
-                label: '在浏览器打开',
-              ),
-            ],
-          ),
-        ],
+    final entries = <_InlineTreeEntry>[];
+    final main = tree.mainFloor;
+    if (main != null) {
+      entries.add(_InlineTreeEntry(kind: _InlineTreeKind.main, reply: main));
+    }
+    for (var ri = 0; ri < tree.roots.length; ri++) {
+      final root = tree.roots[ri];
+      final rootKey = root.reply.pid ?? root.reply.lou ?? ri;
+      entries.add(
+        _InlineTreeEntry(kind: _InlineTreeKind.root, reply: root.reply),
       );
+      final expanded = _expandedTreeRoots.contains(rootKey);
+      final children = expanded ? root.children : root.visibleChildren;
+      for (final child in children) {
+        entries.add(
+          _InlineTreeEntry(
+            kind: _InlineTreeKind.child,
+            reply: child.reply,
+            parentPid: child.parentPid,
+            parentAuthor: child.parentAuthor,
+          ),
+        );
+      }
+      if (root.collapsedByDefault && !expanded) {
+        entries.add(
+          _InlineTreeEntry(
+            kind: _InlineTreeKind.more,
+            reply: root.reply,
+            hiddenCount: root.hiddenCount,
+            rootKey: rootKey,
+          ),
+        );
+      }
+    }
+    return entries;
+  }
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          if (_loading && _data == null)
-            Padding(
-              padding: EdgeInsets.only(top: topBarHeight),
-              child: const Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null && _data == null)
-            Padding(
-              padding: EdgeInsets.only(top: topBarHeight),
-              child: ErrorRetryView(
-                error: _error!,
-                contextLabel: '帖子 tid=${widget.tid} page=$_currentPage',
-                onRetry: () => _loadPage(_currentPage),
-              ),
-            )
-          else
-            NotificationListener<ScrollNotification>(
-              onNotification: _scrollVis.handleNotification,
-              child: RefreshIndicator(
-                edgeOffset: topBarHeight,
-                onRefresh: () => _loadPage(_currentPage),
-                child: ListView.builder(
-                  controller: _scrollCtrl,
-                  physics: kAppBouncingScrollPhysics,
-                  scrollCacheExtent: ScrollCacheExtent.pixels(1200),
-                  padding: EdgeInsets.only(top: topBarHeight, bottom: 100),
-                itemCount: replies.length + 2,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (forumName != null && forumName.isNotEmpty)
-                                ActionChip(
-                                  label: Text(forumName),
-                                  visualDensity: VisualDensity.compact,
-                                  side: BorderSide.none,
-                                  backgroundColor: scheme.surfaceContainerHigh,
-                                  onPressed: forumFid != null
-                                      ? () {
-                                          Navigator.of(context).push(
-                                            SpringOptionPageRoute<void>(
-                                              builder: (_) => ForumDetailPage(
-                                                fid: forumFid,
-                                                title: forumName,
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      : null,
-                                ),
-                              if (_offline)
-                                Chip(
-                                  avatar: const Icon(
-                                    Icons.offline_pin_outlined,
-                                    size: 16,
-                                  ),
-                                  label: const Text('离线副本'),
-                                  visualDensity: VisualDensity.compact,
-                                  side: BorderSide.none,
-                                  backgroundColor: scheme.secondaryContainer,
-                                ),
-                              if (_onlyAuthorId != null)
-                                InputChip(
-                                  label: const Text('只看此人中'),
-                                  visualDensity: VisualDensity.compact,
-                                  onDeleted: () =>
-                                      _toggleOnlyAuthor(_onlyAuthorId),
-                                ),
-                            ],
-                          ),
-                          if (_anyPartialTruncated)
-                            Container(
-                              margin: const EdgeInsets.only(top: 6),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: scheme.tertiaryContainer,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.warning_amber_rounded,
-                                    size: 18,
-                                    color: scheme.onTertiaryContainer,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'NGA 服务端仅返回部分数据（可能受账号威望/风控截断），已自动恢复已收到楼层。',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall
-                                          ?.copyWith(
-                                            color: scheme.onTertiaryContainer,
-                                          ),
-                                    ),
-                                  ),
-                                  TextButton(
-                                    onPressed: () =>
-                                        _handleMenuAction('browser'),
-                                    child: const Text('浏览器打开'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  }
+  Widget _buildFullReplyCard(
+    Reply reply,
+    Map<int, String> quoteCache,
+  ) {
+    final user = _mergedUsers['${reply.authorId}'];
+    final group = user?.groupId != null
+        ? _mergedGroups['${user!.groupId}']?.name
+        : null;
+    final isHot = reply.pid != null && _mergedHotReplies.contains(reply.pid);
+    final isHighlighted = reply.pid != null && reply.pid == _highlightedPid;
+    final displayName = getShowName(
+      user?.username ?? '${reply.authorId ?? ''}',
+    );
+    final uidStr = reply.authorId != null ? '${reply.authorId}' : '';
 
-                  if (index == replies.length + 1) {
-                    if (_loadingMore) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 20),
-                        child: Center(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              SizedBox(width: 10),
-                              Text('正在加载下一页...'),
-                            ],
-                          ),
-                        ),
-                      );
-                    }
-                    if (_loadMoreError != null) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 16,
-                        ),
-                        child: Center(
-                          child: OutlinedButton.icon(
-                            onPressed: _loadNextPage,
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: Text('第 ${_loadedEndPage + 1} 页加载失败，点击重试'),
-                          ),
-                        ),
-                      );
-                    }
-                    if (_loadedEndPage < _maxPage) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Center(
-                          child: TextButton(
-                            onPressed: _loadNextPage,
-                            child: Text(
-                              '继续加载第 ${_loadedEndPage + 1} / $_maxPage 页',
-                            ),
-                          ),
-                        ),
-                      );
-                    }
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Center(
-                        child: Text(
-                          '— 已加载全部 $_maxPage 页 —',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-
-                  final reply = replies[index - 1];
-                  final user = _mergedUsers['${reply.authorId}'];
-                  final group = user?.groupId != null
-                      ? _mergedGroups['${user!.groupId}']?.name
-                      : null;
-                  final isHot =
-                      reply.pid != null && _mergedHotReplies.contains(reply.pid);
-                  final isHighlighted =
-                      reply.pid != null && reply.pid == _highlightedPid;
-                  final displayName = getShowName(
-                    user?.username ?? '${reply.authorId ?? ''}',
-                  );
-                  final uidStr =
-                      reply.authorId != null ? '${reply.authorId}' : '';
-
-                  return RepaintBoundary(
-                    child: KeyedSubtree(
+    return KeyedSubtree(
                       key: reply.pid != null ? _keyForPid(reply.pid!) : null,
                       child: ReplyCard(
                         reply: reply,
@@ -1530,7 +1271,449 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                               }
                             : null,
                       ),
-                    ),
+    );
+  }
+
+  void _handleMenuAction(String action) {
+    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
+    switch (action) {
+      case 'only_op':
+        _toggleOnlyAuthor(opId);
+      case 'tree':
+        _toggleTreeMode();
+      case 'all_images':
+        _openAllImages();
+      case 'save_offline':
+        _saveOffline();
+      case 'fav':
+        _toggleFavourite();
+      case 'card':
+        final replies = _filteredReplies();
+        if (replies.isNotEmpty) _openShareCard(replies.first);
+      case 'top':
+        _jumpToTopOfThread();
+      case 'jump_page':
+        _showPagePicker();
+      case 'browser':
+        final url =
+            '${ref.read(settingsProvider).baseUrlPreset.url}read.php?tid=${widget.tid}&page=$_currentPage';
+        launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blockMatcher = ref.watch(blockMatcherProvider);
+    final isSavedOffline =
+        ref.watch(savedTopicIdsProvider).value?.contains(widget.tid) ?? false;
+    final subject = code_utils.unescapeHtml(
+      _data?.topic.subject ?? widget.subject ?? '帖子详情',
+    );
+    final forumName = _data?.topic.parent?.name;
+    final forumFid = _data?.topic.fid ?? widget.fid;
+
+    final replies = _mergedReplies.where((r) {
+      final user = _mergedUsers['${r.authorId}'];
+      return !blockMatcher.matchesReply(r, username: user?.username);
+    }).toList();
+
+    final quoteCache = _cachedQuoteCache;
+    final treeEntries = _treeMode
+        ? _buildInlineTreeEntries(replies)
+        : const <_InlineTreeEntry>[];
+    final bodyItemCount = _treeMode ? treeEntries.length : replies.length;
+
+    final lastJump = _jumpStack.lastOrNull;
+    final scheme = Theme.of(context).colorScheme;
+    final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
+
+    final statusBarHeight = MediaQuery.paddingOf(context).top;
+    final topBarHeight = statusBarHeight + kToolbarHeight;
+    final appBarWidget = AppBar(
+      scrolledUnderElevation: 0,
+        leading: widget.embedded
+            ? (widget.onClose != null
+                  ? IconButton(
+                      tooltip: '关闭详情',
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close),
+                    )
+                  : null)
+            : null,
+        titleSpacing: 0,
+        title: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _jumpToTopOfThread,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+            child: Text(
+              subject,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 16,
+                height: 1.25,
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          IconButton(
+            tooltip: _treeMode ? '切换为常规列表阅读' : '切换为递进树阅读',
+            onPressed: _toggleTreeMode,
+            icon: Icon(
+              _treeMode
+                  ? Icons.list_alt_outlined
+                  : Icons.account_tree_outlined,
+            ),
+          ),
+          SpringPopupMenuButton<String>(
+            tooltip: '帖子选项',
+            onSelected: _handleMenuAction,
+            itemBuilder: (_) => [
+              SpringPopupMenuItem(
+                value: 'only_op',
+                icon: Icons.person_outline,
+                label: _onlyAuthorId == null ? '只看楼主' : '查看全部楼层',
+              ),
+              SpringPopupMenuItem(
+                value: 'tree',
+                icon: _treeMode
+                    ? Icons.list_alt_outlined
+                    : Icons.account_tree_outlined,
+                label: _treeMode ? '切换为常规列表阅读' : '切换为递进树阅读',
+              ),
+              const SpringPopupMenuItem(
+                value: 'all_images',
+                icon: Icons.photo_library_outlined,
+                label: '查看全部图片',
+              ),
+              if (!_offline)
+                SpringPopupMenuItem(
+                  value: 'save_offline',
+                  icon: isSavedOffline
+                      ? Icons.offline_pin_outlined
+                      : Icons.download_outlined,
+                  label: isSavedOffline ? '更新离线副本' : '保存整帖',
+                ),
+              SpringPopupMenuItem(
+                value: 'fav',
+                icon: _isFavourited ? Icons.bookmark : Icons.bookmark_border,
+                label: _isFavourited ? '取消收藏' : '收藏帖子',
+              ),
+              const SpringPopupMenuItem(
+                value: 'card',
+                icon: Icons.share_outlined,
+                label: '生成主楼卡片',
+              ),
+              const SpringPopupMenuItem(
+                value: 'top',
+                icon: Icons.vertical_align_top,
+                label: '回到第 1 页主楼',
+              ),
+              if (_maxPage > 1)
+                const SpringPopupMenuItem(
+                  value: 'jump_page',
+                  icon: Icons.find_in_page_outlined,
+                  label: '跳转页码',
+                ),
+              const SpringPopupMenuItem(
+                value: 'browser',
+                icon: Icons.open_in_browser,
+                label: '在浏览器打开',
+              ),
+            ],
+          ),
+        ],
+      );
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          if (_loading && _data == null)
+            Padding(
+              padding: EdgeInsets.only(top: topBarHeight),
+              child: const Center(child: CircularProgressIndicator()),
+            )
+          else if (_error != null && _data == null)
+            Padding(
+              padding: EdgeInsets.only(top: topBarHeight),
+              child: ErrorRetryView(
+                error: _error!,
+                contextLabel: '帖子 tid=${widget.tid} page=$_currentPage',
+                onRetry: () => _loadPage(_currentPage),
+              ),
+            )
+          else
+            NotificationListener<ScrollNotification>(
+              onNotification: _scrollVis.handleNotification,
+              child: RefreshIndicator(
+                edgeOffset: topBarHeight,
+                onRefresh: () => _loadPage(_currentPage),
+                child: ListView.builder(
+                  controller: _scrollCtrl,
+                  physics: kAppBouncingScrollPhysics,
+                  scrollCacheExtent: ScrollCacheExtent.pixels(1200),
+                  padding: EdgeInsets.only(top: topBarHeight, bottom: 100),
+                itemCount: bodyItemCount + 2,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (forumName != null && forumName.isNotEmpty)
+                                ActionChip(
+                                  label: Text(forumName),
+                                  visualDensity: VisualDensity.compact,
+                                  side: BorderSide.none,
+                                  backgroundColor: scheme.surfaceContainerHigh,
+                                  onPressed: forumFid != null
+                                      ? () {
+                                          Navigator.of(context).push(
+                                            SpringOptionPageRoute<void>(
+                                              builder: (_) => ForumDetailPage(
+                                                fid: forumFid,
+                                                title: forumName,
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      : null,
+                                ),
+                              if (_offline)
+                                Chip(
+                                  avatar: const Icon(
+                                    Icons.offline_pin_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('离线副本'),
+                                  visualDensity: VisualDensity.compact,
+                                  side: BorderSide.none,
+                                  backgroundColor: scheme.secondaryContainer,
+                                ),
+                              if (_onlyAuthorId != null)
+                                InputChip(
+                                  label: const Text('只看此人中'),
+                                  visualDensity: VisualDensity.compact,
+                                  onDeleted: () =>
+                                      _toggleOnlyAuthor(_onlyAuthorId),
+                                ),
+                            ],
+                          ),
+                          if (_anyPartialTruncated)
+                            Container(
+                              margin: const EdgeInsets.only(top: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.tertiaryContainer,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.warning_amber_rounded,
+                                    size: 18,
+                                    color: scheme.onTertiaryContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'NGA 服务端仅返回部分数据（可能受账号威望/风控截断），已自动恢复已收到楼层。',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: scheme.onTertiaryContainer,
+                                          ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        _handleMenuAction('browser'),
+                                    child: const Text('浏览器打开'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  if (index == bodyItemCount + 1) {
+                    if (_loadingMore) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              SizedBox(width: 10),
+                              Text('正在加载下一页...'),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    if (_loadMoreError != null) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 16,
+                        ),
+                        child: Center(
+                          child: OutlinedButton.icon(
+                            onPressed: _loadNextPage,
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: Text('第 ${_loadedEndPage + 1} 页加载失败，点击重试'),
+                          ),
+                        ),
+                      );
+                    }
+                    if (_loadedEndPage < _maxPage) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Center(
+                          child: TextButton(
+                            onPressed: _loadNextPage,
+                            child: Text(
+                              '继续加载第 ${_loadedEndPage + 1} / $_maxPage 页',
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          '— 已加载全部 $_maxPage 页 —',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+
+                  if (_treeMode) {
+                    final entry = treeEntries[index - 1];
+                    switch (entry.kind) {
+                      case _InlineTreeKind.main:
+                      case _InlineTreeKind.root:
+                        return RepaintBoundary(
+                          child: _buildFullReplyCard(entry.reply!, quoteCache),
+                        );
+                      case _InlineTreeKind.more:
+                        final rootKey = entry.rootKey;
+                        return Padding(
+                          padding: const EdgeInsets.fromLTRB(28, 2, 16, 10),
+                          child: OutlinedButton.icon(
+                            onPressed: rootKey != null
+                                ? () => setState(
+                                    () => _expandedTreeRoots.add(rootKey),
+                                  )
+                                : null,
+                            icon: const Icon(Icons.expand_more, size: 18),
+                            label: Text('共 ${entry.hiddenCount} 条回复，点击展开'),
+                          ),
+                        );
+                      case _InlineTreeKind.child:
+                        final childReply = entry.reply!;
+                        final parentPid = entry.parentPid;
+                        final parentUser = entry.parentAuthor != null
+                            ? _mergedUsers['${entry.parentAuthor}']
+                            : null;
+                        final parentName = getShowName(
+                          parentUser?.username ??
+                              (entry.parentAuthor != null
+                                  ? '${entry.parentAuthor}'
+                                  : ''),
+                        );
+                        return RepaintBoundary(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 16),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  left: BorderSide(
+                                    color: scheme.outlineVariant.withValues(
+                                      alpha: 0.8,
+                                    ),
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (parentPid != null)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        12,
+                                        6,
+                                        12,
+                                        0,
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          onTap: () => _handleQuoteTap(
+                                            '$parentPid',
+                                            null,
+                                            sourcePid: childReply.pid,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            child: Text(
+                                              '回复 @${parentName.isEmpty ? parentPid : parentName} ↑',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .labelSmall
+                                                  ?.copyWith(
+                                                    color: scheme.primary,
+                                                  ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  _buildFullReplyCard(childReply, quoteCache),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                    }
+                  }
+
+                  final reply = replies[index - 1];
+                  return RepaintBoundary(
+                    child: _buildFullReplyCard(reply, quoteCache),
                   );
                 },
               ),
@@ -1692,6 +1875,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                     ? Icons.bookmark
                                     : Icons.bookmark_border,
                                 label: _isFavourited ? '取消收藏' : '收藏帖子',
+                              ),
+                              SpringPopupMenuItem(
+                                value: 'tree',
+                                icon: _treeMode
+                                    ? Icons.list_alt_outlined
+                                    : Icons.account_tree_outlined,
+                                label: _treeMode
+                                    ? '切换为常规列表阅读'
+                                    : '切换为递进树阅读',
                               ),
                               const SpringPopupMenuItem(
                                 value: 'top',
