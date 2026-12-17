@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/nga_domains.dart';
 import '../../core/page_transitions.dart';
+import '../../core/scroll_behavior.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/user.dart';
 import '../../providers/app_providers.dart';
@@ -389,6 +390,7 @@ class _ProfileTopicListState extends ConsumerState<_ProfileTopicList>
       onRefresh: () => _load(refresh: true),
       child: ListView.builder(
         controller: _ctrl,
+        physics: kAppBouncingScrollPhysics,
         scrollCacheExtent: ScrollCacheExtent.pixels(800),
         padding: const EdgeInsets.only(top: 4, bottom: 24),
         itemCount: visible.length + (_loadingMore ? 1 : 0),

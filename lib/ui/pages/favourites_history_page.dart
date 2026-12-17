@@ -5,6 +5,7 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/layout.dart';
 import '../../core/name_utils.dart';
 import '../../core/page_transitions.dart';
+import '../../core/scroll_behavior.dart';
 import '../../data/models/favorite_folder.dart';
 import '../../data/models/saved_topic.dart';
 import '../../data/models/topic.dart';
@@ -332,6 +333,7 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
                       onRefresh: () async => setState(_reload),
                       child: ListView.builder(
                         controller: _scrollCtrl,
+                        physics: kAppBouncingScrollPhysics,
                         padding: const EdgeInsets.only(bottom: 84),
                         itemCount: topics.length + (_hasMore ? 1 : 0),
                         itemBuilder: (context, i) {
@@ -541,6 +543,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab>
               child: RefreshIndicator(
                 onRefresh: () async => setState(_reload),
                 child: ListView.builder(
+                  physics: kAppBouncingScrollPhysics,
                   padding: const EdgeInsets.only(bottom: 84),
                   itemCount: list.length,
                   itemBuilder: (context, i) {
@@ -715,6 +718,7 @@ class _OfflineTabState extends ConsumerState<_OfflineTab> {
         return RefreshIndicator(
           onRefresh: () async => setState(_reload),
           child: ListView.builder(
+            physics: kAppBouncingScrollPhysics,
             padding: const EdgeInsets.only(top: 4, bottom: 84),
             itemCount: list.length,
             itemBuilder: (context, i) {

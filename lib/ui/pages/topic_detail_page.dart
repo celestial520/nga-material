@@ -9,6 +9,8 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../core/nga_domains.dart';
 import '../../core/page_transitions.dart';
+import '../../core/scroll_behavior.dart';
+import '../../core/scroll_visibility_controller.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
@@ -79,6 +81,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int _loadGeneration = 0;
 
   final ScrollController _scrollCtrl = ScrollController();
+  final ScrollVisibilityController _scrollVis = ScrollVisibilityController();
   final List<_JumpSnapshot> _jumpStack = [];
   final Map<int, GlobalKey> _replyKeys = {};
   final Map<int, TopicDetailData> _pagesData = {};
@@ -122,6 +125,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   @override
   void dispose() {
+    _scrollVis.dispose();
     _scrollCtrl.removeListener(_onScroll);
     _highlightTimer?.cancel();
     _centerPidThrottle?.cancel();
@@ -1122,9 +1126,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final scheme = Theme.of(context).colorScheme;
     final opId = int.tryParse('${_data?.topic.authorId ?? ''}');
 
-    return Scaffold(
-      appBar: AppBar(
-        scrolledUnderElevation: 0,
+    final statusBarHeight = MediaQuery.paddingOf(context).top;
+    final topBarHeight = statusBarHeight + kToolbarHeight;
+    final appBarWidget = AppBar(
+      scrolledUnderElevation: 0,
         leading: widget.embedded
             ? (widget.onClose != null
                   ? IconButton(
@@ -1209,24 +1214,36 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
             ],
           ),
         ],
-      ),
+      );
+
+    return Scaffold(
       body: Stack(
         children: [
           if (_loading && _data == null)
-            const Center(child: CircularProgressIndicator())
+            Padding(
+              padding: EdgeInsets.only(top: topBarHeight),
+              child: const Center(child: CircularProgressIndicator()),
+            )
           else if (_error != null && _data == null)
-            ErrorRetryView(
-              error: _error!,
-              contextLabel: '帖子 tid=${widget.tid} page=$_currentPage',
-              onRetry: () => _loadPage(_currentPage),
+            Padding(
+              padding: EdgeInsets.only(top: topBarHeight),
+              child: ErrorRetryView(
+                error: _error!,
+                contextLabel: '帖子 tid=${widget.tid} page=$_currentPage',
+                onRetry: () => _loadPage(_currentPage),
+              ),
             )
           else
-            RefreshIndicator(
-              onRefresh: () => _loadPage(_currentPage),
-              child: ListView.builder(
-                controller: _scrollCtrl,
-                scrollCacheExtent: ScrollCacheExtent.pixels(1200),
-                padding: const EdgeInsets.only(bottom: 100),
+            NotificationListener<ScrollNotification>(
+              onNotification: _scrollVis.handleNotification,
+              child: RefreshIndicator(
+                edgeOffset: topBarHeight,
+                onRefresh: () => _loadPage(_currentPage),
+                child: ListView.builder(
+                  controller: _scrollCtrl,
+                  physics: kAppBouncingScrollPhysics,
+                  scrollCacheExtent: ScrollCacheExtent.pixels(1200),
+                  padding: EdgeInsets.only(top: topBarHeight, bottom: 100),
                 itemCount: replies.length + 2,
                 itemBuilder: (context, index) {
                   if (index == 0) {
@@ -1518,15 +1535,69 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 },
               ),
             ),
+          ),
+          // 状态栏底层遮罩：顶部标题栏滑出隐藏时，避免正文内容与系统状态栏图标重叠
+          if (statusBarHeight > 0)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: statusBarHeight,
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: scheme.surface.withValues(alpha: 0.92),
+                ),
+              ),
+            ),
+          // 顶部标题栏：下滑平滑收起，上滑或回顶立即滑出
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _scrollVis.appBarVisible,
+              builder: (context, visible, child) => IgnorePointer(
+                ignoring: !visible,
+                child: AnimatedSlide(
+                  offset: visible ? Offset.zero : const Offset(0, -1),
+                  duration: const Duration(milliseconds: 240),
+                  curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+                  child: AnimatedOpacity(
+                    opacity: visible ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    child: child,
+                  ),
+                ),
+              ),
+              child: appBarWidget,
+            ),
+          ),
           if (_data != null)
             Positioned(
               left: 0,
               right: 84,
               bottom: 14,
-              child: SafeArea(
-                top: false,
-                child: Center(
-                  child: Material(
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _scrollVis.controlsVisible,
+                builder: (context, visible, child) => IgnorePointer(
+                  ignoring: !visible,
+                  child: AnimatedSlide(
+                    offset: visible ? Offset.zero : const Offset(0, 1.8),
+                    duration: const Duration(milliseconds: 240),
+                    curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+                    child: AnimatedOpacity(
+                      opacity: visible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      child: child,
+                    ),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: Material(
                     elevation: 3,
                     color: scheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(28),
@@ -1636,24 +1707,42 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 ),
               ),
             ),
+          ),
           if (_data != null)
             Positioned(
               right: 16,
               bottom: 14,
-              child: SafeArea(
-                top: false,
-                child: FloatingActionButton(
-                  heroTag: 'reply-fab-${widget.tid}',
-                  tooltip: lastJump != null
-                      ? '返回跳转前（${lastJump.label}）'
-                      : '发表回复',
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _scrollVis.controlsVisible,
+                builder: (context, visible, child) => IgnorePointer(
+                  ignoring: !visible,
+                  child: AnimatedSlide(
+                    offset: visible ? Offset.zero : const Offset(0, 1.8),
+                    duration: const Duration(milliseconds: 240),
+                    curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+                    child: AnimatedOpacity(
+                      opacity: visible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      child: child,
+                    ),
                   ),
-                  onPressed: lastJump != null
-                      ? _returnToPreviousLocation
-                      : () => _openReplyComposer(),
-                  child: Icon(lastJump != null ? Icons.undo : Icons.add),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: FloatingActionButton(
+                    heroTag: 'reply-fab-${widget.tid}',
+                    tooltip: lastJump != null
+                        ? '返回跳转前（${lastJump.label}）'
+                        : '发表回复',
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    onPressed: lastJump != null
+                        ? _returnToPreviousLocation
+                        : () => _openReplyComposer(),
+                    child: Icon(lastJump != null ? Icons.undo : Icons.add),
+                  ),
                 ),
               ),
             ),

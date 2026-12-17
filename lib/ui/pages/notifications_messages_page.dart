@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/page_transitions.dart';
+import '../../core/scroll_behavior.dart';
 import '../../data/models/message.dart';
 import '../../data/models/notification.dart';
 import '../../providers/app_providers.dart';
@@ -146,6 +147,7 @@ class _NotificationsTabState extends ConsumerState<_NotificationsTab> {
       return RefreshIndicator(
         onRefresh: _load,
         child: ListView(
+          physics: kAppBouncingScrollPhysics,
           children: const [
             SizedBox(height: 120),
             Center(child: Text('暂无通知')),
@@ -156,6 +158,7 @@ class _NotificationsTabState extends ConsumerState<_NotificationsTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
+        physics: kAppBouncingScrollPhysics,
         padding: const EdgeInsets.only(bottom: 24),
         itemCount: items.length + 1,
         separatorBuilder: (_, _) => const Divider(height: 1),
@@ -403,6 +406,7 @@ class _MessagesTabState extends ConsumerState<_MessagesTab>
         onRefresh: () => _load(1),
         child: ListView.separated(
           controller: _scrollCtrl,
+          physics: kAppBouncingScrollPhysics,
           padding: const EdgeInsets.only(bottom: 80),
           itemCount: _items.length + 1,
           separatorBuilder: (_, _) => const Divider(height: 1),
@@ -601,6 +605,7 @@ class _MessageDetailPageState extends ConsumerState<MessageDetailPage> {
                         onRefresh: () => _load(1),
                         child: ListView.separated(
                           controller: _scrollCtrl,
+                          physics: kAppBouncingScrollPhysics,
                           padding: const EdgeInsets.all(12),
                           itemCount: _entries.length + 1,
                           separatorBuilder: (_, _) =>

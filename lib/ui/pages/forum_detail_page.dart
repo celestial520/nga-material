@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
 import '../../core/page_transitions.dart';
+import '../../core/scroll_behavior.dart';
+import '../../core/scroll_visibility_controller.dart';
 import '../../data/core/topic_parse_worker.dart';
 import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
@@ -45,6 +47,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
   Object? _error;
   SelectedTopic? _selectedTopic;
   final ScrollController _scrollCtrl = ScrollController();
+  final ScrollVisibilityController _scrollVis = ScrollVisibilityController();
 
   /// 被折叠屏蔽、但用户临时点开查看的帖子。
   final Set<int> _expandedBlocked = {};
@@ -66,6 +69,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
 
   @override
   void dispose() {
+    _scrollVis.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -261,11 +265,14 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                       contextLabel: '版块 ${widget.title} (fid=${widget.fid})',
                       onRetry: () => _load(refresh: true),
                     )
-                  : RefreshIndicator(
-                      onRefresh: () => _load(refresh: true),
-                      child: ListView.builder(
-                        controller: _scrollCtrl,
-                        scrollCacheExtent: ScrollCacheExtent.pixels(800),
+                  : NotificationListener<ScrollNotification>(
+                      onNotification: _scrollVis.handleNotification,
+                      child: RefreshIndicator(
+                        onRefresh: () => _load(refresh: true),
+                        child: ListView.builder(
+                          controller: _scrollCtrl,
+                          physics: kAppBouncingScrollPhysics,
+                          scrollCacheExtent: ScrollCacheExtent.pixels(800),
                         padding: const EdgeInsets.only(top: 4, bottom: 84),
                         itemCount: rows.length + (_loadingMore ? 1 : 0),
                         itemBuilder: (context, index) {
@@ -319,20 +326,38 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                         },
                       ),
                     ),
+                  ),
             ),
           ],
         ),
-        floatingActionButton: FloatingActionButton(
-          tooltip: '发布新主题',
-          onPressed: () async {
-            final sent = await Navigator.of(context).push<bool>(
-              SpringOptionPageRoute<bool>(
-                builder: (_) => PublishPage(fid: widget.fid),
+        floatingActionButton: ValueListenableBuilder<bool>(
+          valueListenable: _scrollVis.controlsVisible,
+          builder: (context, visible, child) => IgnorePointer(
+            ignoring: !visible,
+            child: AnimatedSlide(
+              offset: visible ? Offset.zero : const Offset(0, 1.8),
+              duration: const Duration(milliseconds: 240),
+              curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+              child: AnimatedOpacity(
+                opacity: visible ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                child: child,
               ),
-            );
-            if (sent == true) _load(refresh: true);
-          },
-          child: const Icon(Icons.edit_outlined),
+            ),
+          ),
+          child: FloatingActionButton(
+            tooltip: '发布新主题',
+            onPressed: () async {
+              final sent = await Navigator.of(context).push<bool>(
+                SpringOptionPageRoute<bool>(
+                  builder: (_) => PublishPage(fid: widget.fid),
+                ),
+              );
+              if (sent == true) _load(refresh: true);
+            },
+            child: const Icon(Icons.edit_outlined),
+          ),
         ),
       ),
       detailBuilder: (_) => _selectedTopic == null

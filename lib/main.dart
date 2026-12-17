@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:timeago/timeago.dart' as time_ago;
 
+import 'core/scroll_behavior.dart';
 import 'core/theme.dart';
 import 'data/core/app_database.dart';
 import 'providers/app_providers.dart';
@@ -41,6 +42,7 @@ class NgaMaterialApp extends ConsumerWidget {
     return MaterialApp(
       title: 'NGA Material',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AppBouncingScrollBehavior(),
       themeMode: themeMode,
       theme: AppThemeBuilder.buildLight(colorPreset),
       darkTheme: AppThemeBuilder.buildDark(colorPreset),

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/code_utils.dart' as code_utils;
 import '../../core/page_transitions.dart';
+import '../../core/scroll_behavior.dart';
 import '../../core/name_utils.dart';
 import '../../parser/content_parser.dart';
 import '../../parser/thread_tree_builder.dart';
@@ -422,6 +423,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
               onRefresh: () async => _loadAll(),
               child: ListView.builder(
                 controller: _scrollCtrl,
+                physics: kAppBouncingScrollPhysics,
                 scrollCacheExtent: ScrollCacheExtent.pixels(1200),
                 padding: const EdgeInsets.only(bottom: 80),
                 itemCount: _entries.length,
