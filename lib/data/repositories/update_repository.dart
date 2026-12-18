@@ -203,13 +203,15 @@ class UpdateRepository {
     required String versionTag,
     required DownloadMirror mirror,
     required void Function(int received, int total) onProgress,
+    int? expectedSizeBytes,
     CancelToken? cancelToken,
+    Directory? tempDir,
   }) async {
-    final dir = await getTemporaryDirectory();
-    await _cleanupOldUpdateApks(dir);
+    final dir = tempDir ?? await getTemporaryDirectory();
 
     final safeTag = versionTag.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final targetPath = p.join(dir.path, 'nga_material_update_$safeTag.apk');
+    final targetName = 'nga_material_update_$safeTag.apk';
+    final targetPath = p.join(dir.path, targetName);
     final partPath = '$targetPath.part';
 
     final partFile = File(partPath);
@@ -232,8 +234,18 @@ class UpdateRepository {
     );
 
     final completed = File(partPath);
-    if (!await completed.exists() || await completed.length() < 1024) {
+    final actualSize = await completed.exists() ? await completed.length() : 0;
+    if (actualSize < 1024) {
+      if (await completed.exists()) await completed.delete();
       throw const FormatException('下载的安装包不完整');
+    }
+    if (expectedSizeBytes != null &&
+        expectedSizeBytes > 0 &&
+        actualSize != expectedSizeBytes) {
+      await completed.delete();
+      throw FormatException(
+        '下载的安装包大小异常（预期 $expectedSizeBytes 字节，实际 $actualSize 字节）',
+      );
     }
 
     final targetFile = File(targetPath);
@@ -241,14 +253,16 @@ class UpdateRepository {
       await targetFile.delete();
     }
     await completed.rename(targetPath);
+    await _cleanupOldUpdateApks(dir, keepName: targetName);
     return targetPath;
   }
 
-  Future<void> _cleanupOldUpdateApks(Directory dir) async {
+  Future<void> _cleanupOldUpdateApks(Directory dir, {String? keepName}) async {
     try {
       await for (final entity in dir.list()) {
         if (entity is File) {
           final name = p.basename(entity.path);
+          if (name == keepName) continue;
           if (name.startsWith('nga_material_update_') &&
               (name.endsWith('.apk') || name.endsWith('.part'))) {
             await entity.delete();

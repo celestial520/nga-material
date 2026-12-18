@@ -66,8 +66,14 @@ class TopicParseWorker {
 
   static final TopicParseWorker instance = TopicParseWorker._();
 
+  static const Duration _requestTimeout = Duration(seconds: 10);
+
   SendPort? _sendPort;
   Future<SendPort>? _starting;
+  ReceivePort? _receivePort;
+  ReceivePort? _exitPort;
+  ReceivePort? _errorPort;
+  Isolate? _isolate;
   int _nextId = 1;
   final Map<int, Completer<_WorkerResponse>> _pending = {};
 
@@ -86,9 +92,40 @@ class TopicParseWorker {
     return _starting ??= _start();
   }
 
+  void _resetWorker(Object reason, {Completer<SendPort>? ready}) {
+    _sendPort = null;
+    _starting = null;
+    _isolate = null;
+    _receivePort?.close();
+    _receivePort = null;
+    _exitPort?.close();
+    _exitPort = null;
+    _errorPort?.close();
+    _errorPort = null;
+
+    if (ready != null && !ready.isCompleted) {
+      ready.completeError(reason);
+    }
+
+    if (_pending.isNotEmpty) {
+      final pendingCopy = List<Completer<_WorkerResponse>>.from(_pending.values);
+      _pending.clear();
+      for (final completer in pendingCopy) {
+        if (!completer.isCompleted) {
+          completer.completeError(reason);
+        }
+      }
+    }
+  }
+
   Future<SendPort> _start() async {
     final ready = Completer<SendPort>();
     final receivePort = ReceivePort();
+    final exitPort = ReceivePort();
+    final errorPort = ReceivePort();
+    _receivePort = receivePort;
+    _exitPort = exitPort;
+    _errorPort = errorPort;
 
     receivePort.listen((message) {
       if (message is SendPort) {
@@ -98,21 +135,54 @@ class TopicParseWorker {
       }
       if (message is _WorkerResponse) {
         final completer = _pending.remove(message.id);
-        completer?.complete(message);
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(message);
+        }
+      }
+    });
+
+    exitPort.listen((_) {
+      if (identical(_exitPort, exitPort)) {
+        _resetWorker(StateError('TopicParseWorker exited'), ready: ready);
+      }
+    });
+
+    errorPort.listen((err) {
+      if (identical(_errorPort, errorPort)) {
+        _resetWorker(StateError('TopicParseWorker error: $err'), ready: ready);
       }
     });
 
     try {
-      await Isolate.spawn(
+      _isolate = await Isolate.spawn(
         _workerMain,
         receivePort.sendPort,
+        onExit: exitPort.sendPort,
+        onError: errorPort.sendPort,
         debugName: 'NgaTopicParseWorker',
       );
-      return await ready.future;
+      return await ready.future.timeout(_requestTimeout);
     } catch (e) {
-      _starting = null;
-      receivePort.close();
+      _isolate?.kill(priority: Isolate.immediate);
+      _resetWorker(e, ready: ready);
       rethrow;
+    }
+  }
+
+  /// 仅用于测试验证 Worker 意外退出后的自愈重启能力。
+  void debugTerminateForTest() {
+    _isolate?.kill(priority: Isolate.immediate);
+  }
+
+  Future<_WorkerResponse> _dispatch(_WorkerRequest request) async {
+    final sendPort = await _ensureStarted();
+    final completer = Completer<_WorkerResponse>();
+    _pending[request.id] = completer;
+    try {
+      sendPort.send(request);
+      return await completer.future.timeout(_requestTimeout);
+    } finally {
+      _pending.remove(request.id);
     }
   }
 
@@ -126,13 +196,9 @@ class TopicParseWorker {
   }) async {
     final bytes = rawBytes is Uint8List ? rawBytes : Uint8List.fromList(rawBytes);
     try {
-      final sendPort = await _ensureStarted();
-      final id = _nextId++;
-      final completer = Completer<_WorkerResponse>();
-      _pending[id] = completer;
-      sendPort.send(
+      final resp = await _dispatch(
         _WorkerRequest(
-          id: id,
+          id: _nextId++,
           kind: 'appSigned',
           rawBytes: TransferableTypedData.fromList([bytes]),
           tid: tid,
@@ -141,13 +207,12 @@ class TopicParseWorker {
           statusCode: statusCode,
         ),
       );
-      final resp = await completer.future;
       if (resp.error != null) {
         throw resp.error!;
       }
       return resp.appOutcome ?? const AppSignedParseOutcome();
     } catch (_) {
-      // Isolate 不可用时安全回退同步解析
+      // Isolate 不可用或超时时安全回退同步解析
       return parseAppSignedBytesSync(
         bytes,
         tid: tid,
@@ -168,20 +233,15 @@ class TopicParseWorker {
       return NgaHtmlTopicParser.parseTopicHtml(html, tid: tid, page: page);
     }
     try {
-      final sendPort = await _ensureStarted();
-      final id = _nextId++;
-      final completer = Completer<_WorkerResponse>();
-      _pending[id] = completer;
-      sendPort.send(
+      final resp = await _dispatch(
         _WorkerRequest(
-          id: id,
+          id: _nextId++,
           kind: 'desktopHtml',
           html: html,
           tid: tid,
           page: page,
         ),
       );
-      final resp = await completer.future;
       if (resp.error != null) {
         throw resp.error!;
       }

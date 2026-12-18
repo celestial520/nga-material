@@ -8,9 +8,6 @@ import '../core/nga_domains.dart';
 import '../data/repositories/emoticon_repository.dart';
 
 class NgaContentParser {
-  static final _parseCache = <String, String>{};
-  static final _cacheKeys = <String>[];
-  static const _maxCacheSize = 256;
   static const quoteSnippetMaxLength = 250;
 
   static final _quoteBlockRegex = RegExp(
@@ -240,14 +237,6 @@ class NgaContentParser {
   }) {
     if (content == null || content.isEmpty) return '';
 
-    final quoteSuffix = (quoteBodyByPid == null || quoteBodyByPid.isEmpty)
-        ? ''
-        : '__q${quoteBodyByPid.length}_${quoteBodyByPid.keys.fold<int>(0, (a, b) => a ^ b)}';
-    final cacheKey =
-        '${authorId}_${tid}_${pid}_${postDateTimestamp}_$baseUrl$quoteSuffix::$content';
-    final cached = _parseCache[cacheKey];
-    if (cached != null) return cached;
-
     var text = _LesserNukeParser().parse(code_utils.unescapeHtml(content));
     if (quoteBodyByPid != null && quoteBodyByPid.isNotEmpty) {
       text = expandReplyToWithCachedBody(text, quoteBodyByPid);
@@ -273,12 +262,6 @@ class NgaContentParser {
     text = _EmoticonParser().parse(text);
     text = _DictionaryParser().parse(text);
     text = text.replaceAll('\r\n', '\n').replaceAll('\n', '<br/>');
-
-    _cacheKeys.add(cacheKey);
-    _parseCache[cacheKey] = text;
-    if (_cacheKeys.length > _maxCacheSize) {
-      _parseCache.remove(_cacheKeys.removeAt(0));
-    }
     return text;
   }
 

@@ -326,6 +326,7 @@ class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
         rawUrl: apkUrl,
         versionTag: widget.release.tagName,
         mirror: _mirror,
+        expectedSizeBytes: widget.release.apkSize,
         cancelToken: token,
         onProgress: (received, total) {
           if (!mounted) return;

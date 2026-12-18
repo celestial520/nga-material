@@ -4,7 +4,9 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/code_utils.dart' as code_utils;
 import '../../core/constant.dart';
+import '../../core/nga_domains.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/import_cookies_dialog.dart';
 
@@ -38,7 +40,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }
 
   Future<void> _tryCaptureWebCookies(WebUri? url) async {
-    if (_handledLogin || url == null) return;
+    if (_handledLogin || url == null || !isNgaHost(url.host)) return;
     try {
       final cookies = await CookieManager.instance().getCookies(url: url);
       String? uid;
@@ -48,7 +50,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         if (c.name == 'ngaPassportUid') uid = c.value?.toString();
         if (c.name == 'ngaPassportCid') cid = c.value?.toString();
         if (c.name == 'ngaPassportUrlencodedUname') {
-          uname = Uri.decodeComponent(c.value?.toString() ?? '');
+          final rawUname = c.value?.toString() ?? '';
+          if (rawUname.isNotEmpty) {
+            try {
+              uname = code_utils.urlDecodeGbk(rawUname);
+            } catch (_) {
+              uname = rawUname;
+            }
+          }
         }
       }
       if (uid != null && uid.isNotEmpty && cid != null && cid.isNotEmpty) {
@@ -70,6 +79,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   Future<void> _handleConsoleLogin(String message) async {
     if (_handledLogin || !message.startsWith('loginSuccess :')) return;
+    final currentUrl = await _controller?.getUrl();
+    if (currentUrl == null || !isNgaHost(currentUrl.host)) return;
     _handledLogin = true;
     try {
       final raw = message.substring('loginSuccess : '.length);
