@@ -38,6 +38,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+          cache: 'gradle'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -72,7 +73,19 @@ jobs:
           EOF
 
       - name: Build Release APK
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "=== Build Release APK (attempt ${attempt}/3) ==="
+            if flutter build apk --release; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Build failed, retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Verify fixed release signing fingerprint
         shell: bash
