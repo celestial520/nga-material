@@ -85,27 +85,39 @@ class ThreadTreeData {
 class ThreadTreeBuilder {
   ThreadTreeBuilder._();
 
+  static final _reLeadingNoise = RegExp(
+    r'^(?:\s|<br\s*/?>)+',
+    caseSensitive: false,
+  );
   static final _reReplyToPid = RegExp(
     r'^\[b\]\s*Reply to\s*\[pid=(\d+),(\d+),(\d+)\]',
+    caseSensitive: false,
   );
-  static final _rePid = RegExp(r'^\[pid=(\d+),(\d+),(\d+)\]');
-  static final _reTid = RegExp(r'^\[tid=(\d+)\]');
+  static final _reReplyToTid = RegExp(
+    r'^\[b\]\s*Reply to\s*\[tid=(\d+)\]',
+    caseSensitive: false,
+  );
+  static final _rePid = RegExp(
+    r'^\[pid=(\d+),(\d+),(\d+)\]',
+    caseSensitive: false,
+  );
+  static final _reTid = RegExp(r'^\[tid=(\d+)\]', caseSensitive: false);
 
   /// 从正文开头提取第一个有效引用头。
   ///
   /// 兼容：
   /// - `[quote][pid=A,B,C]Reply[/pid]...[/quote]`
   /// - `[b]Reply to [pid=A,B,C]Reply[/pid] Post by ...`（`[/b]` 前粘连正文也可）
-  /// - `[tid=T]Topic[/tid]`、`[pid=0,T,1]`（引用主楼）
+  /// - `[tid=T]Topic[/tid]`、`[b]Reply to [tid=T]Topic[/tid]`、`[pid=0,T,1]`（引用主楼）
   ///
   /// 若 `B != currentTid` 或 `T != currentTid`，标记为跨帖引用。
   static QuoteRef? extractPrimaryQuoteRef(String content, int currentTid) {
-    var s = content.trimLeft();
-    if (s.startsWith('[quote]')) {
-      s = s.substring('[quote]'.length).trimLeft();
+    var s = content.replaceFirst(_reLeadingNoise, '');
+    if (s.length >= 7 && s.substring(0, 7).toLowerCase() == '[quote]') {
+      s = s.substring(7).replaceFirst(_reLeadingNoise, '');
     }
 
-    final tidMatch = _reTid.firstMatch(s);
+    final tidMatch = _reReplyToTid.firstMatch(s) ?? _reTid.firstMatch(s);
     if (tidMatch != null) {
       final t = int.tryParse(tidMatch.group(1) ?? '');
       if (t != null) {
@@ -430,26 +442,36 @@ ThreadedTreeData buildThreadedTree(
 
 final _reLeadingBrOrSpace = RegExp(r'^(?:\s|<br\s*/?>)+', caseSensitive: false);
 final _reQuoteTagToken = RegExp(r'\[/?quote\]', caseSensitive: false);
-final _reLeadingReplyToPid = RegExp(
-  r'^(?:\s|<br\s*/?>)*\[b\]\s*Reply to\s*\[pid=(\d+),\d+,\d+\](?:Reply|Topic)\[/pid\][\s\S]*?\[/b\](?:\s|<br\s*/?>)*',
+final _reLeadingReplyToAny = RegExp(
+  r'^(?:\s|<br\s*/?>)*\[b\]\s*Reply to\s*(?:\[pid=\d+,\d+,\d+\](?:Reply|Topic)\[/pid\]|\[tid=\d+\]Topic\[/tid\])[\s\S]*?\[/b\](?:\s|<br\s*/?>)*',
   caseSensitive: false,
 );
-final _reLeadingUnclosedPostBy = RegExp(
-  r'^(?:\s|<br\s*/?>)*\[pid=(\d+),\d+,\d+\](?:Reply|Topic)\[/pid\]\s*\[b\]Post by[\s\S]*?\[/b\](?:\s|<br\s*/?>)*',
-  caseSensitive: false,
-);
-final _rePidInsideQuote = RegExp(
-  r'^(?:\s|<br\s*/?>)*(?:\[b\]\s*Reply to\s*)?\[pid=(\d+),',
+final _reLeadingUnclosedPostByAny = RegExp(
+  r'^(?:\s|<br\s*/?>)*(?:\[pid=\d+,\d+,\d+\](?:Reply|Topic)\[/pid\]|\[tid=\d+\]Topic\[/tid\])\s*\[b\]Post by[\s\S]*?\[/b\](?:\s|<br\s*/?>)*',
   caseSensitive: false,
 );
 
-/// 在脉络视图中，若子楼层开头直接引用了父楼层 [parentPid]，移除该冗余引用块只保留正文。
-/// 若剥离后正文为空，则保留原文避免空白楼层。
-String stripLeadingParentQuote(String content, int? parentPid) {
-  if (parentPid == null || content.isEmpty) return content;
+/// 在脉络视图中剥离楼层开头的冗余引用块：
+/// - 若提供了 [parentPid]，剥离指向直接父楼层 [parentPid] 的引用；
+/// - 若 [stripMainFloor] 为 true，同时剥离指向当前帖主楼（#0）的引用；
+/// - 指向已删除/缺失/跨帖楼层的引用会保留；若剥离后正文为空亦保留原文。
+String stripLeadingParentQuote(
+  String content,
+  int? parentPid, {
+  bool stripMainFloor = false,
+  int currentTid = 0,
+}) {
+  if (content.isEmpty) return content;
+  if (parentPid == null && !stripMainFloor) return content;
+
+  final ref = ThreadTreeBuilder.extractPrimaryQuoteRef(content, currentTid);
+  if (ref == null || (currentTid > 0 && ref.crossTopic)) return content;
+  final matchesParent = parentPid != null && ref.targetPid == parentPid;
+  final matchesMain = stripMainFloor && ref.isMainFloor;
+  if (!matchesParent && !matchesMain) return content;
 
   String? stripped;
-  final trimmed = content.trimLeft();
+  final trimmed = content.replaceFirst(_reLeadingBrOrSpace, '');
 
   // 1) [quote]...[/quote]（支持嵌套 quote 计数匹配）
   if (trimmed.length >= 7 &&
@@ -469,29 +491,24 @@ String stripLeadingParentQuote(String content, int? parentPid) {
       }
     }
     if (endIdx > 7) {
-      final inner = trimmed.substring(7, endIdx - 8);
-      final pidMatch = _rePidInsideQuote.firstMatch(inner);
-      final quotedPid = int.tryParse(pidMatch?.group(1) ?? '');
-      if (quotedPid == parentPid) {
-        stripped = trimmed
-            .substring(endIdx)
-            .replaceFirst(_reLeadingBrOrSpace, '');
-      }
+      stripped = trimmed
+          .substring(endIdx)
+          .replaceFirst(_reLeadingBrOrSpace, '');
     }
   }
 
-  // 2) [b]Reply to [pid=...]...[/b]
+  // 2) [b]Reply to [pid=... / tid=...]...[/b]
   if (stripped == null) {
-    final m = _reLeadingReplyToPid.firstMatch(content);
-    if (m != null && int.tryParse(m.group(1) ?? '') == parentPid) {
+    final m = _reLeadingReplyToAny.firstMatch(content);
+    if (m != null) {
       stripped = content.substring(m.end).replaceFirst(_reLeadingBrOrSpace, '');
     }
   }
 
-  // 3) [pid=...]Reply[/pid] [b]Post by ...[/b]
+  // 3) [pid=... / tid=...] [b]Post by ...[/b]
   if (stripped == null) {
-    final m = _reLeadingUnclosedPostBy.firstMatch(content);
-    if (m != null && int.tryParse(m.group(1) ?? '') == parentPid) {
+    final m = _reLeadingUnclosedPostByAny.firstMatch(content);
+    if (m != null) {
       stripped = content.substring(m.end).replaceFirst(_reLeadingBrOrSpace, '');
     }
   }

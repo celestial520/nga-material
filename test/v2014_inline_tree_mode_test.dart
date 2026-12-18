@@ -87,14 +87,12 @@ void main() {
       // 默认常规列表模式：顶部有切换为递进树的按钮
       expect(find.byTooltip('切换为递进树阅读'), findsOneWidget);
       expect(find.byType(ReplyCard), findsNWidgets(3));
-      expect(find.byType(ThreadedTreeBanner), findsNothing);
 
       // 点击顶部按钮一键切换为脉络视图（不跳转新页面）
       await tester.tap(find.byTooltip('切换为递进树阅读'));
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('切换为常规列表阅读'), findsOneWidget);
-      expect(find.byType(ThreadedTreeBanner), findsOneWidget);
       expect(find.byType(ThreadedTreeTile), findsNWidgets(2));
       // 全部 3 个楼层均复用完整的 ReplyCard（支持回帖、点赞等全部功能）
       expect(find.byType(ReplyCard), findsNWidgets(3));
@@ -107,7 +105,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('切换为递进树阅读'), findsOneWidget);
-      expect(find.byType(ThreadedTreeBanner), findsNothing);
     },
   );
 }

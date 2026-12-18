@@ -34,7 +34,7 @@ import 'user_profile_page.dart';
 
 typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
 
-enum _InlineTreeKind { banner, main, node }
+enum _InlineTreeKind { main, node }
 
 class _InlineTreeEntry {
   const _InlineTreeEntry({
@@ -93,8 +93,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int _maxPage = 1;
   int? _onlyAuthorId;
   late bool _treeMode;
+  static const int _treeAutoLoadMaxPages = 20;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _treeAutoLoading = false;
   Object? _error;
   Object? _loadMoreError;
   TopicDetailData? _data;
@@ -312,6 +314,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     if (initial) {
       _loading = true;
       _loadingMore = false;
+      _treeAutoLoading = false;
       _error = null;
       _loadMoreError = null;
       _currentPage = page;
@@ -319,6 +322,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       setState(() {
         _loading = true;
         _loadingMore = false;
+        _treeAutoLoading = false;
         _error = null;
         _loadMoreError = null;
         _currentPage = page;
@@ -373,6 +377,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
             ref.invalidate(historyTopicIdsProvider);
           }
         });
+      }
+      if (_treeMode && _maxPage > 1) {
+        unawaited(_autoLoadTreePages(gen));
       }
     } catch (e) {
       if (!mounted || gen != _loadGeneration) return;
@@ -1236,6 +1243,60 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
   }
 
+  Future<void> _autoLoadTreePages(int gen) async {
+    if (_offline || !_treeMode || _treeAutoLoading) return;
+    final targetEnd = math.min(_maxPage, _treeAutoLoadMaxPages);
+    final pending = <int>[
+      for (var p = 1; p <= targetEnd; p++)
+        if (!_pagesData.containsKey(p)) p,
+    ];
+    if (pending.isEmpty) return;
+
+    if (mounted) {
+      setState(() => _treeAutoLoading = true);
+    }
+    final repo = ref.read(topicRepositoryProvider);
+    try {
+      for (var i = 0; i < pending.length; i += 3) {
+        if (!mounted || !_treeMode || gen != _loadGeneration) return;
+        final batch = pending.sublist(i, math.min(i + 3, pending.length));
+        final results = await Future.wait(
+          batch.map((p) async {
+            try {
+              final d = await repo.getTopicDetail(
+                widget.tid,
+                p,
+                authorId: _onlyAuthorId,
+              );
+              return (page: p, data: d);
+            } catch (_) {
+              return (page: p, data: null);
+            }
+          }),
+        );
+        if (!mounted || !_treeMode || gen != _loadGeneration) return;
+        var changed = false;
+        for (final item in results) {
+          final d = item.data;
+          if (d == null) continue;
+          _pagesData[item.page] = d;
+          if (item.page < _loadedStartPage) _loadedStartPage = item.page;
+          if (item.page > _loadedEndPage) _loadedEndPage = item.page;
+          if (d.maxPage > _maxPage) _maxPage = d.maxPage;
+          changed = true;
+        }
+        if (changed) {
+          _rebuildMergedCaches();
+          setState(() {});
+        }
+      }
+    } finally {
+      if (mounted && gen == _loadGeneration) {
+        setState(() => _treeAutoLoading = false);
+      }
+    }
+  }
+
   void _toggleTreeMode() {
     _scrollVis.showAll();
     final next = !_treeMode;
@@ -1245,6 +1306,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     ref
         .read(settingsProvider.notifier)
         .setThreadReadMode(next ? ThreadReadMode.tree : ThreadReadMode.list);
+    if (next && !_offline && _data != null && _maxPage > 1) {
+      unawaited(_autoLoadTreePages(_loadGeneration));
+    }
   }
 
   List<_InlineTreeEntry> _buildInlineTreeEntries(List<Reply> replies) {
@@ -1253,9 +1317,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       widget.tid,
       onlyAuthorId: _onlyAuthorId,
     );
-    final entries = <_InlineTreeEntry>[
-      const _InlineTreeEntry(kind: _InlineTreeKind.banner),
-    ];
+    final entries = <_InlineTreeEntry>[];
     final main = tree.mainFloor;
     if (main != null) {
       entries.add(_InlineTreeEntry(kind: _InlineTreeKind.main, reply: main));
@@ -1749,8 +1811,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   if (_treeMode) {
                     final entry = treeEntries[index - 1];
                     switch (entry.kind) {
-                      case _InlineTreeKind.banner:
-                        return ThreadedTreeBanner(onExit: _toggleTreeMode);
                       case _InlineTreeKind.main:
                         return RepaintBoundary(
                           child: _buildFullReplyCard(entry.reply!, quoteCache),
@@ -1758,12 +1818,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                       case _InlineTreeKind.node:
                         final node = entry.treeNode!;
                         final isChild = node.depth > 0;
-                        final trimmedContent = isChild
-                            ? stripLeadingParentQuote(
-                                node.reply.content,
-                                node.parentPid,
-                              )
-                            : null;
+                        final trimmedContent = stripLeadingParentQuote(
+                          node.reply.content,
+                          node.parentPid,
+                          stripMainFloor: true,
+                          currentTid: widget.tid,
+                        );
                         return RepaintBoundary(
                           child: ThreadedTreeTile(
                             node: node,

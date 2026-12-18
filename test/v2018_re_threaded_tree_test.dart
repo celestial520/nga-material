@@ -111,6 +111,36 @@ void main() {
     // 5. 剥离后为空时保留原文
     const onlyQuote = '[quote][pid=10,200,1]Reply[/pid]原文[/quote]';
     expect(stripLeadingParentQuote(onlyQuote, 10), onlyQuote);
+    // 6. 顶层回复主楼（#0）时，stripMainFloor=true 自动剥离主楼引用
+    expect(
+      stripLeadingParentQuote(
+        '[quote][tid=200]Topic[/tid] [b]Post by 楼主[/b]主楼原文[/quote]<br/>回复主楼的新内容',
+        null,
+        stripMainFloor: true,
+        currentTid: 200,
+      ),
+      '回复主楼的新内容',
+    );
+    expect(
+      stripLeadingParentQuote(
+        '[quote][pid=0,200,1]Topic[/pid] [b]Post by 楼主[/b]主楼原文[/quote]回复主楼2',
+        null,
+        stripMainFloor: true,
+        currentTid: 200,
+      ),
+      '回复主楼2',
+    );
+    // 7. 引用已删除/找不到楼层（非主楼、无 parentPid）时保留引用
+    const deletedQuote = '[quote][pid=888,200,1]Reply[/pid]已删楼层[/quote]评论';
+    expect(
+      stripLeadingParentQuote(
+        deletedQuote,
+        null,
+        stripMainFloor: true,
+        currentTid: 200,
+      ),
+      deletedQuote,
+    );
   });
 
   testWidgets(
@@ -184,9 +214,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(settingsProvider).threadReadMode, ThreadReadMode.tree);
-      expect(find.byType(ThreadedTreeBanner), findsOneWidget);
-      expect(find.text('脉络视图'), findsOneWidget);
-      expect(find.text('退出'), findsOneWidget);
+      // 顶部不再显示多余的「脉络视图 / 退出」横条
+      expect(find.byType(ThreadedTreeBanner), findsNothing);
+      expect(find.text('脉络视图'), findsNothing);
       expect(
         find.textContaining('子回复新内容', findRichText: true),
         findsOneWidget,
@@ -197,12 +227,11 @@ void main() {
         findsOneWidget,
       );
 
-      // 点顶部「退出」胶囊退出脉络视图，同步持久化回 list
-      await tester.tap(find.text('退出'));
+      // 再次点击右上角按钮退出脉络视图，同步持久化回 list
+      await tester.tap(find.byTooltip('切换为常规列表阅读'));
       await tester.pumpAndSettle();
 
       expect(container.read(settingsProvider).threadReadMode, ThreadReadMode.list);
-      expect(find.byType(ThreadedTreeBanner), findsNothing);
     },
   );
 
