@@ -754,13 +754,27 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
   }
 
-  ShareCardEntry _cardEntry(Reply reply, Map<int, String> quoteCache) {
-    final user = _mergedUsers['${reply.authorId}'];
+  static const int _shareChoiceSingle = 1;
+  static const int _shareChoicePrefix = 2;
+  static const int _shareChoiceMainWithHot = 3;
+  static const int _maxShareCardHotReplies = 5;
+
+  ShareCardEntry _cardEntry(
+    Reply reply,
+    Map<int, String> quoteCache, {
+    Map<String, User>? extraUsers,
+    bool? isHotOverride,
+  }) {
+    final authorKey = '${reply.authorId}';
+    final user = _mergedUsers[authorKey] ?? extraUsers?[authorKey];
     final name = getShowName(user?.username ?? '${reply.authorId ?? ''}');
     final ts = reply.postDateTimestamp;
     final timeText = ts != null && ts > 0
         ? code_utils.formatPostDate(ts * 1000)
         : (reply.postDate ?? '');
+    final isHot =
+        isHotOverride ??
+        (reply.pid != null && _mergedHotReplies.contains(reply.pid));
     return ShareCardEntry(
       author: name,
       lou: reply.lou ?? 0,
@@ -771,14 +785,29 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       pid: reply.pid,
       postDateTimestamp: ts,
       quoteBodyByPid: quoteCache,
+      likeCount: reply.score,
+      isHot: isHot,
     );
   }
 
-  Future<void> _pushShareCard(String subject, List<Reply> replies) async {
+  Reply? _findMainPost() {
+    for (final r in _mergedReplies) {
+      if (r.lou == 0) return r;
+    }
+    return null;
+  }
+
+  Future<void> _pushShareCard(
+    String subject,
+    List<Reply> replies, {
+    Map<String, User>? extraUsers,
+    bool markTrailingAsHot = false,
+  }) async {
     if (!mounted || replies.isEmpty) return;
-    // 用全部已加载楼层构建引用正文缓存，避免单层卡片丢失 Reply-to 引用内容。
+    // 用全部已加载楼层与额外拉取的楼层构建引用正文缓存，避免卡片丢失 Reply-to 引用内容。
     final quoteCache = NgaContentParser.buildQuoteBodyCache([
       for (final r in _mergedReplies) (pid: r.pid, content: r.content),
+      for (final r in replies) (pid: r.pid, content: r.content),
     ]);
     if (!_offline) {
       final missingPids = <int>{};
@@ -806,10 +835,87 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         builder: (_) => ShareCardPage(
           subject: subject,
           entries: [
-            for (final r in replies) _cardEntry(r, quoteCache),
+            for (var i = 0; i < replies.length; i++)
+              _cardEntry(
+                replies[i],
+                quoteCache,
+                extraUsers: extraUsers,
+                isHotOverride: markTrailingAsHot ? i > 0 : null,
+              ),
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _openMainWithHotShareCard(String subject, Reply mainPost) async {
+    final loadedByPid = <int, Reply>{
+      for (final r in _mergedReplies)
+        if (r.pid != null) r.pid!: r,
+    };
+    final officialPids = _mergedHotReplies
+        .where((pid) => pid != mainPost.pid)
+        .toList();
+    final fetchedByPid = <int, Reply>{};
+    final extraUsers = <String, User>{};
+
+    if (!_offline && officialPids.isNotEmpty) {
+      final missingPids = officialPids
+          .where((pid) => !loadedByPid.containsKey(pid))
+          .take(8)
+          .toList();
+      if (missingPids.isNotEmpty) {
+        final results = await Future.wait(
+          missingPids.map((pid) async {
+            try {
+              final single = await ref
+                  .read(topicRepositoryProvider)
+                  .getTopicByPid(pid);
+              Reply? matched;
+              for (final r in single.replyList.values) {
+                if (r.pid == pid) {
+                  matched = r;
+                  break;
+                }
+              }
+              matched ??= single.replyList.values.firstOrNull;
+              return (pid: pid, reply: matched, users: single.userList);
+            } catch (_) {
+              return (pid: pid, reply: null, users: const <String, User>{});
+            }
+          }),
+        );
+        for (final item in results) {
+          extraUsers.addAll(item.users);
+          if (item.reply != null) {
+            fetchedByPid[item.pid] = item.reply!;
+          }
+        }
+      }
+    }
+
+    final hotReplies = selectShareCardHotReplies(
+      loadedReplies: _mergedReplies,
+      officialHotPids: _mergedHotReplies,
+      mainPostPid: mainPost.pid,
+      fetchedOfficialReplies: fetchedByPid,
+      maxCount: _maxShareCardHotReplies,
+    );
+
+    if (!mounted) return;
+    if (hotReplies.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('暂未获取到热评，已仅生成主楼')),
+      );
+      await _pushShareCard(subject, [mainPost]);
+      return;
+    }
+
+    await _pushShareCard(
+      subject,
+      [mainPost, ...hotReplies],
+      extraUsers: extraUsers,
+      markTrailingAsHot: true,
     );
   }
 
@@ -828,11 +934,38 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final subject = code_utils.unescapeHtml(
       _data?.topic.subject ?? widget.subject ?? '',
     );
-    if (index <= 0) {
+    final mainPost = _findMainPost();
+    final loadedPids = {
+      for (final r in _mergedReplies)
+        if (r.pid != null) r.pid!,
+    };
+    final usableOfficialPids = _mergedHotReplies
+        .where(
+          (pid) =>
+              pid != mainPost?.pid && (!_offline || loadedPids.contains(pid)),
+        )
+        .toList();
+    final fallbackHotCount = selectShareCardHotReplies(
+      loadedReplies: _mergedReplies,
+      officialHotPids: const {},
+      mainPostPid: mainPost?.pid,
+      maxCount: _maxShareCardHotReplies,
+    ).length;
+    final hasOfficialHot = usableOfficialPids.isNotEmpty;
+    final canShareMainWithHot =
+        mainPost != null && (hasOfficialHot || fallbackHotCount > 0);
+
+    if (index <= 0 && !canShareMainWithHot) {
       await _pushShareCard(subject, [reply]);
       return;
     }
     if (!mounted) return;
+    final hotCount = hasOfficialHot
+        ? usableOfficialPids.length.clamp(1, _maxShareCardHotReplies)
+        : fallbackHotCount;
+    final hotSubtitle = hasOfficialHot
+        ? '#0 主楼 + $hotCount 条官方热评'
+        : '#0 主楼 + 前 $hotCount 条高赞回复';
     final choice = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
@@ -844,23 +977,33 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
             ListTile(
               leading: const Icon(Icons.crop_portrait),
               title: const Text('仅生成当前楼层'),
-              subtitle: Text('#${reply.lou ?? index} 单层卡片'),
-              onTap: () => Navigator.of(ctx).pop(1),
+              subtitle: Text('#${reply.lou ?? (index >= 0 ? index : 0)} 单层卡片'),
+              onTap: () => Navigator.of(ctx).pop(_shareChoiceSingle),
             ),
-            ListTile(
-              leading: const Icon(Icons.article_outlined),
-              title: Text('生成前 ${index + 1} 层'),
-              subtitle: Text('#0 至 #${reply.lou ?? index}（含主楼）'),
-              onTap: () => Navigator.of(ctx).pop(index + 1),
-            ),
+            if (canShareMainWithHot)
+              ListTile(
+                leading: const Icon(Icons.local_fire_department_outlined),
+                title: const Text('生成主楼 + 热评'),
+                subtitle: Text(hotSubtitle),
+                onTap: () => Navigator.of(ctx).pop(_shareChoiceMainWithHot),
+              ),
+            if (index > 0)
+              ListTile(
+                leading: const Icon(Icons.article_outlined),
+                title: Text('生成前 ${index + 1} 层'),
+                subtitle: Text('#0 至 #${reply.lou ?? index}（含主楼）'),
+                onTap: () => Navigator.of(ctx).pop(_shareChoicePrefix),
+              ),
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
     if (choice == null) return;
-    if (choice == 1) {
+    if (choice == _shareChoiceSingle) {
       await _pushShareCard(subject, [reply]);
+    } else if (choice == _shareChoiceMainWithHot && mainPost != null) {
+      await _openMainWithHotShareCard(subject, mainPost);
     } else {
       await _pushShareCard(subject, replies.sublist(0, index + 1));
     }
@@ -1951,4 +2094,50 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       ),
     );
   }
+}
+
+/// 为「主楼 + 热评」分享卡片挑选热评楼层：
+/// 优先使用 NGA 官方热评（支持合并按 pid 拉取的跨页楼层），无官方热评时回退为已加载的高赞回复（赞数 > 0）。
+/// 排除主楼，按点赞数降序、楼层号升序排列，最多返回 [maxCount] 条。
+List<Reply> selectShareCardHotReplies({
+  required List<Reply> loadedReplies,
+  required Set<int> officialHotPids,
+  int? mainPostPid,
+  Map<int, Reply> fetchedOfficialReplies = const {},
+  int maxCount = 5,
+}) {
+  if (maxCount <= 0) return const [];
+  bool isMainPost(Reply r) =>
+      r.lou == 0 || (mainPostPid != null && r.pid == mainPostPid);
+
+  int compareHot(Reply a, Reply b) {
+    final byScore = b.score.compareTo(a.score);
+    if (byScore != 0) return byScore;
+    return (a.lou ?? 0).compareTo(b.lou ?? 0);
+  }
+
+  final loadedByPid = <int, Reply>{
+    for (final r in loadedReplies)
+      if (r.pid != null) r.pid!: r,
+  };
+
+  final official = <Reply>[];
+  final seenPids = <int>{};
+  for (final pid in officialHotPids) {
+    if (mainPostPid != null && pid == mainPostPid) continue;
+    final reply = loadedByPid[pid] ?? fetchedOfficialReplies[pid];
+    if (reply == null || isMainPost(reply)) continue;
+    if (reply.pid != null && !seenPids.add(reply.pid!)) continue;
+    official.add(reply);
+  }
+  if (official.isNotEmpty) {
+    official.sort(compareHot);
+    return official.take(maxCount).toList();
+  }
+
+  final fallback = <Reply>[
+    for (final r in loadedReplies)
+      if (!isMainPost(r) && r.score > 0) r,
+  ]..sort(compareHot);
+  return fallback.take(maxCount).toList();
 }

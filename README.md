@@ -75,6 +75,11 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.17
+- **分享卡片支持「主楼 + 热评」**：点选楼层或顶部菜单「生成卡片」时，新增「生成主楼 + 热评」选项；优先提取 NGA 官方热评（未加载页自动按 pid 拉取），无官方热评时自动回退为已加载的高赞回复（最多 5 条、按点赞降序），并在热评楼层标注「热评」标签。
+- **楼层分享卡片显示点赞数**：在单楼层与多楼层分享卡片的楼层信息行中，当楼层点赞数 > 0 时展示点赞图标与数量（0 赞不显示，保持卡片简洁）。
+- **彻底修复 R8 混淆构建失败（已本地实测 `assembleRelease` 通过）**：移除 `android/app/proguard-rules.pro` 中过于宽泛的 `-keep class io.flutter.** { *; }`（该规则会强制 R8 追踪未引入的 Play Core 延迟组件导致 `minifyReleaseWithR8` 报错），改由 Flutter 插件自带规则精确保留引擎类，并补齐 `-dontwarn com.google.android.play.core.**`；本地完整通过 R8 混淆、资源裁剪与 `arm64-v8a` APK 打包校验。
+
 ### v2.0.16
 - **修复 Release APK 瘦身构建冲突**：按 Flutter 3.35+ 规范将 `arm64-v8a` 的 `abiFilters` 移至 `defaultConfig.ndk`（先清空默认全架构过滤再设置），移除与 Flutter Gradle 插件重复的手动 `proguardFiles` 覆盖，并在 `proguard-rules.pro` 补齐插件 R8 `-dontwarn` 保护规则，使 v2.0.15 的动效优化与安装包瘦身顺利打包发版。
 

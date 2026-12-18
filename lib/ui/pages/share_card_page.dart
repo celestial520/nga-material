@@ -22,6 +22,8 @@ class ShareCardEntry {
     this.pid,
     this.postDateTimestamp,
     this.quoteBodyByPid,
+    this.likeCount = 0,
+    this.isHot = false,
   });
 
   final String author;
@@ -33,6 +35,8 @@ class ShareCardEntry {
   final int? pid;
   final int? postDateTimestamp;
   final Map<int, String>? quoteBodyByPid;
+  final int likeCount;
+  final bool isHot;
 }
 
 /// 楼层长图预览 / 导出页。
@@ -272,22 +276,30 @@ class _ShareCardPageState extends State<ShareCardPage> {
         )
         ..add(const SizedBox(height: 10))
         ..add(
-          Text(
-            entry.author,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: _inkColor,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  entry.author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _inkColor,
+                  ),
+                ),
+              ),
+              if (entry.isHot) ...[
+                const SizedBox(width: 6),
+                _buildHotBadge(),
+              ],
+            ],
           ),
         )
         ..add(const SizedBox(height: 3))
-        ..add(
-          Text(
-            '#${entry.lou} · ${entry.timeText}',
-            style: const TextStyle(fontSize: 11, color: _subInkColor),
-          ),
-        );
+        ..add(_buildEntryMeta(entry));
     }
 
     children
@@ -315,7 +327,7 @@ class _ShareCardPageState extends State<ShareCardPage> {
 
   Widget _buildEntryHeader(ShareCardEntry entry) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Flexible(
           child: Text(
@@ -329,11 +341,55 @@ class _ShareCardPageState extends State<ShareCardPage> {
             ),
           ),
         ),
+        if (entry.isHot) ...[
+          const SizedBox(width: 6),
+          _buildHotBadge(),
+        ],
         const SizedBox(width: 8),
+        _buildEntryMeta(entry),
+      ],
+    );
+  }
+
+  Widget _buildHotBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFEFE5),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: const Text(
+        '热评',
+        style: TextStyle(
+          fontSize: 10,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFFD8561A),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEntryMeta(ShareCardEntry entry) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
         Text(
           '#${entry.lou} · ${entry.timeText}',
           style: const TextStyle(fontSize: 11, color: _subInkColor),
         ),
+        if (entry.likeCount > 0) ...[
+          const Text(
+            ' · ',
+            style: TextStyle(fontSize: 11, color: _subInkColor),
+          ),
+          const Icon(Icons.thumb_up_outlined, size: 12, color: _subInkColor),
+          const SizedBox(width: 3),
+          Text(
+            '${entry.likeCount}',
+            style: const TextStyle(fontSize: 11, color: _subInkColor),
+          ),
+        ],
       ],
     );
   }

@@ -360,6 +360,7 @@ class _ThreadTreePageState extends ConsumerState<ThreadTreePage> {
               pid: reply.pid,
               postDateTimestamp: ts,
               quoteBodyByPid: _quoteCache,
+              likeCount: reply.score,
             ),
           ],
         ),

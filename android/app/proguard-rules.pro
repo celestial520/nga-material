@@ -1,16 +1,10 @@
-# Keep Flutter engine & generated plugin registrants
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.** { *; }
--keep class io.flutter.util.** { *; }
--keep class io.flutter.view.** { *; }
--keep class io.flutter.** { *; }
--keep class io.flutter.plugins.** { *; }
-
 # Keep MainActivity, MethodChannels, and FileProvider intact
 -keep class com.nga.material.** { *; }
 -keep class androidx.core.content.FileProvider { *; }
 
-# Guard against optional compile-time annotations / SDK classes referenced by Flutter plugins (e.g. flutter_inappwebview)
+# Flutter's own proguard rules are injected automatically by Flutter Gradle Plugin;
+# do NOT wildcard-keep io.flutter.** (which pulls in unused Play Core deferred components).
+-dontwarn com.google.android.play.core.**
 -dontwarn android.window.BackEvent
 -dontwarn com.pichillilorenzo.**
 -dontwarn javax.**
