@@ -279,4 +279,50 @@ void main() {
     expect(visitedStyle.color!.a, closeTo(0.42, 0.02));
     expect(visitedStyle.fontWeight, FontWeight.w400);
   });
+
+  testWidgets('TopicDetailPage renders full untruncated subject below forum chip', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = await databaseFactoryMemory.openDatabase(
+      'v2020_full_title.db',
+    );
+    addTearDown(() => db.close());
+    final storage = AppStorage.forTesting(database: db, prefs: prefs);
+
+    const longTitle = 'ai基本就中美两国在玩，如何妄想跟人家争第一？靠电力和堆低端芯片能打赢也不是好赢吧，不如做空老美算力泡沫';
+    final offlinePage = TopicDetailData(
+      topic: Topic(tid: 301, fid: 7, subject: longTitle, authorId: 1),
+      rows: 1,
+      replyPageRows: 20,
+      currentRows: 1,
+      hotReplies: const [],
+      groupList: const {},
+      medalList: const {},
+      userList: {'1': User(uid: 1, username: '楼主')},
+      replyList: {
+        '0': _makeReply(pid: 0, lou: 0, content: '主楼内容', authorId: 1),
+      },
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appStorageProvider.overrideWithValue(storage)],
+        child: MaterialApp(
+          home: TopicDetailPage(
+            tid: 301,
+            fid: 7,
+            subject: longTitle,
+            offlinePages: [offlinePage],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fullTitleWidget = tester.widget<SelectableText>(
+      find.byType(SelectableText),
+    );
+    expect(fullTitleWidget.data, longTitle);
+    expect(fullTitleWidget.maxLines, isNull);
+  });
 }

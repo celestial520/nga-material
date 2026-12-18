@@ -1702,6 +1702,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                 ),
                             ],
                           ),
+                          if (subject.trim().isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            SelectableText(
+                              subject,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 18,
+                                    height: 1.35,
+                                  ),
+                            ),
+                          ],
                           if (_anyPartialTruncated)
                             Container(
                               margin: const EdgeInsets.only(top: 6),
