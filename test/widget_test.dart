@@ -483,12 +483,7 @@ void main() {
         expect(find.byIcon(Icons.undo), findsNothing);
 
         // Tapping top title on page 2 jumps to page 1 and activates undo FAB.
-        await tester.tap(
-          find.descendant(
-            of: find.byType(AppBar),
-            matching: find.text('Test Jump Thread'),
-          ),
-        );
+        await tester.tap(find.byKey(const Key('topic_detail_appbar_top_tap')));
         await tester.pumpAndSettle();
 
         expect(find.text('1 / 2'), findsOneWidget);

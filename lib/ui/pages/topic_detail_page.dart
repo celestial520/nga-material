@@ -1507,8 +1507,14 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final blockMatcher = ref.watch(blockMatcherProvider);
     final isSavedOffline =
         ref.watch(savedTopicIdsProvider).value?.contains(widget.tid) ?? false;
+    final rawSubject = _data?.topic.subject?.trim();
+    final fallbackSubject = widget.subject?.trim();
     final subject = code_utils.unescapeHtml(
-      _data?.topic.subject ?? widget.subject ?? '帖子详情',
+      (rawSubject != null && rawSubject.isNotEmpty)
+          ? rawSubject
+          : (fallbackSubject != null && fallbackSubject.isNotEmpty)
+          ? fallbackSubject
+          : '帖子详情',
     );
     final forumName = _data?.topic.parent?.name;
     final forumFid = _data?.topic.fid ?? widget.fid;
@@ -1542,21 +1548,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   : null)
             : null,
         titleSpacing: 0,
-        title: InkWell(
-          borderRadius: BorderRadius.circular(8),
+        title: GestureDetector(
+          key: const Key('topic_detail_appbar_top_tap'),
+          behavior: HitTestBehavior.opaque,
           onTap: _jumpToTopOfThread,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-            child: Text(
-              subject,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-                height: 1.25,
-              ),
-            ),
+          child: const SizedBox(
+            width: double.infinity,
+            height: kToolbarHeight,
           ),
         ),
         actions: [

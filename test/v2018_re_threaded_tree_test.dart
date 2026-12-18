@@ -324,5 +324,12 @@ void main() {
     );
     expect(fullTitleWidget.data, longTitle);
     expect(fullTitleWidget.maxLines, isNull);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text(longTitle),
+      ),
+      findsNothing,
+    );
   });
 }
