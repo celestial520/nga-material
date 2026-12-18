@@ -236,3 +236,269 @@ class ThreadTreeBuilder {
     return ref?.targetPid;
   }
 }
+
+
+/// RE 脉络视图中的单个扁平 DFS 节点，携带绘制连线所需的全部拓扑信息。
+class ThreadedTreeNode {
+  const ThreadedTreeNode({
+    required this.reply,
+    required this.depth,
+    required this.trueDepth,
+    this.parentPid,
+    required this.hasChildren,
+    required this.isLastSibling,
+    required this.ancestorHasMore,
+    required this.isLastInTree,
+  });
+
+  final Reply reply;
+
+  /// 视觉缩进层级（0 为顶层根，子回复范围 1..maxDepth）。
+  final int depth;
+
+  /// 真实回复嵌套深度（不受 maxDepth 截断）。
+  final int trueDepth;
+
+  /// 直接父楼层 pid（顶层根为 null）。
+  final int? parentPid;
+
+  /// 该节点下方是否直接挂有子回复（用于绘制圆点与向下干线）。
+  final bool hasChildren;
+
+  /// 是否为父节点的最后一个直接子节点（决定父干线在此处弯折收尾还是继续向下）。
+  final bool isLastSibling;
+
+  /// 长度等于 [depth]：第 c 位表示祖先列 c 是否仍有后续兄弟节点需要贯穿竖线。
+  final List<bool> ancestorHasMore;
+
+  /// 是否为整棵根树的最后一个节点（仅在树末尾显示分隔线）。
+  final bool isLastInTree;
+}
+
+/// RE 风格多级脉络树结果：主楼 + 按 DFS 展开的全部节点（默认全部展开不折叠）。
+class ThreadedTreeData {
+  ThreadedTreeData({
+    this.mainFloor,
+    required List<ThreadedTreeNode> nodes,
+  }) : nodes = List.unmodifiable(nodes);
+
+  final Reply? mainFloor;
+  final List<ThreadedTreeNode> nodes;
+
+  bool get isEmpty => mainFloor == null && nodes.isEmpty;
+}
+
+extension ThreadedTreeBuilderExt on ThreadTreeBuilder {
+  // 占位扩展；实际静态方法见下方顶层工具函数与静态方法。
+}
+
+/// 构建 RE 风格多级脉络树（DFS 深度优先，默认全部展开，视觉缩进上限 [maxDepth]）。
+ThreadedTreeData buildThreadedTree(
+  List<Reply> replies,
+  int currentTid, {
+  int? onlyAuthorId,
+  int maxDepth = 4,
+}) {
+  Reply? main;
+  final candidates = <Reply>[];
+  for (final r in replies) {
+    if (r.lou == 0) {
+      main ??= r;
+      continue;
+    }
+    if (onlyAuthorId != null && r.authorId != onlyAuthorId) continue;
+    candidates.add(r);
+  }
+
+  final byPid = <int, Reply>{};
+  for (final r in candidates) {
+    if (r.pid != null) byPid.putIfAbsent(r.pid!, () => r);
+  }
+
+  final parentOf = <Reply, Reply?>{};
+  for (final r in candidates) {
+    final ref = ThreadTreeBuilder.extractPrimaryQuoteRef(r.content, currentTid);
+    if (ref == null || ref.isMainFloor || ref.crossTopic) {
+      parentOf[r] = null;
+      continue;
+    }
+    final target = ref.targetPid == null ? null : byPid[ref.targetPid];
+    if (target == null || identical(target, r) || identical(target, main)) {
+      parentOf[r] = null;
+    } else {
+      parentOf[r] = target;
+    }
+  }
+
+  // 检测并打断环，避免 DFS 死循环
+  for (final r in candidates) {
+    var cur = parentOf[r];
+    final seen = <Reply>{r};
+    while (cur != null) {
+      if (!seen.add(cur)) {
+        parentOf[r] = null;
+        break;
+      }
+      cur = parentOf[cur];
+    }
+  }
+
+  int byLou(Reply a, Reply b) => (a.lou ?? 0).compareTo(b.lou ?? 0);
+
+  final roots = candidates.where((r) => parentOf[r] == null).toList()
+    ..sort(byLou);
+  final directChildren = <Reply, List<Reply>>{};
+  for (final r in candidates) {
+    final p = parentOf[r];
+    if (p != null) {
+      directChildren.putIfAbsent(p, () => []).add(r);
+    }
+  }
+  for (final list in directChildren.values) {
+    list.sort(byLou);
+  }
+
+  final nodes = <ThreadedTreeNode>[];
+
+  for (final root in roots) {
+    final treeStartIdx = nodes.length;
+
+    void dfs(
+      Reply node,
+      int trueDepth,
+      int? parentPid,
+      bool isLastSibling,
+      List<bool> ancestorHasMore,
+    ) {
+      final children = directChildren[node] ?? const <Reply>[];
+      final visualDepth = trueDepth > maxDepth ? maxDepth : trueDepth;
+      // 当到达视觉深度上限时，不再为下一层开新缩进列
+      final hasVisualChildren = children.isNotEmpty && visualDepth < maxDepth;
+
+      nodes.add(
+        ThreadedTreeNode(
+          reply: node,
+          depth: visualDepth,
+          trueDepth: trueDepth,
+          parentPid: parentPid,
+          hasChildren: hasVisualChildren,
+          isLastSibling: isLastSibling,
+          ancestorHasMore: List<bool>.unmodifiable(ancestorHasMore),
+          isLastInTree: false,
+        ),
+      );
+
+      for (var i = 0; i < children.length; i++) {
+        final child = children[i];
+        final childIsLast = i == children.length - 1;
+        final nextAncestors = List<bool>.of(ancestorHasMore);
+        if (visualDepth < maxDepth) {
+          if (visualDepth > 0) {
+            nextAncestors[visualDepth - 1] = !isLastSibling;
+          }
+          nextAncestors.add(!childIsLast);
+        }
+        dfs(
+          child,
+          trueDepth + 1,
+          node.pid,
+          childIsLast,
+          nextAncestors,
+        );
+      }
+    }
+
+    dfs(root, 0, null, true, const []);
+
+    if (nodes.length > treeStartIdx) {
+      final last = nodes.last;
+      nodes[nodes.length - 1] = ThreadedTreeNode(
+        reply: last.reply,
+        depth: last.depth,
+        trueDepth: last.trueDepth,
+        parentPid: last.parentPid,
+        hasChildren: last.hasChildren,
+        isLastSibling: last.isLastSibling,
+        ancestorHasMore: last.ancestorHasMore,
+        isLastInTree: true,
+      );
+    }
+  }
+
+  return ThreadedTreeData(mainFloor: main, nodes: nodes);
+}
+
+final _reLeadingBrOrSpace = RegExp(r'^(?:\s|<br\s*/?>)+', caseSensitive: false);
+final _reQuoteTagToken = RegExp(r'\[/?quote\]', caseSensitive: false);
+final _reLeadingReplyToPid = RegExp(
+  r'^(?:\s|<br\s*/?>)*\[b\]\s*Reply to\s*\[pid=(\d+),\d+,\d+\](?:Reply|Topic)\[/pid\][\s\S]*?\[/b\](?:\s|<br\s*/?>)*',
+  caseSensitive: false,
+);
+final _reLeadingUnclosedPostBy = RegExp(
+  r'^(?:\s|<br\s*/?>)*\[pid=(\d+),\d+,\d+\](?:Reply|Topic)\[/pid\]\s*\[b\]Post by[\s\S]*?\[/b\](?:\s|<br\s*/?>)*',
+  caseSensitive: false,
+);
+final _rePidInsideQuote = RegExp(
+  r'^(?:\s|<br\s*/?>)*(?:\[b\]\s*Reply to\s*)?\[pid=(\d+),',
+  caseSensitive: false,
+);
+
+/// 在脉络视图中，若子楼层开头直接引用了父楼层 [parentPid]，移除该冗余引用块只保留正文。
+/// 若剥离后正文为空，则保留原文避免空白楼层。
+String stripLeadingParentQuote(String content, int? parentPid) {
+  if (parentPid == null || content.isEmpty) return content;
+
+  String? stripped;
+  final trimmed = content.trimLeft();
+
+  // 1) [quote]...[/quote]（支持嵌套 quote 计数匹配）
+  if (trimmed.length >= 7 &&
+      trimmed.substring(0, 7).toLowerCase() == '[quote]') {
+    var depth = 0;
+    var endIdx = -1;
+    for (final m in _reQuoteTagToken.allMatches(trimmed)) {
+      final tok = m.group(0)!.toLowerCase();
+      if (tok == '[quote]') {
+        depth++;
+      } else {
+        depth--;
+        if (depth == 0) {
+          endIdx = m.end;
+          break;
+        }
+      }
+    }
+    if (endIdx > 7) {
+      final inner = trimmed.substring(7, endIdx - 8);
+      final pidMatch = _rePidInsideQuote.firstMatch(inner);
+      final quotedPid = int.tryParse(pidMatch?.group(1) ?? '');
+      if (quotedPid == parentPid) {
+        stripped = trimmed
+            .substring(endIdx)
+            .replaceFirst(_reLeadingBrOrSpace, '');
+      }
+    }
+  }
+
+  // 2) [b]Reply to [pid=...]...[/b]
+  if (stripped == null) {
+    final m = _reLeadingReplyToPid.firstMatch(content);
+    if (m != null && int.tryParse(m.group(1) ?? '') == parentPid) {
+      stripped = content.substring(m.end).replaceFirst(_reLeadingBrOrSpace, '');
+    }
+  }
+
+  // 3) [pid=...]Reply[/pid] [b]Post by ...[/b]
+  if (stripped == null) {
+    final m = _reLeadingUnclosedPostBy.firstMatch(content);
+    if (m != null && int.tryParse(m.group(1) ?? '') == parentPid) {
+      stripped = content.substring(m.end).replaceFirst(_reLeadingBrOrSpace, '');
+    }
+  }
+
+  if (stripped == null) return content;
+  final plainCheck = stripped
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '')
+      .trim();
+  return plainCheck.isEmpty ? content : stripped;
+}

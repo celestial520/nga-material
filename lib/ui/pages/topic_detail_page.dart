@@ -11,6 +11,7 @@ import '../../core/nga_domains.dart';
 import '../../core/page_transitions.dart';
 import '../../core/scroll_behavior.dart';
 import '../../core/scroll_visibility_controller.dart';
+import '../../core/thread_read_mode.dart';
 import '../../core/ui_motion.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
@@ -25,6 +26,7 @@ import '../widgets/reply_composer_sheet.dart';
 import '../widgets/save_topic_dialog.dart';
 import '../widgets/send_message_dialog.dart';
 import '../widgets/spring_popup_menu.dart';
+import '../widgets/threaded_tree_tile.dart';
 import 'forum_detail_page.dart';
 import 'share_card_page.dart';
 import 'topic_images_page.dart';
@@ -32,24 +34,18 @@ import 'user_profile_page.dart';
 
 typedef _JumpSnapshot = ({int page, double offset, int? pid, String label});
 
-enum _InlineTreeKind { main, root, child, more }
+enum _InlineTreeKind { banner, main, node }
 
 class _InlineTreeEntry {
   const _InlineTreeEntry({
     required this.kind,
     this.reply,
-    this.parentPid,
-    this.parentAuthor,
-    this.hiddenCount = 0,
-    this.rootKey,
+    this.treeNode,
   });
 
   final _InlineTreeKind kind;
   final Reply? reply;
-  final int? parentPid;
-  final int? parentAuthor;
-  final int hiddenCount;
-  final int? rootKey;
+  final ThreadedTreeNode? treeNode;
 }
 
 class TopicDetailPage extends ConsumerStatefulWidget {
@@ -64,7 +60,7 @@ class TopicDetailPage extends ConsumerStatefulWidget {
     this.offlinePages,
     this.initialPid,
     this.initialPage,
-    this.initialTreeMode = false,
+    this.initialTreeMode,
   });
 
   final int tid;
@@ -84,7 +80,7 @@ class TopicDetailPage extends ConsumerStatefulWidget {
   final List<TopicDetailData>? offlinePages;
 
   /// 是否默认以递进树（楼中楼）模式展示。
-  final bool initialTreeMode;
+  final bool? initialTreeMode;
 
   @override
   ConsumerState<TopicDetailPage> createState() => _TopicDetailPageState();
@@ -97,7 +93,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int _maxPage = 1;
   int? _onlyAuthorId;
   late bool _treeMode;
-  final Set<int> _expandedTreeRoots = <int>{};
   bool _loading = true;
   bool _loadingMore = false;
   Object? _error;
@@ -129,7 +124,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   void initState() {
     super.initState();
     _onlyAuthorId = widget.authorId;
-    _treeMode = widget.initialTreeMode;
+    _treeMode =
+        widget.initialTreeMode ??
+        (ref.read(settingsProvider).threadReadMode == ThreadReadMode.tree);
     _scrollCtrl.addListener(_onScroll);
     final offline = widget.offlinePages;
     if (offline != null && offline.isNotEmpty) {
@@ -1241,58 +1238,42 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   void _toggleTreeMode() {
     _scrollVis.showAll();
+    final next = !_treeMode;
     setState(() {
-      _treeMode = !_treeMode;
+      _treeMode = next;
     });
+    ref
+        .read(settingsProvider.notifier)
+        .setThreadReadMode(next ? ThreadReadMode.tree : ThreadReadMode.list);
   }
 
   List<_InlineTreeEntry> _buildInlineTreeEntries(List<Reply> replies) {
-    final tree = ThreadTreeBuilder.buildThreadTree(
+    final tree = buildThreadedTree(
       replies,
       widget.tid,
       onlyAuthorId: _onlyAuthorId,
     );
-    final entries = <_InlineTreeEntry>[];
+    final entries = <_InlineTreeEntry>[
+      const _InlineTreeEntry(kind: _InlineTreeKind.banner),
+    ];
     final main = tree.mainFloor;
     if (main != null) {
       entries.add(_InlineTreeEntry(kind: _InlineTreeKind.main, reply: main));
     }
-    for (var ri = 0; ri < tree.roots.length; ri++) {
-      final root = tree.roots[ri];
-      final rootKey = root.reply.pid ?? root.reply.lou ?? ri;
-      entries.add(
-        _InlineTreeEntry(kind: _InlineTreeKind.root, reply: root.reply),
-      );
-      final expanded = _expandedTreeRoots.contains(rootKey);
-      final children = expanded ? root.children : root.visibleChildren;
-      for (final child in children) {
-        entries.add(
-          _InlineTreeEntry(
-            kind: _InlineTreeKind.child,
-            reply: child.reply,
-            parentPid: child.parentPid,
-            parentAuthor: child.parentAuthor,
-          ),
-        );
-      }
-      if (root.collapsedByDefault && !expanded) {
-        entries.add(
-          _InlineTreeEntry(
-            kind: _InlineTreeKind.more,
-            reply: root.reply,
-            hiddenCount: root.hiddenCount,
-            rootKey: rootKey,
-          ),
-        );
-      }
+    for (final node in tree.nodes) {
+      entries.add(_InlineTreeEntry(kind: _InlineTreeKind.node, treeNode: node));
     }
     return entries;
   }
 
   Widget _buildFullReplyCard(
     Reply reply,
-    Map<int, String> quoteCache,
-  ) {
+    Map<int, String> quoteCache, {
+    bool compactTreeChild = false,
+    bool treeGutterAttached = false,
+    bool showDivider = true,
+    String? contentOverride,
+  }) {
     final user = _mergedUsers['${reply.authorId}'];
     final group = user?.groupId != null
         ? _mergedGroups['${user!.groupId}']?.name
@@ -1310,6 +1291,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                         reply: reply,
                         user: user,
                         groupName: group,
+                        compactTreeChild: compactTreeChild,
+                        treeGutterAttached: treeGutterAttached,
+                        showDivider: showDivider,
+                        contentOverride: contentOverride,
                         topicAuthorId: _data?.topic.authorId,
                         quoteBodyByPid: quoteCache,
                         users: _mergedUsers,
@@ -1448,6 +1433,15 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<ThreadReadMode>(
+      settingsProvider.select((s) => s.threadReadMode),
+      (_, nextMode) {
+        final next = nextMode == ThreadReadMode.tree;
+        if (mounted && _treeMode != next) {
+          setState(() => _treeMode = next);
+        }
+      },
+    );
     final blockMatcher = ref.watch(blockMatcherProvider);
     final isSavedOffline =
         ref.watch(savedTopicIdsProvider).value?.contains(widget.tid) ?? false;
@@ -1521,13 +1515,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 value: 'only_op',
                 icon: Icons.person_outline,
                 label: _onlyAuthorId == null ? '只看楼主' : '查看全部楼层',
-              ),
-              SpringPopupMenuItem(
-                value: 'tree',
-                icon: _treeMode
-                    ? Icons.list_alt_outlined
-                    : Icons.account_tree_outlined,
-                label: _treeMode ? '切换为常规列表阅读' : '切换为递进树阅读',
               ),
               const SpringPopupMenuItem(
                 value: 'all_images',
@@ -1762,94 +1749,31 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                   if (_treeMode) {
                     final entry = treeEntries[index - 1];
                     switch (entry.kind) {
+                      case _InlineTreeKind.banner:
+                        return ThreadedTreeBanner(onExit: _toggleTreeMode);
                       case _InlineTreeKind.main:
-                      case _InlineTreeKind.root:
                         return RepaintBoundary(
                           child: _buildFullReplyCard(entry.reply!, quoteCache),
                         );
-                      case _InlineTreeKind.more:
-                        final rootKey = entry.rootKey;
-                        return Padding(
-                          padding: const EdgeInsets.fromLTRB(28, 2, 16, 10),
-                          child: OutlinedButton.icon(
-                            onPressed: rootKey != null
-                                ? () => setState(
-                                    () => _expandedTreeRoots.add(rootKey),
-                                  )
-                                : null,
-                            icon: const Icon(Icons.expand_more, size: 18),
-                            label: Text('共 ${entry.hiddenCount} 条回复，点击展开'),
-                          ),
-                        );
-                      case _InlineTreeKind.child:
-                        final childReply = entry.reply!;
-                        final parentPid = entry.parentPid;
-                        final parentUser = entry.parentAuthor != null
-                            ? _mergedUsers['${entry.parentAuthor}']
+                      case _InlineTreeKind.node:
+                        final node = entry.treeNode!;
+                        final isChild = node.depth > 0;
+                        final trimmedContent = isChild
+                            ? stripLeadingParentQuote(
+                                node.reply.content,
+                                node.parentPid,
+                              )
                             : null;
-                        final parentName = getShowName(
-                          parentUser?.username ??
-                              (entry.parentAuthor != null
-                                  ? '${entry.parentAuthor}'
-                                  : ''),
-                        );
                         return RepaintBoundary(
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 16),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  left: BorderSide(
-                                    color: scheme.outlineVariant.withValues(
-                                      alpha: 0.8,
-                                    ),
-                                    width: 2,
-                                  ),
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (parentPid != null)
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        12,
-                                        6,
-                                        12,
-                                        0,
-                                      ),
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                          onTap: () => _handleQuoteTap(
-                                            '$parentPid',
-                                            null,
-                                            sourcePid: childReply.pid,
-                                          ),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            child: Text(
-                                              '回复 @${parentName.isEmpty ? parentPid : parentName} ↑',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .labelSmall
-                                                  ?.copyWith(
-                                                    color: scheme.primary,
-                                                  ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  _buildFullReplyCard(childReply, quoteCache),
-                                ],
-                              ),
+                          child: ThreadedTreeTile(
+                            node: node,
+                            child: _buildFullReplyCard(
+                              node.reply,
+                              quoteCache,
+                              compactTreeChild: isChild,
+                              treeGutterAttached: true,
+                              showDivider: false,
+                              contentOverride: trimmedContent,
                             ),
                           ),
                         );
@@ -2021,15 +1945,6 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                     ? Icons.bookmark
                                     : Icons.bookmark_border,
                                 label: _isFavourited ? '取消收藏' : '收藏帖子',
-                              ),
-                              SpringPopupMenuItem(
-                                value: 'tree',
-                                icon: _treeMode
-                                    ? Icons.list_alt_outlined
-                                    : Icons.account_tree_outlined,
-                                label: _treeMode
-                                    ? '切换为常规列表阅读'
-                                    : '切换为递进树阅读',
                               ),
                               const SpringPopupMenuItem(
                                 value: 'top',

@@ -40,6 +40,10 @@ class ReplyCard extends ConsumerWidget {
     this.onGenerateCard,
     this.users = const {},
     this.onTapCommentUser,
+    this.compactTreeChild = false,
+    this.treeGutterAttached = false,
+    this.showDivider = true,
+    this.contentOverride,
   });
 
   final Reply reply;
@@ -66,6 +70,18 @@ class ReplyCard extends ConsumerWidget {
   /// 楼层用户表（`uid -> User`），用于贴条作者昵称与头像。
   final Map<String, User> users;
   final void Function(int uid, String? username)? onTapCommentUser;
+
+  /// RE 脉络视图子回复紧凑模式：小头像、隐藏注册/发帖副标题、收紧内边距。
+  final bool compactTreeChild;
+
+  /// 左侧已由 [ThreadedTreeTile] 提供脉络缩进空间时收窄左内边距。
+  final bool treeGutterAttached;
+
+  /// 是否显示底部分隔线（脉络树内部节点隐藏，仅在树末尾显示）。
+  final bool showDivider;
+
+  /// 覆盖正文渲染内容（脉络子回复剥离指向父楼层的重复引用后传入）。
+  final String? contentOverride;
 
   static const _avatarColors = [
     Color(0xFF90CAF9),
@@ -224,7 +240,11 @@ class ReplyCard extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
+            padding: compactTreeChild
+                ? const EdgeInsets.fromLTRB(4, 6, 10, 10)
+                : (treeGutterAttached
+                      ? const EdgeInsets.fromLTRB(4, 14, 10, 10)
+                      : const EdgeInsets.fromLTRB(16, 14, 10, 12)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -233,7 +253,9 @@ class ReplyCard extends ConsumerWidget {
                   children: [
                     Builder(
                       builder: (avatarCtx) => InkWell(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(
+                          compactTreeChild ? 6 : 10,
+                        ),
                         onTap: () {
                           final s = ref.read(settingsProvider);
                           _showAvatarMenu(
@@ -247,13 +269,15 @@ class ReplyCard extends ConsumerWidget {
                           );
                         },
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(
+                            compactTreeChild ? 6 : 10,
+                          ),
                           child: avatarUrl != null &&
                                   avatarUrl.startsWith('http')
                               ? CachedNetworkImage(
                                   imageUrl: avatarUrl,
-                                  width: 38,
-                                  height: 38,
+                                  width: compactTreeChild ? 24 : 38,
+                                  height: compactTreeChild ? 24 : 38,
                                   memCacheWidth: 120,
                                   memCacheHeight: 120,
                                   fit: BoxFit.cover,
@@ -262,6 +286,7 @@ class ReplyCard extends ConsumerWidget {
                                         ? '?'
                                         : displayName.characters.first,
                                     color: fallbackColor,
+                                    size: compactTreeChild ? 24 : 38,
                                   ),
                                 )
                               : _AvatarInitialBox(
@@ -269,6 +294,7 @@ class ReplyCard extends ConsumerWidget {
                                       ? '?'
                                       : displayName.characters.first,
                                   color: fallbackColor,
+                                  size: compactTreeChild ? 24 : 38,
                                 ),
                         ),
                       ),
@@ -365,7 +391,7 @@ class ReplyCard extends ConsumerWidget {
                                 ),
                             ],
                           ),
-                          if (metaLine.isNotEmpty)
+                          if (!compactTreeChild && metaLine.isNotEmpty)
                             Text(
                               metaLine,
                               style: textTheme.bodySmall?.copyWith(
@@ -489,9 +515,9 @@ class ReplyCard extends ConsumerWidget {
                     ),
                   ),
                 ],
-                const SizedBox(height: 8),
+                SizedBox(height: compactTreeChild ? 6 : 8),
                 NgaHtmlContentView(
-                  content: reply.content,
+                  content: contentOverride ?? reply.content,
                   authorId: reply.authorId,
                   tid: reply.tid,
                   pid: reply.pid,
@@ -561,11 +587,12 @@ class ReplyCard extends ConsumerWidget {
               ],
             ),
           ),
-          Divider(
-            height: 1,
-            thickness: 0.6,
-            color: scheme.outlineVariant.withValues(alpha: 0.45),
-          ),
+          if (showDivider)
+            Divider(
+              height: 1,
+              thickness: 0.6,
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
+            ),
         ],
       ),
     );
@@ -573,23 +600,28 @@ class ReplyCard extends ConsumerWidget {
 }
 
 class _AvatarInitialBox extends StatelessWidget {
-  const _AvatarInitialBox({required this.letter, required this.color});
+  const _AvatarInitialBox({
+    required this.letter,
+    required this.color,
+    this.size = 38,
+  });
 
   final String letter;
   final Color color;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 38,
-      height: 38,
+      width: size,
+      height: size,
       color: color.withValues(alpha: 0.45),
       alignment: Alignment.center,
       child: Text(
         letter,
-        style: const TextStyle(
+        style: TextStyle(
           fontWeight: FontWeight.w700,
-          fontSize: 16,
+          fontSize: size <= 26 ? 12 : 16,
           color: Colors.black87,
         ),
       ),

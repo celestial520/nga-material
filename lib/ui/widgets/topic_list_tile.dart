@@ -55,7 +55,7 @@ class TopicListTile extends ConsumerWidget {
 
     final customColor = topic.subjectColor;
     final titleColor = isVisited
-        ? scheme.onSurfaceVariant
+        ? scheme.onSurface.withValues(alpha: 0.42)
         : (customColor ?? scheme.onSurface);
     final baseTitleSize = textTheme.titleSmall?.fontSize ?? 14.0;
     final baseMetaSize = textTheme.bodySmall?.fontSize ?? 12.0;
@@ -94,9 +94,9 @@ class TopicListTile extends ConsumerWidget {
                         style: textTheme.titleSmall?.copyWith(
                           fontSize: baseTitleSize * listScale,
                           color: titleColor,
-                          fontWeight: topic.isBold
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                          fontWeight: isVisited
+                              ? (topic.isBold ? FontWeight.w500 : FontWeight.w400)
+                              : (topic.isBold ? FontWeight.w700 : FontWeight.w500),
                           fontStyle: topic.isItalic
                               ? FontStyle.italic
                               : FontStyle.normal,

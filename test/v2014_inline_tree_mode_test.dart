@@ -8,6 +8,7 @@ import 'package:nga_material/data/models/user.dart';
 import 'package:nga_material/providers/app_providers.dart';
 import 'package:nga_material/ui/pages/topic_detail_page.dart';
 import 'package:nga_material/ui/widgets/reply_card.dart';
+import 'package:nga_material/ui/widgets/threaded_tree_tile.dart';
 import 'package:sembast/sembast_memory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -86,14 +87,15 @@ void main() {
       // 默认常规列表模式：顶部有切换为递进树的按钮
       expect(find.byTooltip('切换为递进树阅读'), findsOneWidget);
       expect(find.byType(ReplyCard), findsNWidgets(3));
-      expect(find.textContaining('回复 @甲 ↑'), findsNothing);
+      expect(find.byType(ThreadedTreeBanner), findsNothing);
 
-      // 点击顶部按钮一键切换为递进树模式（不跳转新页面）
+      // 点击顶部按钮一键切换为脉络视图（不跳转新页面）
       await tester.tap(find.byTooltip('切换为递进树阅读'));
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('切换为常规列表阅读'), findsOneWidget);
-      expect(find.textContaining('回复 @甲 ↑'), findsOneWidget);
+      expect(find.byType(ThreadedTreeBanner), findsOneWidget);
+      expect(find.byType(ThreadedTreeTile), findsNWidgets(2));
       // 全部 3 个楼层均复用完整的 ReplyCard（支持回帖、点赞等全部功能）
       expect(find.byType(ReplyCard), findsNWidgets(3));
       // 验证无异常大面积空白：子回复卡片高度紧凑合理
@@ -105,7 +107,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('切换为递进树阅读'), findsOneWidget);
-      expect(find.textContaining('回复 @甲 ↑'), findsNothing);
+      expect(find.byType(ThreadedTreeBanner), findsNothing);
     },
   );
 }
