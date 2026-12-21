@@ -170,7 +170,7 @@ commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0
     expect(container.read(settingsProvider).showFloorIpLocation, isTrue);
   });
 
-  testWidgets('ReplyCard respects showFloorIpLocation toggle and manual IP query', (
+  testWidgets('ReplyCard respects showFloorIpLocation toggle and omits menu IP items', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -230,7 +230,7 @@ commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0
 
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    expect(find.text('IP 属地：广东'), findsOneWidget);
+    expect(find.textContaining('IP 属地'), findsNothing);
     expect(find.text('查 IP 属地'), findsNothing);
 
     await tester.tapAt(const Offset(5, 5));
@@ -270,14 +270,15 @@ commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0
 
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    expect(find.text('查 IP 属地'), findsOneWidget);
+    expect(find.text('查 IP 属地'), findsNothing);
 
-    await tester.tap(find.text('查 IP 属地'));
+    await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 
-    expect(fakeUserRepo.lookupCount, 1);
+    // Visiting profile caches IP location and reflects in floor automatically.
+    container.read(userIpLocationCacheProvider.notifier).remember('200', '上海');
+    await tester.pumpAndSettle();
     expect(find.textContaining('IP 上海'), findsOneWidget);
-    expect(find.text('Bob · IP 属地：上海'), findsOneWidget);
   });
 
   testWidgets('ForumsPage allows vertical scrolling while in reorder edit mode', (
@@ -384,11 +385,13 @@ commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('展示设置'), findsOneWidget);
-    expect(find.text('晴风村'), findsOneWidget);
+    // No persistent sub-forum chip bar; manager entry is in AppBar actions.
+    expect(find.text('展示设置'), findsNothing);
+    expect(find.text('晴风村'), findsNothing);
+    expect(find.byTooltip('子版块与展示设置'), findsOneWidget);
     expect(fakeTopicRepo.loadCount, 1);
 
-    await tester.tap(find.text('展示设置'));
+    await tester.tap(find.byTooltip('子版块与展示设置'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('子版块展示设置（已选 1/2）'), findsOneWidget);
@@ -405,5 +408,13 @@ commonui.postArg.proc(0,\$('postcontainer0'),\$('postsubject0'),\$('postcontent0
     await tester.pumpAndSettle();
 
     expect(fakeTopicRepo.loadCount, 2);
+
+    // Re-open manager and tap trailing arrow to jump directly into sub-forum.
+    await tester.tap(find.byTooltip('子版块与展示设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('进入手机合集'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('手机合集'), findsOneWidget);
   });
 }

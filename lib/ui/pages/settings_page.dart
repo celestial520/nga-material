@@ -153,7 +153,7 @@ class SettingsPage extends ConsumerWidget {
                   secondary: const Icon(Icons.location_on_outlined),
                   title: const Text('楼层显示 IP 属地'),
                   subtitle: const Text(
-                    '有属地数据时在楼层直接展示；关闭后可在菜单或用户主页查看',
+                    '有属地数据时在楼层直接展示；关闭后可在用户主页查看',
                   ),
                   value: settings.showFloorIpLocation,
                   onChanged: (value) => notifier.setShowFloorIpLocation(value),

@@ -131,8 +131,11 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
             ];
           });
         },
-        onOpenSubForum: (sf) {
+        onOpenSubForum: (sf, hasChanged) {
           Navigator.of(context).pop(false);
+          if (hasChanged && mounted) {
+            _load(refresh: true);
+          }
           _openSubForum(sf);
         },
       ),
@@ -244,6 +247,12 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
         appBar: AppBar(
           title: Text(widget.title),
           actions: [
+            if (_subForums.isNotEmpty)
+              IconButton(
+                tooltip: '子版块与展示设置',
+                onPressed: _openSubForumManager,
+                icon: const Icon(Icons.tune_outlined),
+              ),
             IconButton(
               tooltip: _recommendOnly ? '全部主题' : '只看精华',
               onPressed: () {
@@ -276,46 +285,6 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
         ),
         body: Column(
           children: [
-            if (_subForums.isNotEmpty)
-              SizedBox(
-                height: 48,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _subForums.length + 1,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    if (index == 0) {
-                      return ActionChip(
-                        avatar: const Icon(Icons.tune_outlined, size: 16),
-                        label: const Text('展示设置'),
-                        onPressed: _openSubForumManager,
-                      );
-                    }
-                    final sf = _subForums[index - 1];
-                    final scheme = Theme.of(context).colorScheme;
-                    return Builder(
-                      builder: (itemCtx) => ActionChip(
-                        avatar: sf.selected
-                            ? Icon(
-                                Icons.check_circle,
-                                size: 15,
-                                color: scheme.primary,
-                              )
-                            : null,
-                        label: Text(sf.name),
-                        onPressed: () {
-                          final rect = captureWidgetRect(itemCtx);
-                          _openSubForum(sf, sourceRect: rect);
-                        },
-                      ),
-                    );
-                  },
-                ),
-              ),
             Expanded(
               child: _loading && rows.isEmpty
                   ? const Center(child: CircularProgressIndicator())
@@ -449,7 +418,7 @@ class _SubForumManagerSheet extends StatefulWidget {
   final int parentFid;
   final List<ChildForum> initialSubForums;
   final Future<void> Function(ChildForum subForum, bool visible) onToggleVisible;
-  final void Function(ChildForum subForum) onOpenSubForum;
+  final void Function(ChildForum subForum, bool changed) onOpenSubForum;
 
   @override
   State<_SubForumManagerSheet> createState() => _SubForumManagerSheetState();
@@ -617,11 +586,12 @@ class _SubForumManagerSheetState extends State<_SubForumManagerSheet> {
                           : (!canToggle ? const Text('仅支持点击进入') : null),
                       onTap: canToggle && !busy
                           ? () => _toggle(sf, !sf.selected)
-                          : () => widget.onOpenSubForum(sf),
-                      trailing: IconButton(
+                          : () => widget.onOpenSubForum(sf, _changed),
+                      trailing: IconButton.filledTonal(
                         tooltip: '进入${sf.name}',
-                        icon: const Icon(Icons.chevron_right),
-                        onPressed: () => widget.onOpenSubForum(sf),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.chevron_right_rounded),
+                        onPressed: () => widget.onOpenSubForum(sf, _changed),
                       ),
                     );
                   },

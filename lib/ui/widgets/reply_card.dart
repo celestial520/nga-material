@@ -123,37 +123,6 @@ class ReplyCard extends ConsumerWidget {
     return parts.join(' · ');
   }
 
-  Future<void> _queryIpLocation(
-    BuildContext context,
-    WidgetRef ref,
-    String uidKey,
-    String displayName,
-  ) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    try {
-      final loc = await ref
-          .read(userIpLocationCacheProvider.notifier)
-          .lookup(uidKey);
-      if (messenger == null) return;
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            loc != null && loc.isNotEmpty
-                ? '$displayName · IP 属地：$loc'
-                : '未查到 $displayName 的 IP 属地（可能未公开或未登录）',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (messenger == null) return;
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text('查询 IP 属地失败：$e')),
-      );
-    }
-  }
-
   String _formatRelativeTime() {
     if (reply.postDateTimestamp != null && reply.postDateTimestamp! > 0) {
       return code_utils.formatPostDate(reply.postDateTimestamp! * 1000);
@@ -163,11 +132,7 @@ class ReplyCard extends ConsumerWidget {
 
   Future<void> _showAvatarMenu(
     BuildContext anchorContext,
-    WidgetRef ref,
     String uidKey,
-    String displayName,
-    String? effectiveIpLoc,
-    bool showFloorIpLocation,
     bool isFollowed,
     bool hasNote,
     int followCount,
@@ -182,20 +147,6 @@ class ReplyCard extends ConsumerWidget {
             value: 'profile',
             label: '查看资料',
             icon: Icons.person_outline,
-          ),
-        if (uidKey.isNotEmpty && effectiveIpLoc == null)
-          const SpringPopupMenuItem(
-            value: 'query_ip',
-            label: '查 IP 属地',
-            icon: Icons.location_on_outlined,
-          ),
-        if (uidKey.isNotEmpty &&
-            effectiveIpLoc != null &&
-            !showFloorIpLocation)
-          SpringPopupMenuItem(
-            value: 'show_ip',
-            label: 'IP 属地：$effectiveIpLoc',
-            icon: Icons.location_on_outlined,
           ),
         if (onOnlyThisAuthor != null)
           SpringPopupMenuItem(
@@ -240,18 +191,6 @@ class ReplyCard extends ConsumerWidget {
     switch (action) {
       case 'profile':
         onViewProfile?.call();
-      case 'query_ip':
-        if (anchorContext.mounted) {
-          await _queryIpLocation(anchorContext, ref, uidKey, displayName);
-        }
-      case 'show_ip':
-        if (anchorContext.mounted && effectiveIpLoc != null) {
-          final messenger = ScaffoldMessenger.maybeOf(anchorContext);
-          messenger?.hideCurrentSnackBar();
-          messenger?.showSnackBar(
-            SnackBar(content: Text('$displayName · IP 属地：$effectiveIpLoc')),
-          );
-        }
       case 'only_author':
         onOnlyThisAuthor?.call();
       case 'pm':
@@ -337,11 +276,7 @@ class ReplyCard extends ConsumerWidget {
                           final s = ref.read(settingsProvider);
                           _showAvatarMenu(
                             avatarCtx,
-                            ref,
                             uidKey,
-                            displayName,
-                            effectiveIpLoc,
-                            showFloorIpLocation,
                             isFollowed,
                             userNote != null && userNote.isNotEmpty,
                             s.followedUsers.length,
@@ -536,20 +471,6 @@ class ReplyCard extends ConsumerWidget {
                       onSelected: (v) {
                         if (v == 'like') onLike();
                         if (v == 'dislike') onDislike();
-                        if (v == 'query_ip') {
-                          _queryIpLocation(context, ref, uidKey, displayName);
-                        }
-                        if (v == 'show_ip' && effectiveIpLoc != null) {
-                          final messenger = ScaffoldMessenger.maybeOf(context);
-                          messenger?.hideCurrentSnackBar();
-                          messenger?.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                '$displayName · IP 属地：$effectiveIpLoc',
-                              ),
-                            ),
-                          );
-                        }
                         if (v == 'card') onGenerateCard?.call();
                         if (v == 'block') onBlockUser?.call();
                       },
@@ -564,20 +485,6 @@ class ReplyCard extends ConsumerWidget {
                           icon: Icons.thumb_down_outlined,
                           label: '反对 (${reply.score2 ?? 0})',
                         ),
-                        if (uidKey.isNotEmpty && effectiveIpLoc == null)
-                          const SpringPopupMenuItem(
-                            value: 'query_ip',
-                            icon: Icons.location_on_outlined,
-                            label: '查 IP 属地',
-                          ),
-                        if (uidKey.isNotEmpty &&
-                            effectiveIpLoc != null &&
-                            !showFloorIpLocation)
-                          SpringPopupMenuItem(
-                            value: 'show_ip',
-                            icon: Icons.location_on_outlined,
-                            label: 'IP 属地：$effectiveIpLoc',
-                          ),
                         if (onGenerateCard != null)
                           const SpringPopupMenuItem(
                             value: 'card',
