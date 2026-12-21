@@ -38,7 +38,7 @@ class ForumDetailPage extends ConsumerStatefulWidget {
 class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
     with TopicActionMixin<ForumDetailPage> {
   final List<Topic> _topics = [];
-  List<Forum> _subForums = [];
+  List<ChildForum> _subForums = [];
   int _page = 1;
   int _maxPage = 1;
   bool _loading = true;
@@ -85,6 +85,61 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
   @override
   void onTopicBlocked(BlockedTopicRule rule) {
     setState(() => _expandedBlocked.remove(rule.tid));
+  }
+
+  void _openSubForum(ChildForum sf, {Rect? sourceRect}) {
+    Navigator.of(context).push(
+      SourceContainerPageRoute<void>(
+        sourceRect: sourceRect,
+        sourceBorderRadius: 14.0,
+        builder: (_) => ForumDetailPage(
+          fid: sf.fid,
+          title: sf.name,
+          type: sf.type,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSubForumManager() async {
+    if (_subForums.isEmpty) return;
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _SubForumManagerSheet(
+        parentFid: widget.fid,
+        initialSubForums: _subForums,
+        onToggleVisible: (sf, nextVisible) async {
+          final subTid = sf.tid;
+          if (subTid == null || subTid == 0) {
+            throw const FormatException('该子版块不支持切换展示状态');
+          }
+          await ref.read(forumRepositoryProvider).setSubForumVisible(
+                parentFid: widget.fid,
+                subTid: subTid,
+                visible: nextVisible,
+              );
+          if (!mounted) return;
+          setState(() {
+            _subForums = [
+              for (final item in _subForums)
+                if (item.identity == sf.identity)
+                  item.copyWith(selected: nextVisible)
+                else
+                  item,
+            ];
+          });
+        },
+        onOpenSubForum: (sf) {
+          Navigator.of(context).pop(false);
+          _openSubForum(sf);
+        },
+      ),
+    );
+    if (changed == true && mounted) {
+      await _load(refresh: true);
+    }
   }
 
   void _openTopic(
@@ -230,26 +285,31 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                     vertical: 6,
                   ),
                   scrollDirection: Axis.horizontal,
-                  itemCount: _subForums.length,
+                  itemCount: _subForums.length + 1,
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
-                    final sf = _subForums[index];
+                    if (index == 0) {
+                      return ActionChip(
+                        avatar: const Icon(Icons.tune_outlined, size: 16),
+                        label: const Text('展示设置'),
+                        onPressed: _openSubForumManager,
+                      );
+                    }
+                    final sf = _subForums[index - 1];
+                    final scheme = Theme.of(context).colorScheme;
                     return Builder(
                       builder: (itemCtx) => ActionChip(
+                        avatar: sf.selected
+                            ? Icon(
+                                Icons.check_circle,
+                                size: 15,
+                                color: scheme.primary,
+                              )
+                            : null,
                         label: Text(sf.name),
                         onPressed: () {
                           final rect = captureWidgetRect(itemCtx);
-                          Navigator.of(context).push(
-                            SourceContainerPageRoute<void>(
-                              sourceRect: rect,
-                              sourceBorderRadius: 14.0,
-                              builder: (_) => ForumDetailPage(
-                                fid: sf.fid,
-                                title: sf.name,
-                                type: sf.type,
-                              ),
-                            ),
-                          );
+                          _openSubForum(sf, sourceRect: rect);
                         },
                       ),
                     );
@@ -374,6 +434,203 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
               embedded: true,
               onClose: () => setState(() => _selectedTopic = null),
             ),
+    );
+  }
+}
+
+class _SubForumManagerSheet extends StatefulWidget {
+  const _SubForumManagerSheet({
+    required this.parentFid,
+    required this.initialSubForums,
+    required this.onToggleVisible,
+    required this.onOpenSubForum,
+  });
+
+  final int parentFid;
+  final List<ChildForum> initialSubForums;
+  final Future<void> Function(ChildForum subForum, bool visible) onToggleVisible;
+  final void Function(ChildForum subForum) onOpenSubForum;
+
+  @override
+  State<_SubForumManagerSheet> createState() => _SubForumManagerSheetState();
+}
+
+class _SubForumManagerSheetState extends State<_SubForumManagerSheet> {
+  late List<ChildForum> _items;
+  final Set<String> _busyKeys = {};
+  bool _changed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _items = List<ChildForum>.of(widget.initialSubForums);
+  }
+
+  Future<void> _toggle(ChildForum sf, bool nextVal) async {
+    final key = sf.identity.storageKey;
+    if (_busyKeys.contains(key)) return;
+    setState(() => _busyKeys.add(key));
+    try {
+      await widget.onToggleVisible(sf, nextVal);
+      if (!mounted) return;
+      setState(() {
+        _changed = true;
+        _items = [
+          for (final item in _items)
+            if (item.identity == sf.identity)
+              item.copyWith(selected: nextVal)
+            else
+              item,
+        ];
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('设置失败：$e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busyKeys.remove(key));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final selectedCount = _items.where((e) => e.selected).length;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_changed);
+      },
+      child: SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.72,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '子版块展示设置（已选 $selectedCount/${_items.length}）',
+                            style: textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '勾选要在当前版面显示的合集与子版块，点右侧箭头可直接进入',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(_changed),
+                      child: const Text('完成'),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  itemCount: _items.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final sf = _items[index];
+                    final key = sf.identity.storageKey;
+                    final busy = _busyKeys.contains(key);
+                    final canToggle = sf.tid != null && sf.tid! > 0;
+                    return ListTile(
+                      leading: busy
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Padding(
+                                padding: EdgeInsets.all(2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : Checkbox(
+                              value: sf.selected,
+                              onChanged: canToggle
+                                  ? (v) {
+                                      if (v != null) _toggle(sf, v);
+                                    }
+                                  : null,
+                            ),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              sf.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (sf.type == 1) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.secondaryContainer,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '合集',
+                                style: textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  color: scheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: sf.desc != null && sf.desc!.isNotEmpty
+                          ? Text(
+                              sf.desc!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          : (!canToggle ? const Text('仅支持点击进入') : null),
+                      onTap: canToggle && !busy
+                          ? () => _toggle(sf, !sf.selected)
+                          : () => widget.onOpenSubForum(sf),
+                      trailing: IconButton(
+                        tooltip: '进入${sf.name}',
+                        icon: const Icon(Icons.chevron_right),
+                        onPressed: () => widget.onOpenSubForum(sf),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

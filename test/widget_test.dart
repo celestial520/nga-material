@@ -1101,7 +1101,7 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
       await tester.pumpAndSettle();
 
       expect(find.text('完成'), findsOneWidget);
-      expect(find.text('拖动版块调整排序 · 点 × 移除收藏'), findsOneWidget);
+      expect(find.text('按住版块拖动排序 · 可上下滑动 · 点 × 移除'), findsOneWidget);
 
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
@@ -1149,7 +1149,7 @@ commonui.postArg.proc(1,\$('postcontainer1'),\$('postsubject1'),\$('postcontent1
         final gesture = await tester.startGesture(
           tester.getCenter(find.byKey(k1)),
         );
-        await tester.pump(const Duration(milliseconds: 40));
+        await tester.pump(const Duration(milliseconds: 200));
         await gesture.moveBy(const Offset(24, 0));
         await tester.pump(const Duration(milliseconds: 40));
         await gesture.moveTo(target);

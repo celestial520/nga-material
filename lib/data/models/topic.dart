@@ -41,7 +41,7 @@ class TopicListData {
     final forumMap =
         asJsonIndexedMapOrNull(map['__F'], 'TopicListData.__F') ?? {};
     return TopicListData(
-      forum: ForumInfo.fromJson(forumMap),
+      forum: ForumInfo.fromJson(forumMap, selectedForumRaw: map['__SELECTED_FORUM']),
       rows: asJsonInt(map['__ROWS']),
       topics: topics,
       currentRows: asJsonInt(map['__T__ROWS']) ?? topics.length,
@@ -217,7 +217,7 @@ class ForumInfo {
   final int? fid;
   final List<ChildForum> subForums;
 
-  factory ForumInfo.fromJson(Map map) {
+  factory ForumInfo.fromJson(Map map, {Object? selectedForumRaw}) {
     final subForums = <ChildForum>[];
     final rawSubForums = asJsonIndexedMapOrNull(
       map['sub_forums'],
@@ -225,7 +225,7 @@ class ForumInfo {
     );
     final parentFid = asJsonInt(map['fid']);
     if (rawSubForums != null) {
-      final selectedForum = map['__SELECTED_FORUM'];
+      final selectedForum = map['__SELECTED_FORUM'] ?? selectedForumRaw;
       final selectedIds = selectedForum is String
           ? selectedForum.split(',').map(asJsonInt).whereType<int>().toSet()
           : const <int>{};

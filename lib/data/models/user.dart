@@ -1,3 +1,4 @@
+import '../../core/code_utils.dart' as code_utils;
 import '../../core/json_cast.dart';
 
 class User {
@@ -17,6 +18,7 @@ class User {
     this.rvrc,
     this.money,
     this.signature,
+    this.ipLoc,
   });
 
   int? uid;
@@ -34,6 +36,7 @@ class User {
   final int? rvrc;
   final int? money;
   final String? signature;
+  final String? ipLoc;
 
   factory User.fromJson(Map<String, dynamic> map) {
     final parsedAvatar = _parseAvatarField(map['avatar']);
@@ -53,6 +56,7 @@ class User {
       rvrc: asJsonInt(map['rvrc']),
       money: asJsonInt(map['money']),
       signature: map['signature']?.toString(),
+      ipLoc: _parseIpLocation(map),
     );
   }
 
@@ -73,6 +77,7 @@ class User {
         if (rvrc != null) 'rvrc': rvrc,
         if (money != null) 'money': money,
         if (signature != null) 'signature': signature,
+        if (ipLoc != null && ipLoc!.isNotEmpty) 'ipLoc': ipLoc,
       };
 
   String get displayReputation => '${rvrc != null ? rvrc! / 10.0 : 0.0}';
@@ -113,6 +118,7 @@ class UserInfo {
     this.fame,
     this.money,
     this.reputation = const [],
+    this.ipLoc,
   });
 
   final int? uid;
@@ -125,6 +131,7 @@ class UserInfo {
   final int? fame;
   final int? money;
   final List<ForumReputation> reputation;
+  final String? ipLoc;
 
   factory UserInfo.fromJson(Map map) {
     final repList = <ForumReputation>[];
@@ -152,8 +159,16 @@ class UserInfo {
       fame: asJsonInt(map['fame']),
       money: asJsonInt(map['money']),
       reputation: repList,
+      ipLoc: _parseIpLocation(map),
     );
   }
+}
+
+String? _parseIpLocation(Map map) {
+  final raw = map['ipLoc'] ?? map['ip_loc'] ?? map['iploc'];
+  if (raw == null) return null;
+  final cleaned = code_utils.unescapeHtml(raw.toString()).trim();
+  return cleaned.isEmpty ? null : cleaned;
 }
 
 class ForumReputation {

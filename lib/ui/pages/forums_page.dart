@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,6 +58,67 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   /// 上一次触发让位的时间，用于给 `onMove` 降温。
   DateTime? _lastSwapAt;
 
+  final ScrollController _favScrollCtrl = ScrollController();
+  final GlobalKey _favGridKey = GlobalKey();
+  Timer? _autoScrollTimer;
+  double _autoScrollDelta = 0;
+
+  @override
+  void dispose() {
+    _stopAutoScroll();
+    _favScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _stopAutoScroll() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    _autoScrollDelta = 0;
+  }
+
+  void _handleDragAutoScroll(Offset globalPosition) {
+    final box = _favGridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !_favScrollCtrl.hasClients) {
+      _stopAutoScroll();
+      return;
+    }
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    const edgeExtent = 72.0;
+    double delta = 0;
+    if (globalPosition.dy < top + edgeExtent) {
+      final ratio = ((top + edgeExtent - globalPosition.dy) / edgeExtent)
+          .clamp(0.2, 1.0);
+      delta = -14.0 * ratio;
+    } else if (globalPosition.dy > bottom - edgeExtent) {
+      final ratio = ((globalPosition.dy - (bottom - edgeExtent)) / edgeExtent)
+          .clamp(0.2, 1.0);
+      delta = 14.0 * ratio;
+    }
+    if (delta == 0) {
+      _stopAutoScroll();
+      return;
+    }
+    _autoScrollDelta = delta;
+    _autoScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) {
+        if (!mounted || !_favScrollCtrl.hasClients || _autoScrollDelta == 0) {
+          _stopAutoScroll();
+          return;
+        }
+        final pos = _favScrollCtrl.position;
+        final next = (pos.pixels + _autoScrollDelta).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if ((next - pos.pixels).abs() > 0.1) {
+          _favScrollCtrl.jumpTo(next);
+        }
+      },
+    );
+  }
+
   void _openForum(BuildContext context, Forum forum, {Rect? sourceRect}) {
     Navigator.of(context).push(
       SourceContainerPageRoute<void>(
@@ -81,6 +144,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   }
 
   Future<void> _finishEditMode() async {
+    _stopAutoScroll();
     final ordered = _draftFavs;
     setState(() {
       _editingFavs = false;
@@ -99,6 +163,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   }
 
   void _endDrag() {
+    _stopAutoScroll();
     if (!mounted || (_draggingIdentity == null && _lastSwapAt == null)) return;
     setState(() {
       _draggingIdentity = null;
@@ -155,6 +220,8 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
   /// 我的收藏网格：编辑态禁用下拉刷新，其余态支持下拉同步账号收藏。
   Widget _buildFavouriteGrid(List<Forum> activeForums, ColorScheme scheme) {
     final grid = GridView.builder(
+      key: _favGridKey,
+      controller: _favScrollCtrl,
       padding: const EdgeInsets.all(14),
       scrollCacheExtent: ScrollCacheExtent.pixels(1000),
       physics: _kForumScrollPhysics,
@@ -206,9 +273,12 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
               }
               _reorderDraft(moved, dragKey);
             },
-            builder: (context, _, _) => Draggable<String>(
+            builder: (context, _, _) => LongPressDraggable<String>(
               data: dragKey,
+              delay: const Duration(milliseconds: 160),
               onDragStarted: () => _startDrag(dragKey),
+              onDragUpdate: (details) =>
+                  _handleDragAutoScroll(details.globalPosition),
               onDragEnd: (_) => _endDrag(),
               onDragCompleted: _endDrag,
               onDraggableCanceled: (_, _) => _endDrag(),
@@ -337,7 +407,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                '拖动版块调整排序 · 点 × 移除收藏',
+                                '按住版块拖动排序 · 可上下滑动 · 点 × 移除',
                                 style: Theme.of(context).textTheme.bodySmall
                                     ?.copyWith(
                                       color: scheme.onSecondaryContainer,

@@ -244,4 +244,38 @@ class ForumRepository {
     });
     return forums;
   }
+
+  /// 设置子版块/合集是否在主板面主题列表中展示。
+  ///
+  /// NGA 服务端以 `add_to_block_tids` 维护屏蔽列表：
+  /// `visible == true` 传 `del=<subTid>`（展示），`visible == false` 传 `add=<subTid>`（隐藏）。
+  Future<void> setSubForumVisible({
+    required int parentFid,
+    required int subTid,
+    required bool visible,
+  }) async {
+    final user = await _loadDefaultUser();
+    if (user == null) {
+      throw const FormatException('请先登录后再设置子版块展示');
+    }
+    final actionKey = visible ? 'del' : 'add';
+    final response = await _dio.post<dynamic>(
+      'nuke.php?__lib=user_option&__act=set&__output=8',
+      data:
+          '__lib=user_option&__act=set&raw=3&fid=$parentFid&type=1&info=add_to_block_tids&$actionKey=$subTid',
+      options: Options(contentType: Headers.formUrlEncodedContentType),
+    );
+    final data = response.data;
+    if (data is Map) {
+      final err = data['error'];
+      if (err is Map && err.isNotEmpty) {
+        final msg = err.values.first?.toString().trim();
+        if (msg != null && msg.isNotEmpty) {
+          throw FormatException(msg);
+        }
+      } else if (err is String && err.trim().isNotEmpty) {
+        throw FormatException(err.trim());
+      }
+    }
+  }
 }

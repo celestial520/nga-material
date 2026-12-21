@@ -126,25 +126,39 @@ class SettingsPage extends ConsumerWidget {
           const SizedBox(height: 18),
           const _SectionTitle('阅读设置'),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.account_tree_outlined),
-              title: const Text('默认帖子阅读样式'),
-              subtitle: Text(
-                settings.threadReadMode == ThreadReadMode.tree
-                    ? '递进树：楼中楼按回复关系分层展示'
-                    : '常规列表：楼层按时间顺序平铺',
-              ),
-              trailing: DropdownButton<ThreadReadMode>(
-                value: settings.threadReadMode,
-                underline: const SizedBox.shrink(),
-                onChanged: (m) {
-                  if (m != null) notifier.setThreadReadMode(m);
-                },
-                items: [
-                  for (final mode in ThreadReadMode.values)
-                    DropdownMenuItem(value: mode, child: Text(mode.label)),
-                ],
-              ),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.account_tree_outlined),
+                  title: const Text('默认帖子阅读样式'),
+                  subtitle: Text(
+                    settings.threadReadMode == ThreadReadMode.tree
+                        ? '递进树：楼中楼按回复关系分层展示'
+                        : '常规列表：楼层按时间顺序平铺',
+                  ),
+                  trailing: DropdownButton<ThreadReadMode>(
+                    value: settings.threadReadMode,
+                    underline: const SizedBox.shrink(),
+                    onChanged: (m) {
+                      if (m != null) notifier.setThreadReadMode(m);
+                    },
+                    items: [
+                      for (final mode in ThreadReadMode.values)
+                        DropdownMenuItem(value: mode, child: Text(mode.label)),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(Icons.location_on_outlined),
+                  title: const Text('楼层显示 IP 属地'),
+                  subtitle: const Text(
+                    '有属地数据时在楼层直接展示；关闭后可在菜单或用户主页查看',
+                  ),
+                  value: settings.showFloorIpLocation,
+                  onChanged: (value) => notifier.setShowFloorIpLocation(value),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 18),

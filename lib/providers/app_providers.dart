@@ -46,6 +46,7 @@ class AppSettingsState {
     this.autoCheckUpdate = true,
     this.lastCheckInByUid = const {},
     this.threadReadMode = ThreadReadMode.list,
+    this.showFloorIpLocation = true,
   });
 
   final ThemeMode themeMode;
@@ -77,6 +78,9 @@ class AppSettingsState {
   /// 帖子默认阅读样式（列表 / 递进树，默认列表）。
   final ThreadReadMode threadReadMode;
 
+  /// 接口返回 IP 属地时是否在楼层中直接展示（默认开启）。
+  final bool showFloorIpLocation;
+
   AppSettingsState copyWith({
     ThemeMode? themeMode,
     AppColorPreset? colorPreset,
@@ -96,6 +100,7 @@ class AppSettingsState {
     bool? autoCheckUpdate,
     Map<String, String>? lastCheckInByUid,
     ThreadReadMode? threadReadMode,
+    bool? showFloorIpLocation,
   }) => AppSettingsState(
         themeMode: themeMode ?? this.themeMode,
         colorPreset: colorPreset ?? this.colorPreset,
@@ -115,6 +120,7 @@ class AppSettingsState {
         autoCheckUpdate: autoCheckUpdate ?? this.autoCheckUpdate,
         lastCheckInByUid: lastCheckInByUid ?? this.lastCheckInByUid,
         threadReadMode: threadReadMode ?? this.threadReadMode,
+        showFloorIpLocation: showFloorIpLocation ?? this.showFloorIpLocation,
       );
 }
 
@@ -137,6 +143,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _kAutoCheckUpdate = 'settings_auto_check_update';
   static const _kLastCheckInByUid = 'settings_last_check_in_by_uid';
   static const _kThreadReadMode = 'settings_thread_read_mode';
+  static const _kShowFloorIpLocation = 'settings_show_floor_ip_location';
 
   /// 与 settings_page.dart 的 Slider 完全一致的缩放上下限。
   static const double minFontScale = 0.85;
@@ -195,6 +202,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       threadReadMode: ThreadReadMode.fromKey(
         prefs.getString(_kThreadReadMode),
       ),
+      showFloorIpLocation: prefs.getBool(_kShowFloorIpLocation) ?? true,
     );
   }
 
@@ -214,6 +222,14 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
         .read(appStorageProvider)
         .prefs
         .setString(_kThreadReadMode, mode.key);
+  }
+
+  Future<void> setShowFloorIpLocation(bool value) async {
+    state = state.copyWith(showFloorIpLocation: value);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setBool(_kShowFloorIpLocation, value);
   }
 
   /// 记录某个 uid 的签到日期，仅当该 uid 当天尚未签到时写入。
@@ -416,6 +432,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       'autoCheckIn': state.autoCheckIn,
       'autoCheckUpdate': state.autoCheckUpdate,
       'threadReadMode': state.threadReadMode.key,
+      'showFloorIpLocation': state.showFloorIpLocation,
       'blockUsers': List<String>.of(state.blockUsers),
       'blockWords': List<String>.of(state.blockWords),
       'followedUsers': Map<String, String>.of(state.followedUsers),
@@ -523,6 +540,13 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       await prefs.setString(_kThreadReadMode, threadReadMode.key);
     }
 
+    var showFloorIpLocation = state.showFloorIpLocation;
+    final showFloorIpLocationRaw = map['showFloorIpLocation'];
+    if (showFloorIpLocationRaw is bool) {
+      showFloorIpLocation = showFloorIpLocationRaw;
+      await prefs.setBool(_kShowFloorIpLocation, showFloorIpLocation);
+    }
+
     List<String> readStringList(Object? raw) {
       if (raw is! List) return const <String>[];
       final result = <String>[];
@@ -595,6 +619,7 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
       autoCheckIn: autoCheckIn,
       autoCheckUpdate: autoCheckUpdate,
       threadReadMode: threadReadMode,
+      showFloorIpLocation: showFloorIpLocation,
       blockUsers: blockUsers,
       blockWords: blockWords,
       followedUsers: followedUsers,
@@ -845,3 +870,35 @@ final savedTopicIdsProvider = FutureProvider<Set<int>>((ref) async {
   final records = await ref.watch(savedTopicStoreProvider).list();
   return {for (final r in records) r.tid};
 });
+
+/// 会话级用户 IP 属地缓存（手动点击查询或访问用户主页后写入，避免重复触发 NGA ucp 限流）。
+class UserIpLocationCacheNotifier extends Notifier<Map<String, String>> {
+  @override
+  Map<String, String> build() => const {};
+
+  void remember(String uid, String? ipLoc) {
+    final key = uid.trim();
+    final value = ipLoc?.trim() ?? '';
+    if (key.isEmpty || value.isEmpty || state[key] == value) return;
+    state = {...state, key: value};
+  }
+
+  Future<String?> lookup(String uid) async {
+    final key = uid.trim();
+    if (key.isEmpty) return null;
+    final existing = state[key];
+    if (existing != null && existing.isNotEmpty) return existing;
+    final info = await ref.read(userRepositoryProvider).getUserInfoByUid(key);
+    final loc = info.ipLoc?.trim();
+    if (loc != null && loc.isNotEmpty) {
+      remember(key, loc);
+      return loc;
+    }
+    return null;
+  }
+}
+
+final userIpLocationCacheProvider =
+    NotifierProvider<UserIpLocationCacheNotifier, Map<String, String>>(
+      UserIpLocationCacheNotifier.new,
+    );

@@ -36,9 +36,17 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage> {
 
   void _load() {
     final repo = ref.read(userRepositoryProvider);
-    _userFuture = widget.uid != null && widget.uid!.isNotEmpty
+    final future = widget.uid != null && widget.uid!.isNotEmpty
         ? repo.getUserInfoByUid(widget.uid!)
         : repo.getUserInfoByName(widget.username ?? '');
+    _userFuture = future.then((info) {
+      if (mounted && info.uid != null && info.ipLoc != null) {
+        ref
+            .read(userIpLocationCacheProvider.notifier)
+            .remember('${info.uid}', info.ipLoc);
+      }
+      return info;
+    });
   }
 
   @override
@@ -264,6 +272,8 @@ class _ProfileHeader extends StatelessWidget {
                         Text(
                           '注册 ${code_utils.formatPostDate(info.registerDate! * 1000)}',
                         ),
+                      if (info.ipLoc != null && info.ipLoc!.isNotEmpty)
+                        Text('IP 属地 ${info.ipLoc}'),
                     ],
                   ),
                 ],
