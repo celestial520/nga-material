@@ -43,7 +43,6 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
   int _maxPage = 1;
   bool _loading = true;
   bool _loadingMore = false;
-  bool _recommendOnly = false;
   Object? _error;
   SelectedTopic? _selectedTopic;
   final ScrollController _scrollCtrl = ScrollController();
@@ -190,7 +189,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
       final data = await ref.read(topicRepositoryProvider).getTopicList(
             fid: widget.fid,
             page: targetPage,
-            recommend: _recommendOnly,
+            recommend: false,
             type: widget.type,
           );
       if (!mounted) return;
@@ -253,14 +252,6 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                 onPressed: _openSubForumManager,
                 icon: const Icon(Icons.tune_outlined),
               ),
-            IconButton(
-              tooltip: _recommendOnly ? '全部主题' : '只看精华',
-              onPressed: () {
-                setState(() => _recommendOnly = !_recommendOnly);
-                _load(refresh: true);
-              },
-              icon: Icon(_recommendOnly ? Icons.star : Icons.star_outline),
-            ),
             IconButton(
               tooltip: '版内搜索',
               onPressed: () {
