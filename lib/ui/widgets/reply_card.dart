@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,7 @@ import '../../core/page_transitions.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
 import '../../data/models/vote.dart';
+import '../../parser/content_parser.dart';
 import '../../providers/app_providers.dart';
 import 'nga_html_view.dart';
 import 'poll_card.dart';
@@ -468,9 +470,37 @@ class ReplyCard extends ConsumerWidget {
                         size: 18,
                         color: scheme.onSurfaceVariant,
                       ),
-                      onSelected: (v) {
+                      onSelected: (v) async {
                         if (v == 'like') onLike();
                         if (v == 'dislike') onDislike();
+                        if (v == 'copy') {
+                          final body = NgaContentParser.extractPlainText(
+                            contentOverride ?? reply.content,
+                          );
+                          final subj =
+                              (reply.subject != null &&
+                                  reply.subject!.trim().isNotEmpty &&
+                                  reply.lou != 0)
+                              ? code_utils.unescapeHtml(reply.subject!).trim()
+                              : '';
+                          final text = [
+                            if (subj.isNotEmpty) subj,
+                            if (body.isNotEmpty) body,
+                          ].join('\n');
+                          final messenger = ScaffoldMessenger.maybeOf(context);
+                          if (text.isEmpty) {
+                            messenger?.showSnackBar(
+                              const SnackBar(content: Text('该楼层无可复制的文字')),
+                            );
+                            return;
+                          }
+                          await Clipboard.setData(ClipboardData(text: text));
+                          if (!context.mounted) return;
+                          messenger?.hideCurrentSnackBar();
+                          messenger?.showSnackBar(
+                            const SnackBar(content: Text('已复制楼层内容')),
+                          );
+                        }
                         if (v == 'card') onGenerateCard?.call();
                         if (v == 'block') onBlockUser?.call();
                       },
@@ -484,6 +514,11 @@ class ReplyCard extends ConsumerWidget {
                           value: 'dislike',
                           icon: Icons.thumb_down_outlined,
                           label: '反对 (${reply.score2 ?? 0})',
+                        ),
+                        const SpringPopupMenuItem(
+                          value: 'copy',
+                          icon: Icons.copy_outlined,
+                          label: '复制内容',
                         ),
                         if (onGenerateCard != null)
                           const SpringPopupMenuItem(
@@ -532,7 +567,7 @@ class ReplyCard extends ConsumerWidget {
                     reply.subject!.trim().isNotEmpty &&
                     reply.lou != 0) ...[
                   const SizedBox(height: 8),
-                  Text(
+                  SelectableText(
                     code_utils.unescapeHtml(reply.subject!),
                     style: textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w600,

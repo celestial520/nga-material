@@ -1,7 +1,7 @@
 name: nga_material
 description: "A modern Material Design 3 third-party client for NGA forums (Phone & Tablet adaptive)."
 publish_to: 'none'
-version: 2.0.25+52
+version: 2.0.26+53
 
 environment:
   sdk: ^3.14.3

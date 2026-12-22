@@ -179,6 +179,62 @@ class NgaContentParser {
     return text;
   }
 
+  /// 提取用于「复制楼层内容」的完整纯文本（保留链接原文与折叠正文，剥离标签）。
+  static String extractPlainText(String content) {
+    if (content.isEmpty) return '';
+    var text = code_utils.unescapeHtml(content);
+    text = text
+        .replaceAll(_htmlScriptStyleRegex, '')
+        .replaceAll(_htmlCommentRegex, '')
+        .replaceAll(_htmlBreakRegex, '\n')
+        .replaceAll(_htmlTagStripRegex, '')
+        .replaceAll('\u00A0', ' ');
+
+    text = text
+        .replaceAll(_LesserNukeParser._tagRegex, '')
+        .replaceAll(_dictSnippetRegex, '')
+        .replaceAll(_headlineSnippetRegex, '')
+        .replaceAll(_randomBlockSnippetRegex, '')
+        .replaceAllMapped(
+          RegExp(r'\[collapse(?:=([^\]]*))?\](.*?)\[/collapse\]',
+              caseSensitive: false, dotAll: true),
+          (m) {
+            final title = (m.group(1) ?? '').trim();
+            final body = (m.group(2) ?? '').trim();
+            if (title.isEmpty) return body;
+            return body.isEmpty ? title : '$title\n$body';
+          },
+        )
+        .replaceAllMapped(
+          RegExp(r'\[url=([^\]]+)\](.*?)\[/url\]',
+              caseSensitive: false, dotAll: true),
+          (m) {
+            final href = (m.group(1) ?? '').trim();
+            final label = (m.group(2) ?? '').trim();
+            if (label.isEmpty || label == href) return href;
+            return '$label ($href)';
+          },
+        )
+        .replaceAllMapped(
+          RegExp(r'\[url\](.*?)\[/url\]', caseSensitive: false, dotAll: true),
+          (m) => (m.group(1) ?? '').trim(),
+        )
+        .replaceAll(_imgSnippetRegex, '[图片]')
+        .replaceAll(_attachSnippetRegex, '[附件]')
+        .replaceAll(_flashSnippetRegex, '[音视频]')
+        .replaceAllMapped(_uidSnippetRegex, (m) => m.group(1) ?? '')
+        .replaceAllMapped(_atSnippetRegex, (m) => '@${m.group(1) ?? ''}')
+        .replaceAll(_strayQuoteTagRegex, '')
+        .replaceAll(_redundantBbCodeRegex, '')
+        .replaceAll(RegExp(r'\[/?[a-zA-Z]+(?:=[^\]]*)?\]'), '');
+
+    return text
+        .replaceAll('\r\n', '\n')
+        .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+  }
+
   static final _referencedPidRegex = RegExp(
     r'\[pid=(\d+),\d*,\d*\]',
     caseSensitive: false,

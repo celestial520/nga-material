@@ -136,7 +136,7 @@ class NgaHtml extends StatelessWidget {
       color: scheme.onSurfaceVariant,
     );
 
-    return HtmlWidget(
+    final widget = HtmlWidget(
       html,
       textStyle: textStyle,
       buildAsync: false,
@@ -211,6 +211,8 @@ class NgaHtml extends StatelessWidget {
         return true;
       },
     );
+    if (isShareCard) return widget;
+    return SelectionArea(child: widget);
   }
 }
 
