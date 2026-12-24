@@ -600,6 +600,13 @@ class HupuParser {
           (quoteList != null && quoteList.isNotEmpty
               ? _asMap(quoteList.first)
               : null);
+      final quotePid = _readString(
+        quoteMap,
+        const ['pid', 'id', 'replyId', 'quotePid'],
+      ).ifEmpty(
+        () => _readString(map, const ['quotePid', 'quoteId', 'parentId', 'replyPid']),
+      ).nullIfEmpty;
+      final quoteFloorVal = _readInt(quoteMap, const ['floor', 'lou']);
       final quoteAuthor = _readString(
         quoteMap,
         const ['username', 'userName', 'author', 'header'],
@@ -635,12 +642,39 @@ class HupuParser {
             const ['lightCount', 'lights', 'light_count', 'praiseNum'],
           ),
           isOp: isOp,
+          quotePid: quotePid,
+          quoteFloor: quoteFloorVal > 0 ? quoteFloorVal : null,
           quoteAuthor: quoteAuthor,
           quoteContentHtml: quoteContent,
         ),
       );
     }
     return list;
+  }
+
+  /// 从虎扑 HTML 正文中提取去重后的图片链接列表（供全贴图集与大图预览使用）。
+  static List<String> extractImageUrls(String html) {
+    if (html.trim().isEmpty) return const [];
+    final doc = html_parser.parseFragment(html);
+    final seen = <String>{};
+    final urls = <String>[];
+    for (final img in doc.querySelectorAll('img')) {
+      final raw =
+          img.attributes['src'] ??
+          img.attributes['data-original'] ??
+          img.attributes['data-origin'] ??
+          img.attributes['data-src'] ??
+          '';
+      final normalized = _normalizeUrl(raw);
+      if (normalized.isEmpty) continue;
+      if (!normalized.startsWith('http://') && !normalized.startsWith('https://')) {
+        continue;
+      }
+      if (seen.add(normalized)) {
+        urls.add(normalized);
+      }
+    }
+    return urls;
   }
 
   static String _cleanPlainTitle(String raw) {

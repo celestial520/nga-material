@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +11,7 @@ import '../../../providers/app_providers.dart';
 import '../../widgets/error_retry_view.dart';
 import 'hupu_topic_detail_page.dart';
 
-/// 虎扑版块帖子列表页（支持下拉刷新、触底加载更多与平板双栏）。
+/// 虎扑版块帖子列表页（支持收藏切换、点击预取、已读置灰、触底加载更多与平板双栏）。
 class HupuBoardPage extends ConsumerStatefulWidget {
   const HupuBoardPage({
     super.key,
@@ -110,12 +112,41 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
     }
   }
 
+  Future<void> _toggleBoardFavourite() async {
+    final preset = kHupuDefaultBoards.where((b) => b.slug == widget.slug);
+    final board = preset.isNotEmpty
+        ? preset.first
+        : HupuBoard(
+            slug: widget.slug,
+            name: widget.title,
+            category: '自定义',
+            description: 'bbs.hupu.com/${widget.slug}',
+          );
+    final added = await ref
+        .read(hupuFavouriteBoardsProvider.notifier)
+        .toggle(board);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 1),
+        content: Text(
+          added ? '已收藏「${board.name}」到我的版块' : '已取消收藏「${board.name}」',
+        ),
+      ),
+    );
+  }
+
   void _openTopic(
     BuildContext context,
     HupuTopic topic, {
     required bool isTwoPane,
     Rect? sourceRect,
   }) {
+    // 同步 NGA 提速机制：点击时即刻预取第 1 页并记录已读
+    ref.read(hupuRepositoryProvider).prefetchTopicDetail(topic.tid);
+    unawaited(
+      ref.read(hupuVisitedTopicIdsProvider.notifier).markVisited(topic.tid),
+    );
     if (isTwoPane) {
       setState(() => _selectedTopic = topic);
       return;
@@ -136,11 +167,23 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final favBoards = ref.watch(hupuFavouriteBoardsProvider);
+    final isFav = favBoards.any((b) => b.slug == widget.slug);
+    final visitedIds = ref.watch(hupuVisitedTopicIdsProvider);
+
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => Scaffold(
         appBar: AppBar(
           title: Text('虎扑 · ${widget.title}'),
           actions: [
+            IconButton(
+              tooltip: isFav ? '取消收藏版块' : '收藏到我的版块',
+              onPressed: _toggleBoardFavourite,
+              icon: Icon(
+                isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                color: isFav ? scheme.primary : null,
+              ),
+            ),
             IconButton(
               tooltip: '刷新',
               onPressed: () => _load(page: 1, reset: true),
@@ -181,6 +224,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                             topic: topic,
                             isSelected:
                                 isTwoPane && _selectedTopic?.tid == topic.tid,
+                            isVisited: visitedIds.contains(topic.tid),
                             onTap: () => _openTopic(
                               context,
                               topic,
@@ -255,7 +299,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   }
 }
 
-/// 虎扑帖子列表卡片，风格与 NGA 的 [TopicListTile] 保持一致。
+/// 虎扑帖子列表卡片，风格与 NGA 的 [TopicListTile] 保持一致（含已读置灰）。
 class HupuTopicCard extends ConsumerWidget {
   const HupuTopicCard({
     super.key,
@@ -263,12 +307,14 @@ class HupuTopicCard extends ConsumerWidget {
     required this.onTap,
     this.onTapWithRect,
     this.isSelected = false,
+    this.isVisited = false,
   });
 
   final HupuTopic topic;
   final VoidCallback onTap;
   final ValueChanged<Rect?>? onTapWithRect;
   final bool isSelected;
+  final bool isVisited;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -312,7 +358,12 @@ class HupuTopicCard extends ConsumerWidget {
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.titleSmall?.copyWith(
                             fontSize: baseTitleSize * listScale,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: isVisited
+                                ? FontWeight.w400
+                                : FontWeight.w500,
+                            color: isVisited
+                                ? scheme.onSurface.withValues(alpha: 0.52)
+                                : scheme.onSurface,
                             height: 1.35,
                           ),
                         ),

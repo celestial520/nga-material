@@ -50,6 +50,7 @@ class _FakeHupuRepository extends HupuRepository {
   Future<HupuTopicDetail> fetchTopicDetail(
     String tid, {
     int page = 1,
+    bool forceRefresh = false,
   }) async {
     return HupuTopicDetail(
           tid: tid,
@@ -404,9 +405,9 @@ window.\$\$data = {
       await tester.tap(find.text('虎扑'));
       await tester.pumpAndSettle();
 
-      expect(find.text('热榜精选'), findsOneWidget);
-      expect(find.text('虎扑版块'), findsOneWidget);
-      expect(find.text('步行街热榜测试帖'), findsOneWidget);
+      expect(find.text('我的版块'), findsOneWidget);
+      expect(find.text('全部版块'), findsOneWidget);
+      expect(find.text('步行街热榜'), findsOneWidget);
     });
 
     testWidgets('HupuTopicDetailPage renders OP, lights, SelectionArea, and copies text', (

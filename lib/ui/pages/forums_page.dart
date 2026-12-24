@@ -398,15 +398,15 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
             scrolledUnderElevation: 0,
             actions: [
               IconButton(
-                tooltip: '打开虎扑版块',
-                onPressed: () => showOpenCustomHupuBoardDialog(context),
+                tooltip: '添加虎扑版块',
+                onPressed: () => showOpenCustomHupuBoardDialog(context, ref: ref),
                 icon: const Icon(Icons.add),
               ),
             ],
             bottom: const TabBar(
               tabs: [
-                Tab(text: '热榜精选'),
-                Tab(text: '虎扑版块'),
+                Tab(text: '我的版块'),
+                Tab(text: '全部版块'),
               ],
             ),
           ),

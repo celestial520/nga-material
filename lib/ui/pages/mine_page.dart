@@ -9,6 +9,7 @@ import '../../providers/app_providers.dart';
 import '../widgets/import_cookies_dialog.dart';
 import 'about_page.dart';
 import 'backup_restore_page.dart';
+import 'hupu/hupu_login_page.dart';
 import 'login_page.dart';
 import 'logs_page.dart';
 import 'photo_preview_page.dart';
@@ -24,6 +25,7 @@ class MinePage extends ConsumerWidget {
     final activeUser = accountAsync.value?.activeUser;
     final accounts = accountAsync.value?.accounts ?? const [];
     final avatarUrl = ref.watch(activeUserAvatarProvider).value;
+    final hupuAccount = ref.watch(hupuAccountProvider);
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -162,6 +164,116 @@ class MinePage extends ConsumerWidget {
               ),
             ),
           ],
+          const SizedBox(height: 22),
+          Text(
+            '虎扑账号（独立隔离）',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: scheme.primary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 20,
+                        backgroundColor: hupuAccount != null
+                            ? scheme.errorContainer
+                            : scheme.surfaceContainerHighest,
+                        child: Text(
+                          '虎',
+                          style: TextStyle(
+                            color: hupuAccount != null
+                                ? scheme.onErrorContainer
+                                : scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              hupuAccount != null
+                                  ? hupuAccount.username
+                                  : '未登录虎扑（免登录可浏览）',
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              hupuAccount != null
+                                  ? '已绑定独立虎扑凭证（仅向 hupu.com 发送）'
+                                  : '登录后可点亮、回帖（风控时自动降级网页版）',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (hupuAccount != null)
+                        IconButton(
+                          tooltip: '退出虎扑账号',
+                          icon: const Icon(Icons.logout_outlined),
+                          onPressed: () async {
+                            await ref
+                                .read(hupuAccountProvider.notifier)
+                                .logout();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('已退出虎扑账号')),
+                              );
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => Navigator.of(context).push(
+                            SpringOptionPageRoute<bool>(
+                              builder: (_) => const HupuLoginPage(),
+                            ),
+                          ),
+                          icon: const Icon(Icons.login, size: 18),
+                          label: Text(
+                            hupuAccount == null ? '网页登录虎扑' : '重新登录虎扑',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final ok = await showImportHupuCookiesDialog(
+                              context,
+                              ref,
+                            );
+                            if (ok == true && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('虎扑 Cookies 已导入')),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.cookie_outlined, size: 18),
+                          label: const Text('导入虎扑 Cookies'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 22),
           Card(
             child: Column(

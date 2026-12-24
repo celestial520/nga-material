@@ -9,13 +9,16 @@ import '../../core/scroll_behavior.dart';
 import '../../data/models/favorite_folder.dart';
 import '../../data/models/saved_topic.dart';
 import '../../data/models/topic.dart';
+import '../../data/hupu/hupu_models.dart';
 import '../../data/models/topic_history.dart';
+import '../../data/sources/forum_source.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/favorite_folder_sheet.dart';
 import '../widgets/topic_action_mixin.dart';
 import '../widgets/topic_action_sheet.dart';
 import '../widgets/topic_list_tile.dart';
+import 'hupu/hupu_topic_detail_page.dart';
 import 'topic_detail_page.dart';
 import 'topic_route_helper.dart';
 
@@ -28,8 +31,31 @@ class FavouritesHistoryPage extends ConsumerStatefulWidget {
 }
 
 class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
+  ForumSource _source = ForumSource.nga;
   SelectedTopic? _selected;
   SavedTopicRecord? _selectedOffline;
+  HupuSavedTopic? _selectedHupu;
+
+  void _openHupuTopic(bool isTwoPane, HupuSavedTopic topic) {
+    ref.read(hupuRepositoryProvider).prefetchTopicDetail(topic.tid);
+    if (isTwoPane) {
+      setState(() {
+        _selectedHupu = topic;
+        _selected = null;
+        _selectedOffline = null;
+      });
+    } else {
+      Navigator.of(context).push(
+        SpringOptionPageRoute<void>(
+          builder: (_) => HupuTopicDetailPage(
+            tid: topic.tid,
+            initialTitle: topic.title,
+            boardName: topic.boardName,
+          ),
+        ),
+      );
+    }
+  }
 
   void _openTopic(
     bool isTwoPane,
@@ -81,59 +107,124 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final isHupu = _source == ForumSource.hupu;
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => DefaultTabController(
-        length: 3,
+        key: ValueKey('fav-tabs-${_source.name}'),
+        length: isHupu ? 2 : 3,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('收藏与历史'),
-            bottom: const TabBar(
-              tabs: [
-                Tab(text: '收藏帖子'),
-                Tab(text: '浏览历史'),
-                Tab(text: '离线'),
-              ],
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: SegmentedButton<ForumSource>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  segments: const [
+                    ButtonSegment(
+                      value: ForumSource.nga,
+                      label: Text('NGA'),
+                    ),
+                    ButtonSegment(
+                      value: ForumSource.hupu,
+                      label: Text('虎扑'),
+                    ),
+                  ],
+                  selected: {_source},
+                  onSelectionChanged: (set) {
+                    if (set.isNotEmpty) {
+                      setState(() => _source = set.first);
+                    }
+                  },
+                ),
+              ),
+            ],
+            bottom: TabBar(
+              tabs: isHupu
+                  ? const [
+                      Tab(text: '收藏帖子'),
+                      Tab(text: '浏览历史'),
+                    ]
+                  : const [
+                      Tab(text: '收藏帖子'),
+                      Tab(text: '浏览历史'),
+                      Tab(text: '离线'),
+                    ],
             ),
           ),
           body: TabBarView(
             physics: const BouncingScrollPhysics(),
-            children: [
-              _FavouriteTopicsTab(
-                selectedTid: _selected?.tid,
-                isTwoPane: isTwoPane,
-                onTap: (t, sourceRect) {
-                  if (t.tid != null) {
-                    _openTopic(
-                      isTwoPane,
-                      t.tid!,
-                      t.fid,
-                      t.subject,
-                      sourceRect: sourceRect,
-                    );
-                  }
-                },
-              ),
-              _HistoryTab(
-                selectedTid: _selected?.tid,
-                isTwoPane: isTwoPane,
-                onTap: (h, sourceRect) => _openTopic(
-                  isTwoPane,
-                  h.tid,
-                  h.fid,
-                  h.subject,
-                  sourceRect: sourceRect,
-                ),
-              ),
-              _OfflineTab(
-                selectedTid: _selectedOffline?.tid,
-                onTap: (record, sourceRect) =>
-                    _openOffline(isTwoPane, record, sourceRect: sourceRect),
-              ),
-            ],
+            children: isHupu
+                ? [
+                    _HupuSavedListTab(
+                      isHistory: false,
+                      selectedTid: _selectedHupu?.tid,
+                      onTap: (t) => _openHupuTopic(isTwoPane, t),
+                    ),
+                    _HupuSavedListTab(
+                      isHistory: true,
+                      selectedTid: _selectedHupu?.tid,
+                      onTap: (t) => _openHupuTopic(isTwoPane, t),
+                    ),
+                  ]
+                : [
+                    _FavouriteTopicsTab(
+                      selectedTid: _selected?.tid,
+                      isTwoPane: isTwoPane,
+                      onTap: (t, sourceRect) {
+                        if (t.tid != null) {
+                          _openTopic(
+                            isTwoPane,
+                            t.tid!,
+                            t.fid,
+                            t.subject,
+                            sourceRect: sourceRect,
+                          );
+                        }
+                      },
+                    ),
+                    _HistoryTab(
+                      selectedTid: _selected?.tid,
+                      isTwoPane: isTwoPane,
+                      onTap: (h, sourceRect) => _openTopic(
+                        isTwoPane,
+                        h.tid,
+                        h.fid,
+                        h.subject,
+                        sourceRect: sourceRect,
+                      ),
+                    ),
+                    _OfflineTab(
+                      selectedTid: _selectedOffline?.tid,
+                      onTap: (record, sourceRect) =>
+                          _openOffline(isTwoPane, record, sourceRect: sourceRect),
+                    ),
+                  ],
           ),
         ),
       ),
       detailBuilder: (_) {
+        if (isHupu) {
+          final hupu = _selectedHupu;
+          if (hupu == null) {
+            return const MasterDetailEmptyPlaceholder(
+              icon: Icons.bookmarks_outlined,
+              title: '选择虎扑收藏或历史记录中的帖子',
+            );
+          }
+          return HupuTopicDetailPage(
+            key: ValueKey('hupu-fav-${hupu.tid}'),
+            tid: hupu.tid,
+            initialTitle: hupu.title,
+            boardName: hupu.boardName,
+            embedded: true,
+            onClose: () => setState(() => _selectedHupu = null),
+          );
+        }
         final offline = _selectedOffline;
         if (offline != null) {
           return TopicDetailPage(
@@ -787,6 +878,144 @@ class _OfflineTabState extends ConsumerState<_OfflineTab> {
           ),
         );
       },
+    );
+  }
+}
+
+
+class _HupuSavedListTab extends ConsumerWidget {
+  const _HupuSavedListTab({
+    required this.isHistory,
+    required this.selectedTid,
+    required this.onTap,
+  });
+
+  final bool isHistory;
+  final String? selectedTid;
+  final ValueChanged<HupuSavedTopic> onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final items = isHistory
+        ? ref.watch(hupuHistoryProvider)
+        : ref.watch(hupuFavouriteTopicsProvider);
+    final scheme = Theme.of(context).colorScheme;
+
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isHistory ? Icons.history_outlined : Icons.bookmark_border,
+                size: 48,
+                color: scheme.outline,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isHistory ? '暂无虎扑浏览历史' : '暂无虎扑收藏帖子',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isHistory
+                    ? '打开任意虎扑帖子后会自动记录在这里'
+                    : '在虎扑帖子详情页点击右上角书签即可收藏',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.outline,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+          child: Row(
+            children: [
+              Text(
+                isHistory ? '最近浏览 (${items.length})' : '本地收藏 (${items.length})',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: () async {
+                  if (isHistory) {
+                    await ref.read(hupuHistoryProvider.notifier).clear();
+                  } else {
+                    await ref
+                        .read(hupuFavouriteTopicsProvider.notifier)
+                        .clear();
+                  }
+                },
+                icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                label: const Text('清空'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final item = items[index];
+              final selected = selectedTid == item.tid;
+              final meta = [
+                if (item.boardName != null && item.boardName!.isNotEmpty)
+                  item.boardName!,
+                if (item.author.isNotEmpty) item.author,
+              ].join(' · ');
+
+              return ListTile(
+                selected: selected,
+                selectedTileColor: scheme.secondaryContainer.withValues(
+                  alpha: 0.45,
+                ),
+                title: Text(
+                  item.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: meta.isNotEmpty
+                    ? Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : null,
+                trailing: IconButton(
+                  tooltip: isHistory ? '删除记录' : '取消收藏',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () {
+                    if (isHistory) {
+                      ref.read(hupuHistoryProvider.notifier).remove(item.tid);
+                    } else {
+                      ref
+                          .read(hupuFavouriteTopicsProvider.notifier)
+                          .remove(item.tid);
+                    }
+                  },
+                ),
+                onTap: () => onTap(item),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

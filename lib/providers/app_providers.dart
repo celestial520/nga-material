@@ -20,6 +20,7 @@ import '../data/repositories/message_repository.dart';
 import '../data/repositories/saved_topic_store.dart';
 import '../data/repositories/topic_repository.dart';
 import '../data/repositories/update_repository.dart';
+import '../data/hupu/hupu_models.dart';
 import '../data/hupu/hupu_repository.dart';
 import '../data/repositories/user_repository.dart';
 import '../data/sources/federated_search_service.dart';
@@ -907,9 +908,11 @@ final userIpLocationCacheProvider =
       UserIpLocationCacheNotifier.new,
     );
 
-/// 虎扑专用 Dio（独立于 NGA Cookie，默认携带移动端 UA 以获取公开 SSR/API 数据）。
+/// 虎扑专用 Dio（与 NGA Cookie 严格隔离，仅向 *.hupu.com 注入虎扑登录凭证）。
 final hupuDioProvider = Provider<Dio>((ref) {
-  return HupuRepository.createDefaultDio();
+  return HupuRepository.createDefaultDio(
+    cookieProvider: () => ref.read(hupuAccountProvider)?.cookieHeader,
+  );
 });
 
 final hupuRepositoryProvider = Provider<HupuRepository>((ref) {
@@ -935,4 +938,310 @@ class ActiveForumSourceNotifier extends Notifier<ForumSource> {
 final activeForumSourceProvider =
     NotifierProvider<ActiveForumSourceNotifier, ForumSource>(
       ActiveForumSourceNotifier.new,
+    );
+
+/// 虎扑「我的版块」收藏与自定义排序（持久化到 SharedPreferences，首次默认置顶步行街热榜）。
+class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
+  static const String _kPrefKey = 'hupu_favourite_boards_v1';
+
+  @override
+  List<HupuBoard> build() {
+    final raw = ref.read(appStorageProvider).prefs.getString(_kPrefKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return buildDefaultFavouriteHupuBoards();
+    }
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is List) {
+        final seen = <String>{};
+        final boards = <HupuBoard>[];
+        for (final item in decoded) {
+          if (item is Map) {
+            final board = HupuBoard.fromJson(Map<String, dynamic>.from(item));
+            if (board.slug.isNotEmpty && seen.add(board.slug)) {
+              boards.add(board);
+            }
+          }
+        }
+        return boards;
+      }
+    } catch (_) {}
+    return buildDefaultFavouriteHupuBoards();
+  }
+
+  Future<void> _persist(List<HupuBoard> boards) async {
+    state = boards;
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kPrefKey, json.encode([for (final b in boards) b.toJson()]));
+  }
+
+  bool isFavourite(String slug) => state.any((b) => b.slug == slug);
+
+  Future<bool> toggle(HupuBoard board) async {
+    final idx = state.indexWhere((b) => b.slug == board.slug);
+    if (idx >= 0) {
+      final next = List<HupuBoard>.of(state)..removeAt(idx);
+      await _persist(next);
+      return false;
+    }
+    final next = <HupuBoard>[...state, board];
+    await _persist(next);
+    return true;
+  }
+
+  Future<void> addCustom(String slug, {String? name}) async {
+    final cleanSlug = slug.trim();
+    if (cleanSlug.isEmpty) return;
+    if (state.any((b) => b.slug == cleanSlug)) return;
+    final preset = kHupuDefaultBoards.where((b) => b.slug == cleanSlug);
+    final board = preset.isNotEmpty
+        ? preset.first
+        : HupuBoard(
+            slug: cleanSlug,
+            name: (name?.trim().isNotEmpty ?? false) ? name!.trim() : cleanSlug,
+            category: '自定义',
+            description: 'bbs.hupu.com/$cleanSlug',
+          );
+    await _persist([...state, board]);
+  }
+
+  Future<void> reorder(List<HupuBoard> ordered) async {
+    final seen = <String>{};
+    final deduped = <HupuBoard>[
+      for (final b in ordered)
+        if (b.slug.isNotEmpty && seen.add(b.slug)) b,
+    ];
+    await _persist(deduped);
+  }
+}
+
+final hupuFavouriteBoardsProvider =
+    NotifierProvider<HupuFavouriteBoardsNotifier, List<HupuBoard>>(
+      HupuFavouriteBoardsNotifier.new,
+    );
+
+/// 虎扑已读帖子 ID 记录（最多保留最近 300 条，用于列表已读标题置灰）。
+class HupuVisitedTopicIdsNotifier extends Notifier<Set<String>> {
+  static const String _kPrefKey = 'hupu_visited_tids_v1';
+  static const int _maxEntries = 300;
+
+  @override
+  Set<String> build() {
+    final list = ref.read(appStorageProvider).prefs.getStringList(_kPrefKey);
+    if (list == null || list.isEmpty) return const {};
+    return Set<String>.from(list);
+  }
+
+  Future<void> markVisited(String tid) async {
+    final clean = tid.trim();
+    if (clean.isEmpty || state.contains(clean)) return;
+    final ordered = <String>[...state, clean];
+    if (ordered.length > _maxEntries) {
+      ordered.removeRange(0, ordered.length - _maxEntries);
+    }
+    state = Set<String>.from(ordered);
+    await ref.read(appStorageProvider).prefs.setStringList(_kPrefKey, ordered);
+  }
+}
+
+final hupuVisitedTopicIdsProvider =
+    NotifierProvider<HupuVisitedTopicIdsNotifier, Set<String>>(
+      HupuVisitedTopicIdsNotifier.new,
+    );
+
+/// 虎扑独立账号状态管理（持久化至本地 SharedPreferences，绝不参与配置备份导出）。
+class HupuAccountNotifier extends Notifier<HupuAccount?> {
+  static const String _kPrefKey = 'hupu_account_v1';
+
+  @override
+  HupuAccount? build() {
+    final raw = ref.read(appStorageProvider).prefs.getString(_kPrefKey);
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is Map) {
+        final acc = HupuAccount.fromJson(Map<String, dynamic>.from(decoded));
+        if (acc.isValid) return acc;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveAccount(HupuAccount account) async {
+    if (!account.isValid) {
+      throw ArgumentError('虎扑 Cookie 不能为空');
+    }
+    state = account;
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kPrefKey, json.encode(account.toJson()));
+  }
+
+  Future<HupuAccount> saveCookieString(
+    String rawCookie, {
+    String? username,
+  }) async {
+    final parsed = HupuAccount.parseFromCookieString(
+      rawCookie,
+      usernameHint: username,
+    );
+    if (parsed == null) {
+      throw const FormatException('未能识别有效的虎扑 Cookie（格式示例：u=...; us=...）');
+    }
+    await saveAccount(parsed);
+    return parsed;
+  }
+
+  Future<void> logout() async {
+    state = null;
+    await ref.read(appStorageProvider).prefs.remove(_kPrefKey);
+  }
+}
+
+final hupuAccountProvider =
+    NotifierProvider<HupuAccountNotifier, HupuAccount?>(
+      HupuAccountNotifier.new,
+    );
+
+/// 虎扑本地收藏帖子列表（持久化到 SharedPreferences，按最新收藏倒序）。
+class HupuFavouriteTopicsNotifier extends Notifier<List<HupuSavedTopic>> {
+  static const String _kPrefKey = 'hupu_favourite_topics_v1';
+
+  @override
+  List<HupuSavedTopic> build() {
+    final raw = ref.read(appStorageProvider).prefs.getString(_kPrefKey);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is List) {
+        final seen = <String>{};
+        final items = <HupuSavedTopic>[];
+        for (final entry in decoded) {
+          if (entry is Map) {
+            final topic = HupuSavedTopic.fromJson(
+              Map<String, dynamic>.from(entry),
+            );
+            if (topic.tid.isNotEmpty && seen.add(topic.tid)) {
+              items.add(topic);
+            }
+          }
+        }
+        return items;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _persist(List<HupuSavedTopic> items) async {
+    state = items;
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kPrefKey, json.encode([for (final t in items) t.toJson()]));
+  }
+
+  bool isFavourite(String tid) => state.any((t) => t.tid == tid.trim());
+
+  Future<bool> toggle(HupuSavedTopic topic) async {
+    final cleanTid = topic.tid.trim();
+    if (cleanTid.isEmpty) return false;
+    final idx = state.indexWhere((t) => t.tid == cleanTid);
+    if (idx >= 0) {
+      final next = List<HupuSavedTopic>.of(state)..removeAt(idx);
+      await _persist(next);
+      return false;
+    }
+    final next = <HupuSavedTopic>[topic, ...state];
+    await _persist(next);
+    return true;
+  }
+
+  Future<void> remove(String tid) async {
+    final cleanTid = tid.trim();
+    final next = state.where((t) => t.tid != cleanTid).toList();
+    if (next.length != state.length) {
+      await _persist(next);
+    }
+  }
+
+  Future<void> clear() async {
+    if (state.isEmpty) return;
+    await _persist(const []);
+  }
+}
+
+final hupuFavouriteTopicsProvider =
+    NotifierProvider<HupuFavouriteTopicsNotifier, List<HupuSavedTopic>>(
+      HupuFavouriteTopicsNotifier.new,
+    );
+
+/// 虎扑本地浏览历史（持久化到 SharedPreferences，去重按最近浏览倒序，最多保留 200 条）。
+class HupuHistoryNotifier extends Notifier<List<HupuSavedTopic>> {
+  static const String _kPrefKey = 'hupu_history_v1';
+  static const int _maxEntries = 200;
+
+  @override
+  List<HupuSavedTopic> build() {
+    final raw = ref.read(appStorageProvider).prefs.getString(_kPrefKey);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is List) {
+        final seen = <String>{};
+        final items = <HupuSavedTopic>[];
+        for (final entry in decoded) {
+          if (entry is Map) {
+            final topic = HupuSavedTopic.fromJson(
+              Map<String, dynamic>.from(entry),
+            );
+            if (topic.tid.isNotEmpty && seen.add(topic.tid)) {
+              items.add(topic);
+            }
+          }
+        }
+        return items;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _persist(List<HupuSavedTopic> items) async {
+    state = items;
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kPrefKey, json.encode([for (final t in items) t.toJson()]));
+  }
+
+  Future<void> record(HupuSavedTopic topic) async {
+    final cleanTid = topic.tid.trim();
+    if (cleanTid.isEmpty) return;
+    final filtered = state.where((t) => t.tid != cleanTid).toList();
+    final next = <HupuSavedTopic>[topic, ...filtered];
+    if (next.length > _maxEntries) {
+      next.removeRange(_maxEntries, next.length);
+    }
+    await _persist(next);
+  }
+
+  Future<void> remove(String tid) async {
+    final cleanTid = tid.trim();
+    final next = state.where((t) => t.tid != cleanTid).toList();
+    if (next.length != state.length) {
+      await _persist(next);
+    }
+  }
+
+  Future<void> clear() async {
+    if (state.isEmpty) return;
+    await _persist(const []);
+  }
+}
+
+final hupuHistoryProvider =
+    NotifierProvider<HupuHistoryNotifier, List<HupuSavedTopic>>(
+      HupuHistoryNotifier.new,
     );

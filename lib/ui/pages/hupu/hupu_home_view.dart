@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,13 +8,25 @@ import '../../../core/page_transitions.dart';
 import '../../../core/ui_motion.dart';
 import '../../../data/hupu/hupu_models.dart';
 import '../../../providers/app_providers.dart';
-import '../../widgets/error_retry_view.dart';
 import 'hupu_board_page.dart';
-import 'hupu_topic_detail_page.dart';
 
-/// 虎扑首页内容视图（嵌在首页顶部站点切换为「虎扑」时展示）：
-/// - Tab 1：热榜精选（直接加载步行街热榜 `all-gambia`）
-/// - Tab 2：虎扑版块（按分类展示常用版块 + 支持输入任意版块标识直达）
+/// 按 slug 实时调整虎扑收藏版块顺序（与 NGA `reorderByIdentity` 逻辑一致）。
+List<HupuBoard> reorderHupuBoardsBySlug(
+  List<HupuBoard> list,
+  String draggedSlug,
+  String targetSlug,
+) {
+  final fromIndex = list.indexWhere((b) => b.slug == draggedSlug);
+  final toIndex = list.indexWhere((b) => b.slug == targetSlug);
+  if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return list;
+  final next = List<HupuBoard>.of(list);
+  next.insert(toIndex, next.removeAt(fromIndex));
+  return next;
+}
+
+/// 虎扑首页内容视图（与 NGA 首页结构一致）：
+/// - Tab 1：我的版块（步行街热榜默认置顶，支持长按拖拽排序与取消收藏）
+/// - Tab 2：全部版块（按分类展示 + 关键词搜索 + 星标一键收藏）
 class HupuHomeBody extends StatelessWidget {
   const HupuHomeBody({super.key});
 
@@ -19,113 +34,352 @@ class HupuHomeBody extends StatelessWidget {
   Widget build(BuildContext context) {
     return const TabBarView(
       children: [
-        _HupuHotFeedTab(),
-        _HupuBoardsTab(),
+        _HupuMyBoardsTab(),
+        _HupuAllBoardsTab(),
       ],
     );
   }
 }
 
-class _HupuHotFeedTab extends ConsumerStatefulWidget {
-  const _HupuHotFeedTab();
+class _HupuMyBoardsTab extends ConsumerStatefulWidget {
+  const _HupuMyBoardsTab();
 
   @override
-  ConsumerState<_HupuHotFeedTab> createState() => _HupuHotFeedTabState();
+  ConsumerState<_HupuMyBoardsTab> createState() => _HupuMyBoardsTabState();
 }
 
-class _HupuHotFeedTabState extends ConsumerState<_HupuHotFeedTab>
+class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
     with AutomaticKeepAliveClientMixin {
-  List<HupuTopic> _topics = const [];
-  bool _loading = true;
-  Object? _error;
+  static const int _swapCooldownMs = 120;
+
+  bool _editing = false;
+  List<HupuBoard>? _draft;
+  String? _draggingSlug;
+  DateTime? _lastSwapAt;
+
+  final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _gridKey = GlobalKey();
+  Timer? _autoScrollTimer;
+  double _autoScrollDelta = 0;
 
   @override
   bool get wantKeepAlive => true;
 
   @override
-  void initState() {
-    super.initState();
-    _refresh();
+  void dispose() {
+    _stopAutoScroll();
+    _scrollCtrl.dispose();
+    super.dispose();
   }
 
-  Future<void> _refresh() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final result = await ref
-          .read(hupuRepositoryProvider)
-          .fetchBoardTopics('all-gambia', page: 1, boardName: '步行街热榜');
-      if (!mounted) return;
-      setState(() {
-        _topics = result.topics;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
+  void _stopAutoScroll() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    _autoScrollDelta = 0;
+  }
+
+  void _handleDragAutoScroll(Offset globalPosition) {
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !_scrollCtrl.hasClients) {
+      _stopAutoScroll();
+      return;
     }
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    const edgeExtent = 72.0;
+    double delta = 0;
+    if (globalPosition.dy < top + edgeExtent) {
+      final ratio = ((top + edgeExtent - globalPosition.dy) / edgeExtent)
+          .clamp(0.2, 1.0);
+      delta = -14.0 * ratio;
+    } else if (globalPosition.dy > bottom - edgeExtent) {
+      final ratio = ((globalPosition.dy - (bottom - edgeExtent)) / edgeExtent)
+          .clamp(0.2, 1.0);
+      delta = 14.0 * ratio;
+    }
+    if (delta == 0) {
+      _stopAutoScroll();
+      return;
+    }
+    _autoScrollDelta = delta;
+    _autoScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) {
+        if (!mounted || !_scrollCtrl.hasClients || _autoScrollDelta == 0) {
+          _stopAutoScroll();
+          return;
+        }
+        final pos = _scrollCtrl.position;
+        final next = (pos.pixels + _autoScrollDelta).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if ((next - pos.pixels).abs() > 0.1) {
+          _scrollCtrl.jumpTo(next);
+        }
+      },
+    );
   }
 
-  void _openTopic(BuildContext context, HupuTopic topic, {Rect? sourceRect}) {
+  void _openBoard(BuildContext context, HupuBoard board, {Rect? sourceRect}) {
     Navigator.of(context).push(
       SourceContainerPageRoute<void>(
         sourceRect: sourceRect,
-        sourceBorderRadius: 16.0,
-        builder: (_) => HupuTopicDetailPage(
-          tid: topic.tid,
-          initialTitle: topic.title,
-          boardName: topic.boardName ?? '步行街热榜',
-        ),
+        sourceBorderRadius: 18.0,
+        builder: (_) => HupuBoardPage(slug: board.slug, title: board.name),
       ),
     );
+  }
+
+  void _enterEditMode(List<HupuBoard> boards) {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _editing = true;
+      _draft = List<HupuBoard>.of(boards);
+      _draggingSlug = null;
+      _lastSwapAt = null;
+    });
+  }
+
+  Future<void> _finishEditMode() async {
+    _stopAutoScroll();
+    final ordered = _draft;
+    setState(() {
+      _editing = false;
+      _draft = null;
+      _draggingSlug = null;
+      _lastSwapAt = null;
+    });
+    if (ordered != null) {
+      await ref.read(hupuFavouriteBoardsProvider.notifier).reorder(ordered);
+    }
+  }
+
+  void _startDrag(String slug) {
+    HapticFeedback.selectionClick();
+    setState(() => _draggingSlug = slug);
+  }
+
+  void _endDrag() {
+    _stopAutoScroll();
+    if (!mounted || (_draggingSlug == null && _lastSwapAt == null)) return;
+    setState(() {
+      _draggingSlug = null;
+      _lastSwapAt = null;
+    });
+  }
+
+  void _reorderDraft(String draggedSlug, String targetSlug) {
+    final list = _draft;
+    if (list == null) return;
+    final next = reorderHupuBoardsBySlug(list, draggedSlug, targetSlug);
+    if (identical(next, list)) return;
+    setState(() {
+      _draft = next;
+      _lastSwapAt = DateTime.now();
+    });
+    HapticFeedback.selectionClick();
+  }
+
+  Future<void> _removeDraftItem(int index) async {
+    final list = _draft;
+    if (list == null || index < 0 || index >= list.length) return;
+    setState(() => list.removeAt(index));
+    await ref.read(hupuFavouriteBoardsProvider.notifier).reorder(list);
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (_loading && _topics.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null && _topics.isEmpty) {
-      return ErrorRetryView(error: _error!, onRetry: _refresh);
-    }
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: _topics.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              children: const [
-                SizedBox(height: 120),
-                Center(child: Text('暂无热榜帖子，下拉刷新试试')),
-              ],
-            )
-          : ListView.builder(
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
+    final scheme = Theme.of(context).colorScheme;
+    final savedBoards = ref.watch(hupuFavouriteBoardsProvider);
+    final activeBoards = _editing ? (_draft ?? savedBoards) : savedBoards;
+
+    if (activeBoards.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.star_border_rounded,
+                size: 48,
+                color: scheme.onSurfaceVariant,
               ),
-              padding: const EdgeInsets.only(top: 6, bottom: 24),
-              itemCount: _topics.length,
-              itemBuilder: (context, index) {
-                final topic = _topics[index];
-                return HupuTopicCard(
-                  topic: topic,
-                  onTap: () => _openTopic(context, topic),
-                  onTapWithRect: (rect) =>
-                      _openTopic(context, topic, sourceRect: rect),
-                );
-              },
+              const SizedBox(height: 12),
+              Text(
+                '还没有收藏的虎扑版块',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '去「全部版块」点亮星标，或点击右上角 + 添加任意版块',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (_editing) ...[
+                const SizedBox(height: 14),
+                FilledButton.tonal(
+                  onPressed: _finishEditMode,
+                  child: const Text('完成编辑'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        if (_editing)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            color: scheme.secondaryContainer.withValues(alpha: 0.45),
+            child: Row(
+              children: [
+                Icon(Icons.drag_indicator, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '按住卡片拖动调整顺序，点击角标移出',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                FilledButton.tonal(
+                  onPressed: _finishEditMode,
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: const Text('完成'),
+                ),
+              ],
             ),
+          ),
+        Expanded(
+          child: GridView.builder(
+            key: _gridKey,
+            controller: _scrollCtrl,
+            padding: const EdgeInsets.all(14),
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 190,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2.35,
+            ),
+            itemCount: activeBoards.length,
+            findChildIndexCallback: (key) {
+              final value = key is ValueKey<String> ? key.value : null;
+              const prefix = 'hupu-fav-drag-';
+              if (value == null || !value.startsWith(prefix)) return null;
+              final slug = value.substring(prefix.length);
+              final idx = activeBoards.indexWhere((b) => b.slug == slug);
+              return idx < 0 ? null : idx;
+            },
+            itemBuilder: (context, index) {
+              final board = activeBoards[index];
+              if (!_editing) {
+                return _HupuBoardCard(
+                  board: board,
+                  onTap: (rect) => _openBoard(context, board, sourceRect: rect),
+                  onLongPress: () => _enterEditMode(activeBoards),
+                );
+              }
+              final dragKey = board.slug;
+              return LayoutBuilder(
+                key: ValueKey('hupu-fav-drag-$dragKey'),
+                builder: (context, constraints) => DragTarget<String>(
+                  onWillAcceptWithDetails: (details) => details.data != dragKey,
+                  onMove: (details) {
+                    final moved = details.data;
+                    if (moved == dragKey) return;
+                    final last = _lastSwapAt;
+                    if (last != null &&
+                        DateTime.now().difference(last).inMilliseconds <
+                            _swapCooldownMs) {
+                      return;
+                    }
+                    _reorderDraft(moved, dragKey);
+                  },
+                  builder: (context, _, _) => LongPressDraggable<String>(
+                    data: dragKey,
+                    delay: const Duration(milliseconds: 160),
+                    onDragStarted: () => _startDrag(dragKey),
+                    onDragUpdate: (details) =>
+                        _handleDragAutoScroll(details.globalPosition),
+                    onDragEnd: (_) => _endDrag(),
+                    onDragCompleted: _endDrag,
+                    onDraggableCanceled: (_, _) => _endDrag(),
+                    feedback: SizedBox(
+                      width: constraints.maxWidth,
+                      height: constraints.maxHeight,
+                      child: Transform.scale(
+                        scale: 1.04,
+                        child: Material(
+                          elevation: 8,
+                          color: scheme.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          clipBehavior: Clip.antiAlias,
+                          child: _HupuBoardCard(
+                            board: board,
+                            editing: true,
+                            onTap: (_) {},
+                          ),
+                        ),
+                      ),
+                    ),
+                    childWhenDragging: Container(
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.45),
+                          width: 1.2,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.drag_indicator,
+                        size: 18,
+                        color: scheme.primary,
+                      ),
+                    ),
+                    child: _HupuBoardCard(
+                      board: board,
+                      editing: true,
+                      onTap: (_) {},
+                      onRemove: () => _removeDraftItem(index),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _HupuBoardsTab extends StatelessWidget {
-  const _HupuBoardsTab();
+class _HupuAllBoardsTab extends ConsumerStatefulWidget {
+  const _HupuAllBoardsTab();
+
+  @override
+  ConsumerState<_HupuAllBoardsTab> createState() => _HupuAllBoardsTabState();
+}
+
+class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
+    with AutomaticKeepAliveClientMixin {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _keyword = '';
 
   static const List<String> _categoryOrder = [
     '热门精选',
@@ -133,6 +387,15 @@ class _HupuBoardsTab extends StatelessWidget {
     '游戏电竞',
     '体育竞技',
   ];
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   void _openBoard(BuildContext context, HupuBoard board, {Rect? sourceRect}) {
     Navigator.of(context).push(
@@ -146,9 +409,14 @@ class _HupuBoardsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final scheme = Theme.of(context).colorScheme;
+    final favs = ref.watch(hupuFavouriteBoardsProvider);
+    final favSlugs = {for (final b in favs) b.slug};
+    final filtered = searchHupuBoards(_keyword);
+
     final grouped = <String, List<HupuBoard>>{};
-    for (final b in kHupuDefaultBoards) {
+    for (final b in filtered) {
       grouped.putIfAbsent(b.category, () => []).add(b);
     }
 
@@ -157,40 +425,102 @@ class _HupuBoardsTab extends StatelessWidget {
         parent: AlwaysScrollableScrollPhysics(),
       ),
       slivers: [
-        for (final category in _categoryOrder)
-          if (grouped[category] != null && grouped[category]!.isNotEmpty) ...[
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              sliver: SliverToBoxAdapter(
-                child: Text(
-                  category,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w700,
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+          sliver: SliverToBoxAdapter(
+            child: TextField(
+              controller: _searchCtrl,
+              decoration: InputDecoration(
+                hintText: '筛选虎扑版块（名称或路径标识）',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: _keyword.isNotEmpty
+                    ? IconButton(
+                        tooltip: '清除',
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _keyword = '');
+                        },
+                        icon: const Icon(Icons.clear, size: 18),
+                      )
+                    : null,
+                isDense: true,
+                filled: true,
+                fillColor: scheme.surfaceContainerLow,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: (v) => setState(() => _keyword = v),
+            ),
+          ),
+        ),
+        if (filtered.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Text(
+                '未匹配到预设版块，可点右上角 + 直接输入路径进入',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          )
+        else
+          for (final category in _categoryOrder)
+            if (grouped[category] != null && grouped[category]!.isNotEmpty) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    category,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 200,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 2.35,
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                sliver: SliverGrid.builder(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 200,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 2.35,
+                  ),
+                  itemCount: grouped[category]!.length,
+                  itemBuilder: (context, index) {
+                    final board = grouped[category]![index];
+                    final isFav = favSlugs.contains(board.slug);
+                    return _HupuBoardCard(
+                      board: board,
+                      isFavourite: isFav,
+                      onToggleFavourite: () async {
+                        final added = await ref
+                            .read(hupuFavouriteBoardsProvider.notifier)
+                            .toggle(board);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            duration: const Duration(seconds: 1),
+                            content: Text(
+                              added
+                                  ? '已收藏「${board.name}」到我的版块'
+                                  : '已从我的版块移除「${board.name}」',
+                            ),
+                          ),
+                        );
+                      },
+                      onTap: (rect) =>
+                          _openBoard(context, board, sourceRect: rect),
+                    );
+                  },
                 ),
-                itemCount: grouped[category]!.length,
-                itemBuilder: (context, index) {
-                  final board = grouped[category]![index];
-                  return _HupuBoardCard(
-                    board: board,
-                    onTap: (rect) => _openBoard(context, board, sourceRect: rect),
-                  );
-                },
               ),
-            ),
-          ],
+            ],
         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
       ],
     );
@@ -198,112 +528,229 @@ class _HupuBoardsTab extends StatelessWidget {
 }
 
 class _HupuBoardCard extends StatelessWidget {
-  const _HupuBoardCard({required this.board, required this.onTap});
+  const _HupuBoardCard({
+    required this.board,
+    required this.onTap,
+    this.onLongPress,
+    this.editing = false,
+    this.onRemove,
+    this.isFavourite,
+    this.onToggleFavourite,
+  });
 
   final HupuBoard board;
   final ValueChanged<Rect?> onTap;
+  final VoidCallback? onLongPress;
+  final bool editing;
+  final VoidCallback? onRemove;
+  final bool? isFavourite;
+  final VoidCallback? onToggleFavourite;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    return PressScale(
-      style: AppPress.card,
-      child: Material(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => onTap(captureWidgetRect(context)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: scheme.errorContainer.withValues(alpha: 0.75),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    board.name.substring(0, 1),
-                    style: textTheme.titleSmall?.copyWith(
-                      color: scheme.onErrorContainer,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        PressScale(
+          style: AppPress.card,
+          child: Material(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: editing ? null : () => onTap(captureWidgetRect(context)),
+              onLongPress: editing ? null : onLongPress,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        board.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer.withValues(alpha: 0.75),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        board.name.isNotEmpty
+                            ? board.name.substring(0, 1)
+                            : '虎',
+                        style: textTheme.titleSmall?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      if (board.description.isNotEmpty)
-                        Text(
-                          board.description,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            board.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
+                          if (board.description.isNotEmpty)
+                            Text(
+                              board.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (onToggleFavourite != null && isFavourite != null)
+                      IconButton(
+                        tooltip: isFavourite! ? '取消收藏' : '收藏到我的版块',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 28,
                         ),
-                    ],
-                  ),
+                        onPressed: onToggleFavourite,
+                        icon: Icon(
+                          isFavourite!
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
+                          size: 19,
+                          color: isFavourite!
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
-      ),
+        if (editing && onRemove != null)
+          Positioned(
+            top: -5,
+            right: -5,
+            child: Material(
+              color: scheme.errorContainer,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onRemove,
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: Icon(
+                    Icons.close,
+                    size: 14,
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
 
-/// 弹窗输入任意虎扑版块 slug（如 `bxj`、`digital`、`lol`）快速直达。
-Future<void> showOpenCustomHupuBoardDialog(BuildContext context) async {
-  final ctrl = TextEditingController();
-  final slug = await showDialog<String>(
+/// 弹窗输入任意虎扑版块 slug（如 `bxj`、`digital`、`lol`）快速直达，可选一键收藏。
+Future<void> showOpenCustomHupuBoardDialog(
+  BuildContext context, {
+  WidgetRef? ref,
+}) async {
+  final slugCtrl = TextEditingController();
+  final nameCtrl = TextEditingController();
+  var addToFav = true;
+
+  final result = await showDialog<({String slug, String name, bool fav})>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('打开虎扑版块'),
-      content: TextField(
-        controller: ctrl,
-        autofocus: true,
-        decoration: const InputDecoration(
-          labelText: '版块路径标识',
-          hintText: '例如 bxj、digital、lol、nba',
-          prefixText: 'bbs.hupu.com/',
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) => AlertDialog(
+        title: const Text('添加或打开虎扑版块'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: slugCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: '版块路径标识',
+                hintText: '例如 bxj、digital、lol、nba',
+                prefixText: 'bbs.hupu.com/',
+              ),
+              onSubmitted: (_) {
+                final s = slugCtrl.text.trim();
+                if (s.isNotEmpty) {
+                  Navigator.of(ctx).pop((
+                    slug: s,
+                    name: nameCtrl.text.trim(),
+                    fav: addToFav,
+                  ));
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(
+                labelText: '显示名称（可选）',
+                hintText: '留空默认使用路径标识',
+              ),
+            ),
+            if (ref != null) ...[
+              const SizedBox(height: 6),
+              CheckboxListTile(
+                value: addToFav,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('同时收藏到我的版块'),
+                onChanged: (v) => setDialogState(() => addToFav = v ?? true),
+              ),
+            ],
+          ],
         ),
-        onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop((
+              slug: slugCtrl.text.trim(),
+              name: nameCtrl.text.trim(),
+              fav: addToFav,
+            )),
+            child: const Text('进入'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-          child: const Text('进入'),
-        ),
-      ],
     ),
   );
-  ctrl.dispose();
-  if (slug == null || slug.isEmpty || !context.mounted) return;
+  slugCtrl.dispose();
+  nameCtrl.dispose();
+  if (result == null || result.slug.isEmpty || !context.mounted) return;
+  final displayName = result.name.isNotEmpty ? result.name : result.slug;
+  if (result.fav && ref != null) {
+    await ref
+        .read(hupuFavouriteBoardsProvider.notifier)
+        .addCustom(result.slug, name: displayName);
+  }
+  if (!context.mounted) return;
   await Navigator.of(context).push(
     SpringOptionPageRoute<void>(
-      builder: (_) => HupuBoardPage(slug: slug, title: slug),
+      builder: (_) => HupuBoardPage(slug: result.slug, title: displayName),
     ),
   );
 }
