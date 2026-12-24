@@ -825,6 +825,179 @@ class HupuParser {
     return result;
   }
 
+  /// 解析虎扑全站导航接口（`api/v2/nav`）或社区首页 SSR/DOM 中的完整版块目录。
+  static List<HupuBoard> parseBoardDirectory(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const [];
+
+    const reservedSlugs = {
+      'search',
+      'my',
+      'login',
+      'logout',
+      'register',
+      'user',
+      'users',
+      'api',
+      'app',
+      'download',
+      'static',
+      'passport',
+      'news',
+      'about',
+      'help',
+      'feedback',
+      'protocol',
+      'privacy',
+      'bbs',
+      'home',
+      'index',
+    };
+
+    final presetBySlug = {for (final b in kHupuDefaultBoards) b.slug: b};
+    final seen = <String>{};
+    final result = <HupuBoard>[];
+
+    void tryAdd({
+      required String rawSlug,
+      required String rawName,
+      required String category,
+    }) {
+      final cleanSlug = normalizeHupuBoardSlug(rawSlug);
+      if (cleanSlug.isEmpty ||
+          cleanSlug.length > 36 ||
+          cleanSlug.endsWith('.html') ||
+          reservedSlugs.contains(cleanSlug) ||
+          !RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(cleanSlug)) {
+        return;
+      }
+      final name = _cleanPlainTitle(rawName);
+      if (name.length < 2 || name.length > 18) return;
+      if (!seen.add(cleanSlug)) return;
+
+      final preset = presetBySlug[cleanSlug];
+      if (preset != null) {
+        result.add(preset);
+        return;
+      }
+      final cleanCat = _cleanPlainTitle(category);
+      result.add(
+        HupuBoard(
+          slug: cleanSlug,
+          name: name,
+          category: cleanCat.isNotEmpty ? cleanCat : '更多版块',
+          description: 'bbs.hupu.com/$cleanSlug',
+        ),
+      );
+    }
+
+    String extractSlugFromMap(Map<String, dynamic> map) {
+      final direct = _readString(map, const ['slug', 'ename', 'enName', 'boardSlug']);
+      if (direct.isNotEmpty) return direct;
+      final url = _readString(map, const ['url', 'link', 'href', 'path']);
+      if (url.isNotEmpty) {
+        final uri = Uri.tryParse(url);
+        if (uri != null &&
+            (uri.host.isEmpty || isHupuHost(uri.host)) &&
+            uri.pathSegments.isNotEmpty) {
+          final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+          if (segs.length == 1 && !segs.first.endsWith('.html')) {
+            return segs.first;
+          }
+          if (segs.length == 2 && segs.first == 'bbs' && !segs.last.endsWith('.html')) {
+            return segs.last;
+          }
+        }
+      }
+      return '';
+    }
+
+    Map<String, dynamic>? root;
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) root = decoded;
+      } catch (_) {}
+    } else {
+      root = extractNextData(trimmed) ?? extractWindowData(trimmed);
+    }
+
+    if (root != null) {
+      void walk(dynamic node, String currentCat, int depth) {
+        if (depth > 8) return;
+        if (node is List) {
+          for (final item in node) {
+            walk(item, currentCat, depth + 1);
+          }
+          return;
+        }
+        if (node is Map) {
+          final map = _asMap(node);
+          if (map == null) return;
+          final nodeName = _readString(
+            map,
+            const ['name', 'title', 'topicName', 'forumName', 'categoryName'],
+          );
+          final childLists = <dynamic>[
+            map['children'],
+            map['subList'],
+            map['list'],
+            map['topics'],
+            map['forums'],
+            map['boards'],
+            map['items'],
+            map['nav'],
+            map['data'],
+          ];
+          final hasChildList = childLists.any((c) => c is List && c.isNotEmpty);
+
+          final slug = extractSlugFromMap(map);
+          if (slug.isNotEmpty && nodeName.isNotEmpty) {
+            tryAdd(rawSlug: slug, rawName: nodeName, category: currentCat);
+          }
+
+          final nextCat =
+              (hasChildList && nodeName.length >= 2 && nodeName.length <= 12)
+              ? nodeName
+              : currentCat;
+          for (final entry in map.entries) {
+            final v = entry.value;
+            if (v is Map || v is List) {
+              walk(v, nextCat, depth + 1);
+            }
+          }
+        }
+      }
+
+      walk(root, '更多版块', 0);
+    }
+
+    // HTML DOM 导航兜底（抓取 bbs.hupu.com 顶栏/侧边栏版块链接）
+    if (!trimmed.startsWith('{')) {
+      final doc = html_parser.parse(trimmed);
+      for (final a in doc.querySelectorAll('a[href]')) {
+        final href = a.attributes['href']?.trim() ?? '';
+        if (href.isEmpty || href.contains('.html') || href.startsWith('#')) {
+          continue;
+        }
+        final uri = Uri.tryParse(href);
+        if (uri == null) continue;
+        if (uri.host.isNotEmpty && !isHupuHost(uri.host)) continue;
+        final segs = uri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+        String slug = '';
+        if (segs.length == 1) {
+          slug = segs.first;
+        } else if (segs.length == 2 && segs.first == 'bbs') {
+          slug = segs.last;
+        }
+        if (slug.isEmpty) continue;
+        tryAdd(rawSlug: slug, rawName: a.text, category: '更多版块');
+      }
+    }
+
+    return result;
+  }
+
   /// 从虎扑 HTML 正文中提取去重后的图片链接列表（供全贴图集与大图预览使用）。
   static List<String> extractImageUrls(String html) {
     if (html.trim().isEmpty) return const [];

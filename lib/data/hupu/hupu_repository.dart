@@ -146,6 +146,42 @@ class HupuRepository {
     return const [];
   }
 
+  /// 拉取虎扑实时全站版块目录并与内置已验证目录合并去重。
+  Future<List<HupuBoard>> fetchAllBoardDirectory() async {
+    const endpoints = <({String url, String userAgent})>[
+      (url: 'https://bbs.hupu.com/api/v2/nav', userAgent: desktopUserAgent),
+      (url: 'https://bbs.hupu.com/', userAgent: desktopUserAgent),
+      (url: 'https://bbs.hupu.com/all-gambia', userAgent: desktopUserAgent),
+    ];
+
+    final seen = <String>{};
+    final merged = <HupuBoard>[];
+    for (final b in kHupuDefaultBoards) {
+      if (seen.add(b.slug)) {
+        merged.add(b);
+      }
+    }
+
+    for (final ep in endpoints) {
+      try {
+        final raw = await _getString(ep.url, userAgent: ep.userAgent);
+        final parsed = HupuParser.parseBoardDirectory(raw);
+        for (final b in parsed) {
+          if (seen.add(b.slug)) {
+            merged.add(b);
+          }
+        }
+      } catch (e) {
+        AppLogger.instance.warn(
+          'HupuRepository',
+          '拉取虎扑全部版块目录 (${ep.url}) 失败: $e',
+        );
+      }
+    }
+
+    return merged;
+  }
+
   /// 获取虎扑版块帖子列表（优先桌面端 UA 拉取 `bbs.hupu.com/{slug}` 完整 SSR，
   /// 避免移动端 UA 被重定向到空壳 SPA；失败自动降级 `-hot` 与 `m.hupu.com`）。
   Future<HupuTopicListPage> fetchBoardTopics(

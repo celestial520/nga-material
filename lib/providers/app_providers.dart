@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_icon_service.dart';
 import '../core/nga_domains.dart';
@@ -1047,6 +1048,80 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
 final hupuFavouriteBoardsProvider =
     NotifierProvider<HupuFavouriteBoardsNotifier, List<HupuBoard>>(
       HupuFavouriteBoardsNotifier.new,
+    );
+
+/// 虎扑「全部版块」缓存优先动态目录（内置已验证目录 + 线上拉取合并，12 小时缓存，支持下拉刷新）。
+class HupuBoardDirectoryNotifier extends Notifier<List<HupuBoard>> {
+  static const String _kCacheKey = 'hupu_board_directory_v1';
+  static const String _kUpdatedAtKey = 'hupu_board_directory_updated_at_v1';
+  static const Duration _kTtl = Duration(hours: 12);
+
+  bool _refreshing = false;
+
+  @override
+  List<HupuBoard> build() {
+    final prefs = ref.read(appStorageProvider).prefs;
+    final cached = _loadCached(prefs);
+    final updatedAtMs = prefs.getInt(_kUpdatedAtKey) ?? 0;
+    final age = DateTime.now().millisecondsSinceEpoch - updatedAtMs;
+    if (updatedAtMs <= 0 || age > _kTtl.inMilliseconds) {
+      Future.microtask(() => refresh(silent: true));
+    }
+    return cached;
+  }
+
+  List<HupuBoard> _loadCached(SharedPreferences prefs) {
+    final seen = <String>{};
+    final result = <HupuBoard>[
+      for (final b in kHupuDefaultBoards)
+        if (seen.add(b.slug)) b,
+    ];
+    final raw = prefs.getString(_kCacheKey);
+    if (raw == null || raw.trim().isEmpty) return result;
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (item is Map) {
+            final board = HupuBoard.fromJson(Map<String, dynamic>.from(item));
+            final slug = normalizeHupuBoardSlug(board.slug);
+            if (slug.isNotEmpty && seen.add(slug)) {
+              result.add(board);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
+
+  Future<int> refresh({bool silent = false}) async {
+    if (_refreshing) return state.length;
+    _refreshing = true;
+    try {
+      final merged = await ref
+          .read(hupuRepositoryProvider)
+          .fetchAllBoardDirectory();
+      if (!ref.mounted) return merged.length;
+      state = merged;
+      final prefs = ref.read(appStorageProvider).prefs;
+      await prefs.setString(
+        _kCacheKey,
+        json.encode([for (final b in merged) b.toJson()]),
+      );
+      await prefs.setInt(_kUpdatedAtKey, DateTime.now().millisecondsSinceEpoch);
+      return merged.length;
+    } catch (_) {
+      return state.length;
+    } finally {
+      _refreshing = false;
+    }
+  }
+}
+
+final hupuBoardDirectoryProvider =
+    NotifierProvider<HupuBoardDirectoryNotifier, List<HupuBoard>>(
+      HupuBoardDirectoryNotifier.new,
     );
 
 /// 虎扑已读帖子 ID 记录（最多保留最近 300 条，用于列表已读标题置灰）。

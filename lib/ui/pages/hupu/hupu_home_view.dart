@@ -412,12 +412,15 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
     with AutomaticKeepAliveClientMixin {
   final TextEditingController _searchCtrl = TextEditingController();
   String _keyword = '';
+  String _selectedCategory = '全部';
 
-  static const List<String> _categoryOrder = [
+  static const List<String> _preferredCategoryOrder = [
     '热门精选',
     '数码与生活',
     '游戏电竞',
-    '体育竞技',
+    '篮球专区',
+    '足球与综合体育',
+    '更多版块',
   ];
 
   @override
@@ -444,116 +447,177 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
     super.build(context);
     final scheme = Theme.of(context).colorScheme;
     final favs = ref.watch(hupuFavouriteBoardsProvider);
+    final directory = ref.watch(hupuBoardDirectoryProvider);
     final favSlugs = {for (final b in favs) b.slug};
-    final filtered = searchHupuBoards(_keyword);
+    final filtered = searchHupuBoards(_keyword, source: directory);
 
     final grouped = <String, List<HupuBoard>>{};
     for (final b in filtered) {
       grouped.putIfAbsent(b.category, () => []).add(b);
     }
 
-    return CustomScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-          sliver: SliverToBoxAdapter(
-            child: TextField(
-              controller: _searchCtrl,
-              decoration: InputDecoration(
-                hintText: '筛选虎扑版块（名称或路径标识）',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: _keyword.isNotEmpty
-                    ? IconButton(
-                        tooltip: '清除',
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          setState(() => _keyword = '');
-                        },
-                        icon: const Icon(Icons.clear, size: 18),
-                      )
-                    : null,
-                isDense: true,
-                filled: true,
-                fillColor: scheme.surfaceContainerLow,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
+    // 整理分类展示顺序：优先预设分类，随后按出现顺序展示线上拉取到的额外分类
+    final allCategories = <String>{
+      for (final c in _preferredCategoryOrder)
+        if (directory.any((b) => b.category == c)) c,
+      for (final b in directory)
+        if (!_preferredCategoryOrder.contains(b.category)) b.category,
+    }.toList();
+
+    final visibleCategories = _keyword.trim().isNotEmpty ||
+            _selectedCategory == '全部' ||
+            !allCategories.contains(_selectedCategory)
+        ? [
+            for (final c in allCategories)
+              if (grouped[c] != null && grouped[c]!.isNotEmpty) c,
+          ]
+        : [
+            if (grouped[_selectedCategory] != null &&
+                grouped[_selectedCategory]!.isNotEmpty)
+              _selectedCategory,
+          ];
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+          child: TextField(
+            controller: _searchCtrl,
+            decoration: InputDecoration(
+              hintText: '筛选虎扑版块（名称或路径标识）',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _keyword.isNotEmpty
+                  ? IconButton(
+                      tooltip: '清除',
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _keyword = '');
+                      },
+                      icon: const Icon(Icons.clear, size: 18),
+                    )
+                  : null,
+              isDense: true,
+              filled: true,
+              fillColor: scheme.surfaceContainerLow,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
               ),
-              onChanged: (v) => setState(() => _keyword = v),
+            ),
+            onChanged: (v) => setState(() => _keyword = v),
+          ),
+        ),
+        if (_keyword.trim().isEmpty) ...[
+          SizedBox(
+            height: 48,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: allCategories.length + 1,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, idx) {
+                final label = idx == 0 ? '全部' : allCategories[idx - 1];
+                return ChoiceChip(
+                  label: Text(label),
+                  selected: _selectedCategory == label,
+                  onSelected: (_) => setState(() => _selectedCategory = label),
+                );
+              },
+            ),
+          ),
+          const Divider(height: 1),
+        ],
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: () async {
+              final total = await ref
+                  .read(hupuBoardDirectoryProvider.notifier)
+                  .refresh();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 1),
+                  content: Text('已更新虎扑版块目录（共 $total 个版块）'),
+                ),
+              );
+            },
+            child: CustomScrollView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              slivers: [
+                if (visibleCategories.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Text(
+                        '未匹配到版块，可点右上角 + 直接输入路径进入',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  for (final category in visibleCategories) ...[
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                      sliver: SliverToBoxAdapter(
+                        child: Text(
+                          category,
+                          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      sliver: SliverGrid.builder(
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 200,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 2.35,
+                        ),
+                        itemCount: grouped[category]!.length,
+                        itemBuilder: (context, index) {
+                          final board = grouped[category]![index];
+                          final isFav = favSlugs.contains(board.slug);
+                          return _HupuBoardCard(
+                            board: board,
+                            isFavourite: isFav,
+                            onToggleFavourite: () async {
+                              final added = await ref
+                                  .read(hupuFavouriteBoardsProvider.notifier)
+                                  .toggle(board);
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  duration: const Duration(seconds: 1),
+                                  content: Text(
+                                    added
+                                        ? '已收藏「${board.name}」到我的收藏'
+                                        : '已从我的收藏移除「${board.name}」',
+                                  ),
+                                ),
+                              );
+                            },
+                            onTap: (rect) =>
+                                _openBoard(context, board, sourceRect: rect),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+              ],
             ),
           ),
         ),
-        if (filtered.isEmpty)
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: Text(
-                '未匹配到预设版块，可点右上角 + 直接输入路径进入',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          )
-        else
-          for (final category in _categoryOrder)
-            if (grouped[category] != null && grouped[category]!.isNotEmpty) ...[
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                sliver: SliverToBoxAdapter(
-                  child: Text(
-                    category,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                sliver: SliverGrid.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 200,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    childAspectRatio: 2.35,
-                  ),
-                  itemCount: grouped[category]!.length,
-                  itemBuilder: (context, index) {
-                    final board = grouped[category]![index];
-                    final isFav = favSlugs.contains(board.slug);
-                    return _HupuBoardCard(
-                      board: board,
-                      isFavourite: isFav,
-                      onToggleFavourite: () async {
-                        final added = await ref
-                            .read(hupuFavouriteBoardsProvider.notifier)
-                            .toggle(board);
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            duration: const Duration(seconds: 1),
-                            content: Text(
-                              added
-                                  ? '已收藏「${board.name}」到我的收藏'
-                                  : '已从我的收藏移除「${board.name}」',
-                            ),
-                          ),
-                        );
-                      },
-                      onTap: (rect) =>
-                          _openBoard(context, board, sourceRect: rect),
-                    );
-                  },
-                ),
-              ),
-            ],
-        const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
       ],
     );
   }

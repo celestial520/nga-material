@@ -231,7 +231,7 @@ String normalizeHupuBoardSlug(String slug) {
   return kHupuLegacySlugMigrations[clean] ?? clean;
 }
 
-/// 虎扑常用版块预设目录（全部采用已验证有效的 `bbs.hupu.com/<slug>`，免登录即开即用）。
+/// 虎扑常用版块预设目录（全部采用已验证有效的 `bbs.hupu.com/<slug>`，并与线上实时目录合并）。
 const List<HupuBoard> kHupuDefaultBoards = [
   // 热门精选
   HupuBoard(
@@ -257,6 +257,12 @@ const List<HupuBoard> kHupuDefaultBoards = [
     name: '国际足球热榜',
     category: '热门精选',
     description: '五大联赛与欧冠当日热帖',
+  ),
+  HupuBoard(
+    slug: 'all-cba',
+    name: 'CBA热榜',
+    category: '热门精选',
+    description: 'CBA 当日热门话题',
   ),
   // 数码与生活
   HupuBoard(
@@ -295,6 +301,24 @@ const List<HupuBoard> kHupuDefaultBoards = [
     category: '数码与生活',
     description: '中外历史与人文讨论',
   ),
+  HupuBoard(
+    slug: 'gear',
+    name: '运动装备',
+    category: '数码与生活',
+    description: '球鞋穿搭与运动装备',
+  ),
+  HupuBoard(
+    slug: 'selfie',
+    name: '爆照区',
+    category: '数码与生活',
+    description: '日常随拍与生活分享',
+  ),
+  HupuBoard(
+    slug: '4836',
+    name: '家装房产',
+    category: '数码与生活',
+    description: '买房装修与家居体验',
+  ),
   // 游戏电竞
   HupuBoard(
     slug: 'lol',
@@ -326,30 +350,79 @@ const List<HupuBoard> kHupuDefaultBoards = [
     category: '游戏电竞',
     description: 'DOTA2 赛事与版本讨论',
   ),
-  // 体育竞技
+  HupuBoard(
+    slug: 'pubg',
+    name: '绝地求生',
+    category: '游戏电竞',
+    description: 'PUBG 赛事与吃鸡讨论',
+  ),
+  // 篮球专区
   HupuBoard(
     slug: 'vote',
     name: '湿乎乎的话题',
-    category: '体育竞技',
+    category: '篮球专区',
     description: 'NBA 篮球热点与赛后讨论',
   ),
   HupuBoard(
     slug: 'cba',
     name: 'CBA专区',
-    category: '体育竞技',
+    category: '篮球专区',
     description: '中国男篮与 CBA 联赛',
   ),
   HupuBoard(
+    slug: 'lakers',
+    name: '湖人专区',
+    category: '篮球专区',
+    description: '洛杉矶湖人主队讨论',
+  ),
+  HupuBoard(
+    slug: 'warriors',
+    name: '勇士专区',
+    category: '篮球专区',
+    description: '金州勇士主队讨论',
+  ),
+  HupuBoard(
+    slug: 'rockets',
+    name: '火箭专区',
+    category: '篮球专区',
+    description: '休斯顿火箭主队讨论',
+  ),
+  HupuBoard(
+    slug: 'celtics',
+    name: '凯尔特人专区',
+    category: '篮球专区',
+    description: '波士顿凯尔特人主队讨论',
+  ),
+  HupuBoard(
+    slug: 'spurs',
+    name: '马刺专区',
+    category: '篮球专区',
+    description: '圣安东尼奥马刺主队讨论',
+  ),
+  // 足球与综合体育
+  HupuBoard(
     slug: 'topic',
     name: '足球话题区',
-    category: '体育竞技',
+    category: '足球与综合体育',
     description: '五大联赛与欧冠热议',
   ),
   HupuBoard(
     slug: 'china-soccer',
     name: '中国足球',
-    category: '体育竞技',
+    category: '足球与综合体育',
     description: '国足与中超动态',
+  ),
+  HupuBoard(
+    slug: 'chelsea',
+    name: '切尔西专区',
+    category: '足球与综合体育',
+    description: '切尔西主队讨论',
+  ),
+  HupuBoard(
+    slug: 'f1',
+    name: 'F1赛车场',
+    category: '足球与综合体育',
+    description: 'F1 方程式与赛车讨论',
   ),
 ];
 
@@ -404,11 +477,14 @@ List<HupuBoard> buildDefaultFavouriteHupuBoards() {
   ];
 }
 
-/// 按名称或 slug 搜索本地预设的虎扑版块。
-List<HupuBoard> searchHupuBoards(String keyword) {
+/// 按名称、分类或 slug 搜索虎扑版块目录（默认搜索 [kHupuDefaultBoards]，也可传入线上合并目录）。
+List<HupuBoard> searchHupuBoards(
+  String keyword, {
+  List<HupuBoard> source = kHupuDefaultBoards,
+}) {
   final q = keyword.trim().toLowerCase();
-  if (q.isEmpty) return kHupuDefaultBoards;
-  return kHupuDefaultBoards.where((b) {
+  if (q.isEmpty) return source;
+  return source.where((b) {
     return b.name.toLowerCase().contains(q) ||
         b.slug.toLowerCase().contains(q) ||
         b.category.toLowerCase().contains(q) ||
