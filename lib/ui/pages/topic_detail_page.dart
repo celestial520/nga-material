@@ -112,6 +112,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   final Map<int, int> _pidPageMap = {};
   List<Reply> _mergedReplies = const [];
   Map<int, String> _cachedQuoteCache = const {};
+  final Map<int, Map<int, String>> _pageQuoteCaches = {};
   Map<String, User> _mergedUsers = const {};
   Map<String, Group> _mergedGroups = const {};
   Set<int> _mergedHotReplies = const {};
@@ -235,9 +236,20 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _mergedGroups = groups;
     _mergedHotReplies = hot;
     _mergedReplies = replies;
-    _cachedQuoteCache = NgaContentParser.buildQuoteBodyCache([
-      for (final r in replies) (pid: r.pid, content: r.content),
-    ]);
+    // 按页增量维护引用摘要缓存，避免每次翻页或树形批量加载时在主线程全量重跑正则。
+    _pageQuoteCaches.removeWhere((p, _) => !_pagesData.containsKey(p));
+    final mergedQuotes = <int, String>{};
+    for (final page in sortedPages) {
+      final pageQuotes = _pageQuoteCaches.putIfAbsent(
+        page,
+        () => NgaContentParser.buildQuoteBodyCache([
+          for (final r in _pagesData[page]!.replyList.values)
+            (pid: r.pid, content: r.content),
+        ]),
+      );
+      mergedQuotes.addAll(pageQuotes);
+    }
+    _cachedQuoteCache = mergedQuotes;
     _anyPartialTruncated = partial;
   }
 
@@ -308,9 +320,54 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     double scrollToOffset = 0,
     int? highlightPid,
     bool initial = false,
+    bool forceRefresh = false,
   }) async {
     if (_offline) return;
     final gen = ++_loadGeneration;
+    final repo = ref.read(topicRepositoryProvider);
+
+    // 命中短期内存缓存时直接 0ms 秒开，跳过转圈与动画等待。
+    if (initial && !forceRefresh) {
+      final cached = repo.getCachedTopicDetail(
+        widget.tid,
+        page,
+        authorId: _onlyAuthorId,
+      );
+      if (cached != null) {
+        _replyKeys.clear();
+        _pageQuoteCaches.clear();
+        _pagesData
+          ..clear()
+          ..[page] = cached;
+        _rebuildMergedCaches();
+        _data = cached;
+        _loadedStartPage = page;
+        _loadedEndPage = page;
+        _currentPage = page;
+        _maxPage = cached.maxPage;
+        _loading = false;
+        _loadingMore = false;
+        _treeAutoLoading = false;
+        _error = null;
+        _loadMoreError = null;
+        if (highlightPid != null || scrollToOffset > 0) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || gen != _loadGeneration) return;
+            if (highlightPid != null) {
+              _scrollToPidOnCurrentPage(highlightPid);
+            } else if (_scrollCtrl.hasClients) {
+              final maxExtent = _scrollCtrl.position.maxScrollExtent;
+              _scrollCtrl.jumpTo(scrollToOffset.clamp(0.0, maxExtent));
+            }
+          });
+        }
+        if (_treeMode && _maxPage > 1) {
+          unawaited(_autoLoadTreePages(gen));
+        }
+        return;
+      }
+    }
+
     if (initial) {
       _loading = true;
       _loadingMore = false;
@@ -329,24 +386,21 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       });
     }
     try {
-      final repo = ref.read(topicRepositoryProvider);
       final data = await repo.getTopicDetail(
         widget.tid,
         page,
         authorId: _onlyAuthorId,
+        forceRefresh: forceRefresh,
       );
       if (!mounted || gen != _loadGeneration) return;
-      final wasAnimating =
-          _routeAnimation != null &&
-          _routeAnimation!.status != AnimationStatus.completed &&
-          _routeAnimation!.status != AnimationStatus.dismissed;
-      await waitForRouteTransition(_routeAnimation);
-      if (wasAnimating) {
-        // 让进场动画最后一帧先提交上屏，再挂首屏楼层富文本，消除尾帧顿挫。
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-      }
+      // 最多等待 220ms 让进场动画过半，不再硬等完整 480ms 尾帧拖慢首屏展示。
+      await waitForRouteTransition(
+        _routeAnimation,
+        maxWait: const Duration(milliseconds: 220),
+      );
       if (!mounted || gen != _loadGeneration) return;
       _replyKeys.clear();
+      _pageQuoteCaches.clear();
       _pagesData
         ..clear()
         ..[page] = data;
@@ -1626,7 +1680,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           if (_loading && _data == null)
             Padding(
               padding: EdgeInsets.only(top: topBarHeight),
-              child: const Center(child: CircularProgressIndicator()),
+              child: _TopicLoadingSkeleton(
+                subject: widget.subject,
+              ),
             )
           else if (_error != null && _data == null)
             Padding(
@@ -1634,7 +1690,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               child: ErrorRetryView(
                 error: _error!,
                 contextLabel: '帖子 tid=${widget.tid} page=$_currentPage',
-                onRetry: () => _loadPage(_currentPage),
+                onRetry: () => _loadPage(_currentPage, forceRefresh: true),
               ),
             )
           else
@@ -1642,7 +1698,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
               onNotification: _scrollVis.handleNotification,
               child: RefreshIndicator(
                 edgeOffset: topBarHeight,
-                onRefresh: () => _loadPage(_currentPage),
+                onRefresh: () => _loadPage(_currentPage, forceRefresh: true),
                 child: ListView.builder(
                   controller: _scrollCtrl,
                   physics: kAppBouncingScrollPhysics,
@@ -2125,4 +2181,86 @@ List<Reply> selectShareCardHotReplies({
       if (!isMainPost(r) && r.score > 0) r,
   ]..sort(compareHot);
   return fallback.take(maxCount).toList();
+}
+
+/// 首屏加载骨架屏：进场瞬间先展示列表已传入的完整标题与柔和楼层占位，消除白屏转圈体感。
+class _TopicLoadingSkeleton extends StatelessWidget {
+  const _TopicLoadingSkeleton({this.subject});
+
+  final String? subject;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final cleanSubject = code_utils.unescapeHtml(subject ?? '').trim();
+    final blockColor = scheme.surfaceContainerHighest.withValues(alpha: 0.72);
+
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+      children: [
+        const LinearProgressIndicator(minHeight: 2.5),
+        const SizedBox(height: 14),
+        if (cleanSubject.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              cleanSubject,
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                height: 1.35,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        for (var i = 0; i < 3; i++)
+          Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            color: scheme.surfaceContainerLow,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(radius: 16, backgroundColor: blockColor),
+                      const SizedBox(width: 10),
+                      Container(
+                        width: 96,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: blockColor,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    height: 13,
+                    decoration: BoxDecoration(
+                      color: blockColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: i == 0 ? 220 : 170,
+                    height: 13,
+                    decoration: BoxDecoration(
+                      color: blockColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

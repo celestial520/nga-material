@@ -151,6 +151,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
     Rect? sourceRect,
   }) {
     if (topic.tid == null) return;
+    ref.read(topicRepositoryProvider).prefetchTopicDetail(topic.tid!);
     if (isTwoPane) {
       setState(() {
         _selectedTopic = (

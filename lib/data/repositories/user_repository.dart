@@ -14,6 +14,14 @@ class UserRepository {
   final Dio _dio;
   final _store = intMapStoreFactory.store('users');
 
+  /// 按 Sembast Database 实例共享的默认账号内存缓存，消除每次 HTTP 请求重复查库。
+  static final Map<int, ({bool hasValue, CacheUser? user})>
+  _defaultUserCacheByDb = {};
+
+  void _invalidateDefaultUserCache() {
+    _defaultUserCacheByDb.remove(identityHashCode(database));
+  }
+
   Future<CacheUser> saveLoginCookies(String cookies) async {
     String? uid;
     String? cid;
@@ -59,12 +67,18 @@ class UserRepository {
   }
 
   Future<CacheUser?> getDefaultUser() async {
+    final dbKey = identityHashCode(database);
+    final cached = _defaultUserCacheByDb[dbKey];
+    if (cached != null && cached.hasValue) {
+      return cached.user;
+    }
     final record = await _store.findFirst(
       database,
       finder: Finder(filter: Filter.equals('enabled', true)),
     );
-    if (record == null) return null;
-    return CacheUser.fromJson(record.value);
+    final user = record == null ? null : CacheUser.fromJson(record.value);
+    _defaultUserCacheByDb[dbKey] = (hasValue: true, user: user);
+    return user;
   }
 
   Future<List<CacheUser>> getAllLoginUsers() async {
@@ -72,7 +86,10 @@ class UserRepository {
     return list.map((m) => CacheUser.fromJson(m.value)).toList();
   }
 
-  Future<void> quitAllLoginUsers() => _store.delete(database);
+  Future<void> quitAllLoginUsers() async {
+    await _store.delete(database);
+    _invalidateDefaultUserCache();
+  }
 
   Future<bool> setDefault(CacheUser target) async {
     final prev = await getDefaultUser();
@@ -92,6 +109,7 @@ class UserRepository {
     final finder = Finder(filter: Filter.equals('uid', user.uid));
     await _store.delete(database, finder: finder);
     await _store.add(database, user.toJson());
+    _invalidateDefaultUserCache();
     return user;
   }
 
@@ -100,6 +118,7 @@ class UserRepository {
       database,
       finder: Finder(filter: Filter.equals('uid', user.uid)),
     );
+    _invalidateDefaultUserCache();
     final def = await getDefaultUser();
     if (def == null) {
       final first = await _store.findFirst(database);

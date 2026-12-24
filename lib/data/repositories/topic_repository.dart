@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -39,6 +41,70 @@ class TopicRepository {
   final Dio _dio;
   final Future<CacheUser?> Function()? _loadDefaultUser;
   final _historyStore = intMapStoreFactory.store('topic_histories');
+
+  /// 帖子第 1 页短期内存 LRU 缓存（回看同帖 90 秒内 0ms 秒开）。
+  static const int detailCacheMaxEntries = 20;
+  static const Duration detailCacheTtl = Duration(seconds: 90);
+  static const Duration primaryChannelTimeout = Duration(seconds: 6);
+
+  final LinkedHashMap<String, ({TopicDetailData data, DateTime cachedAt})>
+  _detailCache = LinkedHashMap();
+  final Map<String, Future<TopicDetailData>> _inFlightDetails = {};
+
+  static String _detailCacheKey(int tid, int page, int? authorId) =>
+      '$tid:$page:${authorId ?? 0}';
+
+  /// 同步读取未过期的短期内存缓存（命中时刷新 LRU 顺序）。
+  TopicDetailData? getCachedTopicDetail(
+    int tid,
+    int page, {
+    int? authorId,
+  }) {
+    final key = _detailCacheKey(tid, page, authorId);
+    final entry = _detailCache[key];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.cachedAt) > detailCacheTtl) {
+      _detailCache.remove(key);
+      return null;
+    }
+    _detailCache.remove(key);
+    _detailCache[key] = entry;
+    return entry.data;
+  }
+
+  void _putCachedTopicDetail(
+    int tid,
+    int page,
+    int? authorId,
+    TopicDetailData data,
+  ) {
+    if (page != 1 || data.isPartialTruncated) return;
+    final key = _detailCacheKey(tid, page, authorId);
+    _detailCache.remove(key);
+    _detailCache[key] = (data: data, cachedAt: DateTime.now());
+    while (_detailCache.length > detailCacheMaxEntries) {
+      _detailCache.remove(_detailCache.keys.first);
+    }
+  }
+
+  /// 清理指定帖子的短期内存缓存（发回帖或强制刷新时调用）。
+  void invalidateTopicDetailCache(int tid) {
+    final prefix = '$tid:';
+    _detailCache.removeWhere((k, _) => k.startsWith(prefix));
+  }
+
+  /// 点击帖子瞬间触发预取，与 [getTopicDetail] 自动合并为同一次请求，绝不重复发包。
+  void prefetchTopicDetail(int tid, {int page = 1, int? authorId}) {
+    if (getCachedTopicDetail(tid, page, authorId: authorId) != null) return;
+    final key = _detailCacheKey(tid, page, authorId);
+    if (_inFlightDetails.containsKey(key)) return;
+    unawaited(
+      getTopicDetail(tid, page, authorId: authorId).then<void>(
+        (_) {},
+        onError: (_) {},
+      ),
+    );
+  }
 
   /// 通过常驻后台 Worker Isolate 解析桌面网页 HTML，避免主线程卡顿与反复拉起 Isolate。
   Future<TopicDetailData?> _parseTopicHtmlOffMainThread(
@@ -112,6 +178,8 @@ class TopicRepository {
       options: Options(
         headers: NgaAppSigner.buildSignedHeaders(),
         contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        sendTimeout: primaryChannelTimeout,
+        receiveTimeout: primaryChannelTimeout,
         validateStatus: (s) => s != null && s < 500,
         extra: const {NgaDioConfigurator.rawResponseKey: true},
       ),
@@ -215,15 +283,38 @@ class TopicRepository {
     int tid,
     int page, {
     int? authorId,
+    bool forceRefresh = false,
   }) async {
+    final key = _detailCacheKey(tid, page, authorId);
+    if (!forceRefresh) {
+      final cached = getCachedTopicDetail(tid, page, authorId: authorId);
+      if (cached != null) return cached;
+      final existing = _inFlightDetails[key];
+      if (existing != null) return existing;
+    } else {
+      _detailCache.remove(key);
+    }
+
     final query =
         'tid=$tid&page=$page${authorId == null ? '' : '&authorid=$authorId'}';
-    return _fetchTopicDetailWithFallback(
+    final future = _fetchTopicDetailWithFallback(
       query,
       tid: tid,
       page: page,
       authorId: authorId,
-    );
+    ).then((data) {
+      _putCachedTopicDetail(tid, page, authorId, data);
+      return data;
+    });
+
+    _inFlightDetails[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightDetails[key], future)) {
+        _inFlightDetails.remove(key);
+      }
+    }
   }
 
   Future<TopicDetailData> getTopicByPid(int pid) async {

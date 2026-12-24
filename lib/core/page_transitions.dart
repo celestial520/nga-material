@@ -1,4 +1,4 @@
-import 'dart:async' show Completer;
+import 'dart:async' show Completer, Timer;
 import 'dart:ui' as ui show Gradient, Shader, lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
@@ -69,7 +69,10 @@ final Curve kPopupMenuSpring = PhysicsSpringCurve(
 );
 
 /// 等待路由入场 / 退场转场动画结束，避免页面刚滑入一半时触发大树重建掉帧。
-Future<void> waitForRouteTransition(Animation<double>? animation) {
+Future<void> waitForRouteTransition(
+  Animation<double>? animation, {
+  Duration? maxWait,
+}) {
   if (animation == null ||
       animation is AlwaysStoppedAnimation ||
       animation.status == AnimationStatus.completed ||
@@ -81,15 +84,27 @@ Future<void> waitForRouteTransition(Animation<double>? animation) {
     return Future<void>.value();
   }
   final completer = Completer<void>();
+  Timer? capTimer;
+  void finish() {
+    capTimer?.cancel();
+    if (!completer.isCompleted) completer.complete();
+  }
+
   void listener(AnimationStatus status) {
     if (status == AnimationStatus.completed ||
         status == AnimationStatus.dismissed) {
       animation.removeStatusListener(listener);
-      if (!completer.isCompleted) completer.complete();
+      finish();
     }
   }
 
   animation.addStatusListener(listener);
+  if (maxWait != null) {
+    capTimer = Timer(maxWait, () {
+      animation.removeStatusListener(listener);
+      finish();
+    });
+  }
   return completer.future;
 }
 

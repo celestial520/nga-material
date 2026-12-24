@@ -1861,6 +1861,7 @@ class _FakeTopicRepository extends TopicRepository {
     int tid,
     int page, {
     int? authorId,
+    bool forceRefresh = false,
   }) async {
     if (page == 2) {
       return TopicDetailData.fromJson({
@@ -1944,6 +1945,7 @@ class _MultiFloorTopicRepository extends TopicRepository {
     int tid,
     int page, {
     int? authorId,
+    bool forceRefresh = false,
   }) async {
     final replies = <Map<String, dynamic>>[
       for (var i = 0; i < 20; i++)
