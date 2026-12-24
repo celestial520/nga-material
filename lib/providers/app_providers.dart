@@ -20,7 +20,11 @@ import '../data/repositories/message_repository.dart';
 import '../data/repositories/saved_topic_store.dart';
 import '../data/repositories/topic_repository.dart';
 import '../data/repositories/update_repository.dart';
+import '../data/hupu/hupu_repository.dart';
 import '../data/repositories/user_repository.dart';
+import '../data/sources/federated_search_service.dart';
+import '../data/sources/forum_adapters.dart';
+import '../data/sources/forum_source.dart';
 
 final appStorageProvider = Provider<AppStorage>((ref) {
   throw UnimplementedError('AppStorage must be overridden in ProviderScope');
@@ -901,4 +905,34 @@ class UserIpLocationCacheNotifier extends Notifier<Map<String, String>> {
 final userIpLocationCacheProvider =
     NotifierProvider<UserIpLocationCacheNotifier, Map<String, String>>(
       UserIpLocationCacheNotifier.new,
+    );
+
+/// 虎扑专用 Dio（独立于 NGA Cookie，默认携带移动端 UA 以获取公开 SSR/API 数据）。
+final hupuDioProvider = Provider<Dio>((ref) {
+  return HupuRepository.createDefaultDio();
+});
+
+final hupuRepositoryProvider = Provider<HupuRepository>((ref) {
+  return HupuRepository(ref.watch(hupuDioProvider));
+});
+
+/// 跨站并发聚合搜索引擎（NGA + 虎扑）。
+final federatedSearchServiceProvider = Provider<FederatedSearchService>((ref) {
+  return FederatedSearchService([
+    NgaSearchAdapter(ref.watch(topicRepositoryProvider)),
+    HupuSearchAdapter(ref.watch(hupuRepositoryProvider)),
+  ]);
+});
+
+/// 首页当前选中的论坛数据源（默认 NGA）。
+class ActiveForumSourceNotifier extends Notifier<ForumSource> {
+  @override
+  ForumSource build() => ForumSource.nga;
+
+  void select(ForumSource source) => state = source;
+}
+
+final activeForumSourceProvider =
+    NotifierProvider<ActiveForumSourceNotifier, ForumSource>(
+      ActiveForumSourceNotifier.new,
     );

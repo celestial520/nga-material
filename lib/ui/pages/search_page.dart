@@ -1,20 +1,29 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layout.dart';
 import '../../core/page_transitions.dart';
 import '../../core/search_paging.dart';
+import '../../data/hupu/hupu_models.dart';
 import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
+import '../../data/sources/federated_search_service.dart';
+import '../../data/sources/forum_source.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/blocked_topic_tile.dart';
 import '../widgets/topic_action_mixin.dart';
 import '../widgets/topic_list_tile.dart';
+import '../widgets/unified_topic_tile.dart';
 import 'forum_detail_page.dart';
+import 'hupu/hupu_board_page.dart';
+import 'hupu/hupu_topic_detail_page.dart';
 import 'topic_detail_page.dart';
 import 'topic_route_helper.dart';
 
+/// 聚合搜索页：
+/// - 带 [initialFid] 时保持 NGA 版内搜索（与原行为一致）。
+/// - 全站模式支持跨站并发搜索（NGA + 虎扑），单列表混排带来源标签，支持按来源筛选与排序。
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key, this.initialFid});
 
@@ -28,29 +37,47 @@ class _SearchPageState extends ConsumerState<SearchPage>
     with TopicActionMixin<SearchPage> {
   final _ctrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+
   bool _searchContent = false;
   bool _searchForumMode = false;
   bool _loading = false;
   Object? _error;
-  List<Topic> _topics = [];
-  List<Forum> _forums = [];
-  SelectedTopic? _selectedTopic;
 
-  /// 已加载到第几页（帖子搜索）。
+  /// 全站聚合搜索的来源筛选：`null` 表示全部，否则只看单一站点。
+  ForumSource? _sourceFilter;
+  FederatedSortMode _sortMode = FederatedSortMode.relevance;
+
+  // 版内搜索（NGA 单站）数据
+  List<Topic> _boardTopics = [];
+
+  // 全站聚合搜索数据
+  List<UnifiedTopic> _unifiedTopics = [];
+  Map<ForumSource, String> _sourceErrors = const {};
+
+  // 版块搜索数据（同时包含 NGA 远程搜索与虎扑本地预设匹配）
+  List<Forum> _ngaForums = [];
+  List<HupuBoard> _hupuBoards = [];
+
+  // 平板双栏选中态
+  SelectedTopic? _selectedNgaTopic;
+  UnifiedTopic? _selectedHupuTopic;
+
   int _page = 1;
   bool _loadingMore = false;
   bool _hasMore = false;
   Object? _loadMoreError;
 
-  /// 当前结果对应的搜索条件，翻页时沿用，避免中途改输入框串页。
   String _activeKeyword = '';
   bool _activeSearchContent = false;
-
-  /// 每次提交新搜索自增，用于丢弃旧请求的迟到回包。
   int _searchGeneration = 0;
 
-  /// 被折叠屏蔽、但用户临时点开查看的帖子。
   final Set<int> _expandedBlocked = {};
+
+  bool get _isBoardScoped => widget.initialFid != null;
+
+  Set<ForumSource> get _activeSources => _sourceFilter == null
+      ? {ForumSource.nga, ForumSource.hupu}
+      : {_sourceFilter!};
 
   @override
   void initState() {
@@ -74,7 +101,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
     }
   }
 
-  void _openSearchTopic(
+  void _openNgaTopic(
     BuildContext context,
     Topic topic, {
     required bool isTwoPane,
@@ -83,7 +110,8 @@ class _SearchPageState extends ConsumerState<SearchPage>
     if (topic.tid == null) return;
     if (isTwoPane) {
       setState(() {
-        _selectedTopic = (
+        _selectedHupuTopic = null;
+        _selectedNgaTopic = (
           tid: topic.tid!,
           fid: topic.fid,
           subject: topic.subject,
@@ -103,6 +131,51 @@ class _SearchPageState extends ConsumerState<SearchPage>
     }
   }
 
+  void _openUnifiedTopic(
+    BuildContext context,
+    UnifiedTopic item, {
+    required bool isTwoPane,
+    Rect? sourceRect,
+  }) {
+    if (item.source == ForumSource.nga) {
+      final ngaTopic =
+          item.ngaTopic ??
+          Topic(
+            tid: int.tryParse(item.id),
+            fid: int.tryParse(item.boardId ?? ''),
+            subject: item.title,
+            author: item.author,
+            replies: item.replies,
+          );
+      _openNgaTopic(
+        context,
+        ngaTopic,
+        isTwoPane: isTwoPane,
+        sourceRect: sourceRect,
+      );
+      return;
+    }
+
+    if (isTwoPane) {
+      setState(() {
+        _selectedNgaTopic = null;
+        _selectedHupuTopic = item;
+      });
+    } else {
+      Navigator.of(context).push(
+        SourceContainerPageRoute<void>(
+          sourceRect: sourceRect,
+          sourceBorderRadius: 16.0,
+          builder: (_) => HupuTopicDetailPage(
+            tid: item.id,
+            initialTitle: item.title,
+            boardName: item.boardName,
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _submit() async {
     final keyword = _ctrl.text.trim();
     if (keyword.isEmpty) return;
@@ -112,26 +185,48 @@ class _SearchPageState extends ConsumerState<SearchPage>
       _error = null;
       _loadMoreError = null;
       _loadingMore = false;
+      _sourceErrors = const {};
       if (!_searchForumMode) {
         _page = 1;
-        _topics = [];
+        _boardTopics = [];
+        _unifiedTopics = [];
         _hasMore = true;
         _activeKeyword = keyword;
         _activeSearchContent = _searchContent;
       }
     });
+
     try {
       if (_searchForumMode) {
-        final forums = await ref
-            .read(forumRepositoryProvider)
-            .searchForumByName(keyword);
+        final hupuMatches = _sourceFilter == ForumSource.nga
+            ? const <HupuBoard>[]
+            : searchHupuBoards(keyword);
+        List<Forum> ngaMatches = const [];
+        Object? ngaErr;
+        if (_sourceFilter != ForumSource.hupu) {
+          try {
+            ngaMatches = await ref
+                .read(forumRepositoryProvider)
+                .searchForumByName(keyword);
+          } catch (e) {
+            ngaErr = e;
+          }
+        }
         if (!mounted || generation != _searchGeneration) return;
         setState(() {
-          _forums = forums;
+          _ngaForums = ngaMatches;
+          _hupuBoards = hupuMatches;
           _loading = false;
+          if (ngaErr != null && hupuMatches.isEmpty) {
+            _error = ngaErr;
+          } else if (ngaErr != null) {
+            _sourceErrors = {ForumSource.nga: '$ngaErr'};
+          }
         });
-      } else {
-        final data = await ref.read(topicRepositoryProvider).searchTopic(
+      } else if (_isBoardScoped) {
+        final data = await ref
+            .read(topicRepositoryProvider)
+            .searchTopic(
               keyword: keyword,
               fid: widget.initialFid,
               content: _activeSearchContent,
@@ -139,12 +234,35 @@ class _SearchPageState extends ConsumerState<SearchPage>
             );
         if (!mounted || generation != _searchGeneration) return;
         setState(() {
-          _topics = data.topics;
+          _boardTopics = data.topics;
           _page = 1;
           _loading = false;
           _hasMore =
               data.topics.isNotEmpty &&
               (data.maxPage == 0 || 1 < data.maxPage);
+        });
+      } else {
+        final result = await ref
+            .read(federatedSearchServiceProvider)
+            .search(
+              keyword: keyword,
+              sources: _activeSources,
+              page: 1,
+              includeContent: _activeSearchContent,
+              sort: _sortMode,
+            );
+        if (!mounted || generation != _searchGeneration) return;
+        setState(() {
+          _unifiedTopics = result.items;
+          _sourceErrors = result.errorsBySource;
+          _page = 1;
+          _loading = false;
+          _hasMore = result.hasMore;
+          if (result.items.isEmpty && result.errorsBySource.isNotEmpty) {
+            _error = result.errorsBySource.entries
+                .map((e) => '${e.key.displayName}: ${e.value}')
+                .join('\n');
+          }
         });
       }
     } catch (e) {
@@ -167,26 +285,57 @@ class _SearchPageState extends ConsumerState<SearchPage>
       _loadingMore = true;
       _loadMoreError = null;
     });
+
     try {
-      final data = await ref.read(topicRepositoryProvider).searchTopic(
-            keyword: keyword,
-            fid: widget.initialFid,
-            content: _activeSearchContent,
-            page: nextPage,
-          );
-      if (!mounted || generation != _searchGeneration) return;
-      final merged = mergeSearchPage(
-        current: _topics,
-        incoming: data.topics,
-        nextPage: nextPage,
-        maxPage: data.maxPage,
-      );
-      setState(() {
-        _topics = merged.topics;
-        _page = nextPage;
-        _hasMore = merged.hasMore;
-        _loadingMore = false;
-      });
+      if (_isBoardScoped) {
+        final data = await ref
+            .read(topicRepositoryProvider)
+            .searchTopic(
+              keyword: keyword,
+              fid: widget.initialFid,
+              content: _activeSearchContent,
+              page: nextPage,
+            );
+        if (!mounted || generation != _searchGeneration) return;
+        final merged = mergeSearchPage(
+          current: _boardTopics,
+          incoming: data.topics,
+          nextPage: nextPage,
+          maxPage: data.maxPage,
+        );
+        setState(() {
+          _boardTopics = merged.topics;
+          _page = nextPage;
+          _hasMore = merged.hasMore;
+          _loadingMore = false;
+        });
+      } else {
+        final existingKeys = {for (final t in _unifiedTopics) t.uniqueKey};
+        final result = await ref
+            .read(federatedSearchServiceProvider)
+            .search(
+              keyword: keyword,
+              sources: _activeSources,
+              page: nextPage,
+              includeContent: _activeSearchContent,
+              sort: _sortMode,
+              existingKeys: existingKeys,
+            );
+        if (!mounted || generation != _searchGeneration) return;
+        final nextItems = [..._unifiedTopics, ...result.items];
+        if (_sortMode != FederatedSortMode.relevance) {
+          FederatedSearchService.sortItems(nextItems, _sortMode);
+        }
+        setState(() {
+          _unifiedTopics = nextItems;
+          _page = nextPage;
+          _hasMore = result.hasMore && result.items.isNotEmpty;
+          _loadingMore = false;
+          if (result.errorsBySource.isNotEmpty) {
+            _sourceErrors = {..._sourceErrors, ...result.errorsBySource};
+          }
+        });
+      }
     } catch (e) {
       if (!mounted || generation != _searchGeneration) return;
       setState(() {
@@ -196,10 +345,32 @@ class _SearchPageState extends ConsumerState<SearchPage>
     }
   }
 
-  /// 底部「点击重试」：先清掉错误标记，再重新请求同一页。
   void _retryLoadMore() {
     setState(() => _loadMoreError = null);
     _loadMore();
+  }
+
+  void _onSelectSourceFilter(ForumSource? next) {
+    if (_sourceFilter == next) return;
+    setState(() => _sourceFilter = next);
+    if (_ctrl.text.trim().isNotEmpty) {
+      _submit();
+    }
+  }
+
+  void _onSelectSortMode(FederatedSortMode next) {
+    if (_sortMode == next) return;
+    setState(() {
+      _sortMode = next;
+      if (_unifiedTopics.isNotEmpty && next != FederatedSortMode.relevance) {
+        final sorted = List<UnifiedTopic>.of(_unifiedTopics);
+        FederatedSearchService.sortItems(sorted, next);
+        _unifiedTopics = sorted;
+      }
+    });
+    if (_ctrl.text.trim().isNotEmpty && next == FederatedSortMode.relevance) {
+      _submit();
+    }
   }
 
   @override
@@ -248,25 +419,80 @@ class _SearchPageState extends ConsumerState<SearchPage>
     return const SizedBox(height: 8);
   }
 
+  Widget? _buildPartialErrorBanner(ColorScheme scheme) {
+    if (_sourceErrors.isEmpty || _error != null) return null;
+    final failedNames = _sourceErrors.keys
+        .map((s) => s.displayName)
+        .join('、');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      color: scheme.tertiaryContainer.withValues(alpha: 0.45),
+      child: Row(
+        children: [
+          Icon(
+            Icons.info_outline,
+            size: 16,
+            color: scheme.onTertiaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '$failedNames 暂时不可用，已优先展示其他站点结果',
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onTertiaryContainer,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final blockMatcher = ref.watch(blockMatcherProvider);
     final blockedRules = ref.watch(blockedTopicRulesProvider);
-    final visitedIds = ref.watch(historyTopicIdsProvider).value ?? const <int>{};
-    final rows = <({Topic topic, BlockedTopicRule? rule})>[];
-    for (final topic in _topics) {
+    final visitedIds =
+        ref.watch(historyTopicIdsProvider).value ?? const <int>{};
+
+    // 过滤版内搜索结果
+    final boardRows = <({Topic topic, BlockedTopicRule? rule})>[];
+    for (final topic in _boardTopics) {
       if (blockMatcher.matchesTopic(topic)) continue;
       final tid = topic.tid;
       final rule = tid == null ? null : blockedRules[tid];
       if (rule != null && rule.mode == BlockedTopicMode.hide) continue;
-      rows.add((topic: topic, rule: rule));
+      boardRows.add((topic: topic, rule: rule));
     }
+
+    // 过滤全站聚合搜索结果（NGA 结果继续尊重屏蔽规则，虎扑结果尊重关键词屏蔽）
+    final unifiedRows = <({UnifiedTopic item, BlockedTopicRule? rule})>[];
+    for (final item in _unifiedTopics) {
+      if (item.ngaTopic != null) {
+        if (blockMatcher.matchesTopic(item.ngaTopic!)) continue;
+        final tid = item.ngaTopic!.tid;
+        final rule = tid == null ? null : blockedRules[tid];
+        if (rule != null && rule.mode == BlockedTopicMode.hide) continue;
+        unifiedRows.add((item: item, rule: rule));
+      } else {
+        if (blockMatcher.matchesTopic(
+          Topic(subject: item.title, author: item.author),
+        )) {
+          continue;
+        }
+        unifiedRows.add((item: item, rule: null));
+      }
+    }
+
+    final partialBanner = _buildPartialErrorBanner(scheme);
 
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => Scaffold(
         appBar: AppBar(
-          title: Text(widget.initialFid != null ? '版内搜索' : '全站搜索'),
+          title: Text(_isBoardScoped ? '版内搜索' : '聚合搜索'),
         ),
         body: Column(
           children: [
@@ -274,7 +500,9 @@ class _SearchPageState extends ConsumerState<SearchPage>
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
               child: SearchBar(
                 controller: _ctrl,
-                hintText: _searchForumMode ? '输入版块名称...' : '输入帖子关键词...',
+                hintText: _searchForumMode
+                    ? '输入 NGA / 虎扑版块名称...'
+                    : (_isBoardScoped ? '输入版内帖子关键词...' : '聚合搜索 NGA 与虎扑帖子...'),
                 leading: const Icon(Icons.search),
                 trailing: [
                   IconButton(
@@ -286,35 +514,85 @@ class _SearchPageState extends ConsumerState<SearchPage>
                 onSubmitted: (_) => _submit(),
               ),
             ),
+            // 模式 + 来源筛选行
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  if (widget.initialFid == null)
-                    ChoiceChip(
-                      label: const Text('搜帖子'),
-                      selected: !_searchForumMode,
-                      onSelected: (_) =>
-                          setState(() => _searchForumMode = false),
-                    ),
-                  if (widget.initialFid == null)
-                    ChoiceChip(
-                      label: const Text('搜版块'),
-                      selected: _searchForumMode,
-                      onSelected: (_) =>
-                          setState(() => _searchForumMode = true),
-                    ),
-                  if (!_searchForumMode)
-                    FilterChip(
-                      label: const Text('包含正文'),
-                      selected: _searchContent,
-                      onSelected: (v) => setState(() => _searchContent = v),
-                    ),
-                ],
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (!_isBoardScoped) ...[
+                      ChoiceChip(
+                        label: const Text('搜帖子'),
+                        selected: !_searchForumMode,
+                        onSelected: (_) =>
+                            setState(() => _searchForumMode = false),
+                      ),
+                      ChoiceChip(
+                        label: const Text('搜版块'),
+                        selected: _searchForumMode,
+                        onSelected: (_) =>
+                            setState(() => _searchForumMode = true),
+                      ),
+                      const SizedBox(width: 2),
+                      ChoiceChip(
+                        label: const Text('全部'),
+                        selected: _sourceFilter == null,
+                        onSelected: (_) => _onSelectSourceFilter(null),
+                      ),
+                      ChoiceChip(
+                        label: const Text('NGA'),
+                        selected: _sourceFilter == ForumSource.nga,
+                        onSelected: (_) =>
+                            _onSelectSourceFilter(ForumSource.nga),
+                      ),
+                      ChoiceChip(
+                        label: const Text('虎扑'),
+                        selected: _sourceFilter == ForumSource.hupu,
+                        onSelected: (_) =>
+                            _onSelectSourceFilter(ForumSource.hupu),
+                      ),
+                    ],
+                    if (!_searchForumMode &&
+                        (_isBoardScoped || _sourceFilter != ForumSource.hupu))
+                      FilterChip(
+                        label: const Text('包含正文'),
+                        selected: _searchContent,
+                        onSelected: (v) => setState(() => _searchContent = v),
+                      ),
+                  ],
+                ),
               ),
             ),
+            // 全站帖子搜索排序行
+            if (!_isBoardScoped && !_searchForumMode)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                child: Row(
+                  children: [
+                    Text(
+                      '排序：',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    for (final mode in FederatedSortMode.values) ...[
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(mode.label),
+                        selected: _sortMode == mode,
+                        onSelected: (_) => _onSelectSortMode(mode),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
             const Divider(height: 1),
+            ?partialBanner,
             Expanded(
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
@@ -326,100 +604,247 @@ class _SearchPageState extends ConsumerState<SearchPage>
                       ),
                     )
                   : _searchForumMode
-                  ? ListView.builder(
-                      itemCount: _forums.length,
-                      itemBuilder: (context, i) {
-                        final f = _forums[i];
-                        return Builder(
-                          builder: (itemCtx) => ListTile(
-                            leading: const Icon(Icons.forum_outlined),
-                            title: Text(f.name),
-                            subtitle: Text('FID: ${f.fid}'),
-                            onTap: () {
-                              final rect = captureWidgetRect(itemCtx);
-                              Navigator.of(context).push(
-                                SourceContainerPageRoute<void>(
-                                  sourceRect: rect,
-                                  sourceBorderRadius: 14.0,
-                                  builder: (_) => ForumDetailPage(
-                                    fid: f.fid,
-                                    title: f.name,
-                                    type: f.type,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        );
-                      },
+                  ? _buildForumSearchResults(context, scheme)
+                  : _isBoardScoped
+                  ? _buildBoardScopedResults(
+                      context,
+                      scheme,
+                      boardRows,
+                      visitedIds,
+                      isTwoPane,
                     )
-                  : _topics.isEmpty
-                  ? const Center(child: Text('输入关键词开始搜索'))
-                  : ListView.builder(
-                      controller: _scrollCtrl,
-                      scrollCacheExtent: ScrollCacheExtent.pixels(800),
-                      padding: const EdgeInsets.only(top: 4, bottom: 24),
-                      itemCount: rows.length + 1,
-                      itemBuilder: (context, index) {
-                        if (index >= rows.length) {
-                          return _buildListFooter(scheme);
-                        }
-                        final row = rows[index];
-                        final topic = row.topic;
-                        final rule = row.rule;
-                        if (rule != null &&
-                            !_expandedBlocked.contains(rule.tid)) {
-                          return BlockedTopicTile(
-                            rule: rule,
-                            onExpand: () =>
-                                setState(() => _expandedBlocked.add(rule.tid)),
-                            onRemove: () async {
-                              await ref
-                                  .read(settingsProvider.notifier)
-                                  .removeBlockedTopic(rule.tid);
-                              if (!mounted) return;
-                              setState(() => _expandedBlocked.remove(rule.tid));
-                            },
-                          );
-                        }
-                        return TopicListTile(
-                          topic: topic,
-                          onLongPress: () => showTopicActions(topic),
-                          isSelected: isTwoPane && _selectedTopic?.tid == topic.tid,
-                          isVisited:
-                              topic.tid != null &&
-                              visitedIds.contains(topic.tid),
-                          onTap: () => _openSearchTopic(
-                            context,
-                            topic,
-                            isTwoPane: isTwoPane,
-                          ),
-                          onTapWithRect: (rect) => _openSearchTopic(
-                            context,
-                            topic,
-                            isTwoPane: isTwoPane,
-                            sourceRect: rect,
-                          ),
-                        );
-                      },
+                  : _buildFederatedResults(
+                      context,
+                      scheme,
+                      unifiedRows,
+                      visitedIds,
+                      isTwoPane,
                     ),
             ),
           ],
         ),
       ),
-      detailBuilder: (_) => _selectedTopic == null
-          ? const MasterDetailEmptyPlaceholder(
-              icon: Icons.search,
-              title: '选择搜索结果阅读',
-            )
-          : TopicDetailPage(
-              key: ValueKey('search-${_selectedTopic!.tid}'),
-              tid: _selectedTopic!.tid,
-              fid: _selectedTopic!.fid,
-              subject: _selectedTopic!.subject,
-              embedded: true,
-              onClose: () => setState(() => _selectedTopic = null),
+      detailBuilder: (_) {
+        if (_selectedHupuTopic != null) {
+          return HupuTopicDetailPage(
+            key: ValueKey('search-hupu-${_selectedHupuTopic!.id}'),
+            tid: _selectedHupuTopic!.id,
+            initialTitle: _selectedHupuTopic!.title,
+            boardName: _selectedHupuTopic!.boardName,
+            embedded: true,
+            onClose: () => setState(() => _selectedHupuTopic = null),
+          );
+        }
+        if (_selectedNgaTopic != null) {
+          return TopicDetailPage(
+            key: ValueKey('search-${_selectedNgaTopic!.tid}'),
+            tid: _selectedNgaTopic!.tid,
+            fid: _selectedNgaTopic!.fid,
+            subject: _selectedNgaTopic!.subject,
+            embedded: true,
+            onClose: () => setState(() => _selectedNgaTopic = null),
+          );
+        }
+        return const MasterDetailEmptyPlaceholder(
+          icon: Icons.search,
+          title: '选择搜索结果阅读',
+        );
+      },
+    );
+  }
+
+  Widget _buildForumSearchResults(BuildContext context, ColorScheme scheme) {
+    final total = _hupuBoards.length + _ngaForums.length;
+    if (total == 0) {
+      return const Center(child: Text('输入版块名称搜索 NGA 与虎扑版块'));
+    }
+    return ListView.builder(
+      itemCount: total,
+      itemBuilder: (context, index) {
+        if (index < _hupuBoards.length) {
+          final b = _hupuBoards[index];
+          return Builder(
+            builder: (itemCtx) => ListTile(
+              leading: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: scheme.errorContainer,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '虎扑',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+              ),
+              title: Text(b.name),
+              subtitle: Text('${b.category} · bbs.hupu.com/${b.slug}'),
+              onTap: () {
+                final rect = captureWidgetRect(itemCtx);
+                Navigator.of(context).push(
+                  SourceContainerPageRoute<void>(
+                    sourceRect: rect,
+                    sourceBorderRadius: 14.0,
+                    builder: (_) => HupuBoardPage(slug: b.slug, title: b.name),
+                  ),
+                );
+              },
             ),
+          );
+        }
+
+        final f = _ngaForums[index - _hupuBoards.length];
+        return Builder(
+          builder: (itemCtx) => ListTile(
+            leading: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                'NGA',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onPrimaryContainer,
+                ),
+              ),
+            ),
+            title: Text(f.name),
+            subtitle: Text('FID: ${f.fid}'),
+            onTap: () {
+              final rect = captureWidgetRect(itemCtx);
+              Navigator.of(context).push(
+                SourceContainerPageRoute<void>(
+                  sourceRect: rect,
+                  sourceBorderRadius: 14.0,
+                  builder: (_) => ForumDetailPage(
+                    fid: f.fid,
+                    title: f.name,
+                    type: f.type,
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBoardScopedResults(
+    BuildContext context,
+    ColorScheme scheme,
+    List<({Topic topic, BlockedTopicRule? rule})> rows,
+    Set<int> visitedIds,
+    bool isTwoPane,
+  ) {
+    if (_boardTopics.isEmpty) {
+      return const Center(child: Text('输入关键词开始搜索'));
+    }
+    return ListView.builder(
+      controller: _scrollCtrl,
+      scrollCacheExtent: ScrollCacheExtent.pixels(800),
+      padding: const EdgeInsets.only(top: 4, bottom: 24),
+      itemCount: rows.length + 1,
+      itemBuilder: (context, index) {
+        if (index >= rows.length) return _buildListFooter(scheme);
+        final row = rows[index];
+        final topic = row.topic;
+        final rule = row.rule;
+        if (rule != null && !_expandedBlocked.contains(rule.tid)) {
+          return BlockedTopicTile(
+            rule: rule,
+            onExpand: () => setState(() => _expandedBlocked.add(rule.tid)),
+            onRemove: () async {
+              await ref
+                  .read(settingsProvider.notifier)
+                  .removeBlockedTopic(rule.tid);
+              if (!mounted) return;
+              setState(() => _expandedBlocked.remove(rule.tid));
+            },
+          );
+        }
+        return TopicListTile(
+          topic: topic,
+          onLongPress: () => showTopicActions(topic),
+          isSelected: isTwoPane && _selectedNgaTopic?.tid == topic.tid,
+          isVisited: topic.tid != null && visitedIds.contains(topic.tid),
+          onTap: () => _openNgaTopic(context, topic, isTwoPane: isTwoPane),
+          onTapWithRect: (rect) => _openNgaTopic(
+            context,
+            topic,
+            isTwoPane: isTwoPane,
+            sourceRect: rect,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFederatedResults(
+    BuildContext context,
+    ColorScheme scheme,
+    List<({UnifiedTopic item, BlockedTopicRule? rule})> rows,
+    Set<int> visitedIds,
+    bool isTwoPane,
+  ) {
+    if (_unifiedTopics.isEmpty) {
+      return const Center(child: Text('输入关键词同时搜索 NGA 与虎扑'));
+    }
+    return ListView.builder(
+      controller: _scrollCtrl,
+      scrollCacheExtent: ScrollCacheExtent.pixels(800),
+      padding: const EdgeInsets.only(top: 4, bottom: 24),
+      itemCount: rows.length + 1,
+      itemBuilder: (context, index) {
+        if (index >= rows.length) return _buildListFooter(scheme);
+        final row = rows[index];
+        final item = row.item;
+        final rule = row.rule;
+        if (rule != null && !_expandedBlocked.contains(rule.tid)) {
+          return BlockedTopicTile(
+            rule: rule,
+            onExpand: () => setState(() => _expandedBlocked.add(rule.tid)),
+            onRemove: () async {
+              await ref
+                  .read(settingsProvider.notifier)
+                  .removeBlockedTopic(rule.tid);
+              if (!mounted) return;
+              setState(() => _expandedBlocked.remove(rule.tid));
+            },
+          );
+        }
+        final isSelected =
+            isTwoPane &&
+            ((item.source == ForumSource.nga &&
+                    _selectedNgaTopic?.tid == int.tryParse(item.id)) ||
+                (item.source == ForumSource.hupu &&
+                    _selectedHupuTopic?.id == item.id));
+        final isVisited =
+            item.source == ForumSource.nga &&
+            visitedIds.contains(int.tryParse(item.id) ?? -1);
+
+        return UnifiedTopicTile(
+          item: item,
+          isSelected: isSelected,
+          isVisited: isVisited,
+          onLongPress: item.ngaTopic != null
+              ? () => showTopicActions(item.ngaTopic!)
+              : null,
+          onTap: () => _openUnifiedTopic(context, item, isTwoPane: isTwoPane),
+          onTapWithRect: (rect) => _openUnifiedTopic(
+            context,
+            item,
+            isTwoPane: isTwoPane,
+            sourceRect: rect,
+          ),
+        );
+      },
     );
   }
 }

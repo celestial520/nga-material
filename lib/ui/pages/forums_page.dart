@@ -11,6 +11,8 @@ import '../../data/models/forum.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/add_forum_sheet.dart';
 import 'forum_detail_page.dart';
+import '../../data/sources/forum_source.dart';
+import 'hupu/hupu_home_view.dart';
 import 'notifications_messages_page.dart';
 
 /// 按版块唯一标识把 [draggedKey] 移动到 [targetKey] 当前所在的格子。
@@ -348,12 +350,77 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
     final favAsync = ref.watch(favouriteForumsProvider);
     final unread = ref.watch(notificationUnreadProvider);
     final scheme = Theme.of(context).colorScheme;
+    final activeSource = ref.watch(activeForumSourceProvider);
+    final isHupu = activeSource == ForumSource.hupu;
+
+    final sourceSwitcher = SegmentedButton<ForumSource>(
+      segments: const [
+        ButtonSegment<ForumSource>(
+          value: ForumSource.nga,
+          label: Text('NGA'),
+        ),
+        ButtonSegment<ForumSource>(
+          value: ForumSource.hupu,
+          label: Text('虎扑'),
+        ),
+      ],
+      selected: {activeSource},
+      showSelectedIcon: false,
+      style: const ButtonStyle(
+        visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onSelectionChanged: (selection) {
+        if (selection.isEmpty) return;
+        final next = selection.first;
+        if (next != activeSource) {
+          if (_editingFavs) {
+            _stopAutoScroll();
+            setState(() {
+              _editingFavs = false;
+              _draftFavs = null;
+              _draggingIdentity = null;
+              _lastSwapAt = null;
+            });
+          }
+          ref.read(activeForumSourceProvider.notifier).select(next);
+        }
+      },
+    );
+
+    if (isHupu) {
+      return DefaultTabController(
+        key: const ValueKey('source-hupu'),
+        length: 2,
+        child: Scaffold(
+          appBar: AppBar(
+            title: sourceSwitcher,
+            scrolledUnderElevation: 0,
+            actions: [
+              IconButton(
+                tooltip: '打开虎扑版块',
+                onPressed: () => showOpenCustomHupuBoardDialog(context),
+                icon: const Icon(Icons.add),
+              ),
+            ],
+            bottom: const TabBar(
+              tabs: [
+                Tab(text: '热榜精选'),
+                Tab(text: '虎扑版块'),
+              ],
+            ),
+          ),
+          body: const HupuHomeBody(),
+        ),
+      );
+    }
 
     return DefaultTabController(
+      key: const ValueKey('source-nga'),
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('NGA 玩家社区'),
+          title: sourceSwitcher,
           scrolledUnderElevation: 0,
           actions: [
             IconButton(
