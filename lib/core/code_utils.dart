@@ -87,6 +87,41 @@ String urlDecodeGbk(String content) {
   );
 }
 
+final _percentEncodedPattern = RegExp(r'%[0-9A-Fa-f]{2}');
+
+/// 解码 NGA Cookie 中的用户名（兼容单次或双重 URL 编码的 GBK / UTF-8 昵称，
+/// 如 `%25D4%25F8...` 或 `%D4%F8...`）。
+String decodeNgaUsername(String raw) {
+  var current = raw.trim();
+  if (current.isEmpty) return current;
+
+  for (var i = 0; i < 3; i++) {
+    if (!_percentEncodedPattern.hasMatch(current)) break;
+    String? next;
+    // 先尝试严格 UTF-8 解码：纯 GBK 字节会抛出 FormatException 自动走下方 GBK 分支，
+    // 而双重编码 (%25XX) 和标准 UTF-8 昵称都会无损解开，避免把 UTF-8 误解为 GBK 乱码。
+    try {
+      final utf8Decoded = Uri.decodeQueryComponent(current);
+      if (utf8Decoded != current && !utf8Decoded.contains('\uFFFD')) {
+        next = utf8Decoded;
+      }
+    } catch (_) {}
+
+    if (next == null) {
+      try {
+        final gbkDecoded = urlDecodeGbk(current);
+        if (gbkDecoded != current) {
+          next = gbkDecoded;
+        }
+      } catch (_) {}
+    }
+
+    if (next == null || next == current) break;
+    current = next;
+  }
+  return current;
+}
+
 String urlEncodeGbk(String content) {
   return Uri.encodeQueryComponent(
     content,

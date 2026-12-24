@@ -37,7 +37,7 @@ class UserRepository {
       } else if (key == kTagCid) {
         cid = raw;
       } else if (key == kTagUserName) {
-        username = code_utils.urlDecodeGbk(raw);
+        username = code_utils.decodeNgaUsername(raw);
       }
     }
     final missing = <String>[
@@ -54,7 +54,14 @@ class UserRepository {
     throw FormatException('Cookies 缺少必要字段：${missing.join('、')}');
   }
 
+  CacheUser _normalizeUser(CacheUser user) {
+    final decoded = code_utils.decodeNgaUsername(user.nickname);
+    if (decoded == user.nickname || decoded.isEmpty) return user;
+    return CacheUser(user.uid, user.cid, decoded, user.enabled);
+  }
+
   Future<CacheUser> saveLogin(String uid, String token, String username) async {
+    final cleanName = code_utils.decodeNgaUsername(username);
     final existing = await getAllLoginUsers();
     for (final old in existing) {
       if (old.uid != uid && old.enabled) {
@@ -63,7 +70,14 @@ class UserRepository {
         );
       }
     }
-    return _saveCacheUser(CacheUser(uid, token, username, true));
+    return _saveCacheUser(
+      CacheUser(
+        uid,
+        token,
+        cleanName.isEmpty ? 'UID $uid' : cleanName,
+        true,
+      ),
+    );
   }
 
   Future<CacheUser?> getDefaultUser() async {
@@ -76,14 +90,14 @@ class UserRepository {
       database,
       finder: Finder(filter: Filter.equals('enabled', true)),
     );
-    final user = record == null ? null : CacheUser.fromJson(record.value);
+    final user = record == null ? null : _normalizeUser(CacheUser.fromJson(record.value));
     _defaultUserCacheByDb[dbKey] = (hasValue: true, user: user);
     return user;
   }
 
   Future<List<CacheUser>> getAllLoginUsers() async {
     final list = await _store.find(database);
-    return list.map((m) => CacheUser.fromJson(m.value)).toList();
+    return list.map((m) => _normalizeUser(CacheUser.fromJson(m.value))).toList();
   }
 
   Future<void> quitAllLoginUsers() async {

@@ -1,8 +1,12 @@
+import 'dart:collection';
+
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../data/hupu/hupu_models.dart';
+import '../../../data/hupu/hupu_repository.dart';
 import '../../../providers/app_providers.dart';
 
 /// 弹窗手动导入虎扑 Cookies（与 NGA Cookies 完全隔离，仅向 `*.hupu.com` 发送）。
@@ -25,7 +29,7 @@ Future<bool?> showImportHupuCookiesDialog(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '在浏览器登录 m.hupu.com 或 bbs.hupu.com 后，复制请求头中的 Cookie 字符串粘贴到下方。虎扑凭证与 NGA 严格隔离，不会上传或导出到配置备份。',
+                '在系统浏览器登录 m.hupu.com 或 bbs.hupu.com 后，复制请求头中的 Cookie 字符串粘贴到下方。虎扑凭证与 NGA 严格隔离，不会上传或导出到配置备份。',
                 style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                   color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                 ),
@@ -86,7 +90,8 @@ Future<bool?> showImportHupuCookiesDialog(
   );
 }
 
-/// 虎扑网页登录页（使用 InAppWebView 加载虎扑移动登录页，自动捕获 `*.hupu.com` 登录 Cookie）。
+/// 虎扑网页登录页（使用干净的 Chrome Mobile UA + 第三方 Cookie 以兼容虎扑人机校验，
+/// 自动捕获 `*.hupu.com` 登录 Cookie，并提供外部浏览器兜底）。
 class HupuLoginPage extends ConsumerStatefulWidget {
   const HupuLoginPage({super.key});
 
@@ -99,9 +104,39 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
     'https://passport.hupu.com/m/2?jumpurl=https%3A%2F%2Fm.hupu.com%2Fbbs',
   );
 
+  /// 隐藏 WebView 常见自动化特征，避免触发虎扑/阿里云人机滑块直接拦截。
+  static const String _antiDetectScript = '''
+    try {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    } catch (e) {}
+  ''';
+
   InAppWebViewController? _controller;
+  bool _preparing = true;
   bool _loading = true;
   bool _handledLogin = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _clearStaleHupuCookies();
+  }
+
+  Future<void> _clearStaleHupuCookies() async {
+    try {
+      final manager = CookieManager.instance();
+      for (final domain in const [
+        'https://passport.hupu.com',
+        'https://m.hupu.com',
+        'https://bbs.hupu.com',
+      ]) {
+        await manager.deleteCookies(url: WebUri(domain));
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() => _preparing = false);
+    }
+  }
 
   Future<void> _showImportDialog() async {
     final ok = await showImportHupuCookiesDialog(context, ref);
@@ -111,6 +146,10 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
       );
       Navigator.of(context).pop(true);
     }
+  }
+
+  Future<void> _openInExternalBrowser() async {
+    await launchUrl(_loginUri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _tryCaptureHupuCookies(WebUri? url) async {
@@ -157,6 +196,11 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
       appBar: AppBar(
         title: const Text('登录虎扑'),
         actions: [
+          IconButton(
+            tooltip: '在系统浏览器打开',
+            onPressed: _openInExternalBrowser,
+            icon: const Icon(Icons.open_in_new, size: 20),
+          ),
           TextButton.icon(
             onPressed: _showImportDialog,
             icon: const Icon(Icons.cookie_outlined, size: 18),
@@ -164,53 +208,62 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          InAppWebView(
-            initialUrlRequest: URLRequest(url: WebUri.uri(_loginUri)),
-            initialSettings: InAppWebViewSettings(
-              javaScriptEnabled: true,
-              domStorageEnabled: true,
-            ),
-            onWebViewCreated: (c) => _controller = c,
-            onLoadStop: (c, url) async {
-              if (mounted) setState(() => _loading = false);
-              await _tryCaptureHupuCookies(url);
-            },
-          ),
-          if (_loading) const LinearProgressIndicator(),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 16,
-            child: Card(
-              color: Theme.of(context).colorScheme.surfaceContainerHigh,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline, size: 18),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '登录完成后将自动捕获虎扑凭证；若遇验证码异常，可点击右上角「导入 Cookies」',
-                        style: TextStyle(fontSize: 12),
-                      ),
+      body: _preparing
+          ? const Center(child: CircularProgressIndicator())
+          : Stack(
+              children: [
+                InAppWebView(
+                  initialUrlRequest: URLRequest(url: WebUri.uri(_loginUri)),
+                  initialUserScripts: UnmodifiableListView<UserScript>([
+                    UserScript(
+                      source: _antiDetectScript,
+                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
                     ),
-                    IconButton(
-                      tooltip: '刷新页面',
-                      onPressed: () => _controller?.reload(),
-                      icon: const Icon(Icons.refresh, size: 18),
-                    ),
-                  ],
+                  ]),
+                  initialSettings: InAppWebViewSettings(
+                    userAgent: HupuRepository.mobileUserAgent,
+                    javaScriptEnabled: true,
+                    javaScriptCanOpenWindowsAutomatically: true,
+                    domStorageEnabled: true,
+                    databaseEnabled: true,
+                    thirdPartyCookiesEnabled: true,
+                    mixedContentMode:
+                        MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                    useHybridComposition: true,
+                  ),
+                  onWebViewCreated: (c) => _controller = c,
+                  onLoadStop: (c, url) async {
+                    if (mounted) setState(() => _loading = false);
+                    await _tryCaptureHupuCookies(url);
+                  },
                 ),
-              ),
+                if (_loading) const LinearProgressIndicator(),
+              ],
+            ),
+      bottomNavigationBar: SafeArea(
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline, size: 18),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '若人机验证被代理/风控拦截，可临时关闭 VPN 刷新，或用系统浏览器登录后点右上角「导入 Cookies」',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '刷新页面',
+                  onPressed: () => _controller?.reload(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

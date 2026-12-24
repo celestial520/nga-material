@@ -19,8 +19,37 @@ class LoginPage extends ConsumerStatefulWidget {
 
 class _LoginPageState extends ConsumerState<LoginPage> {
   InAppWebViewController? _controller;
+  bool _preparing = true;
   bool _loading = true;
   bool _handledLogin = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _clearStaleNgaCookies();
+  }
+
+  /// 进入登录页前清理 WebView 中残留的旧 NGA Cookie，
+  /// 避免「添加其他账号」时被旧登录态瞬间自动捕获并误报登录成功。
+  Future<void> _clearStaleNgaCookies() async {
+    try {
+      final manager = CookieManager.instance();
+      await manager.deleteAllCookies();
+      for (final domain in const [
+        'https://bbs.nga.cn',
+        'https://ngabbs.com',
+        'https://nga.178.com',
+        'https://passport.nga.cn',
+      ]) {
+        await manager.deleteCookies(url: WebUri(domain));
+      }
+    } catch (_) {
+      // 在单元测试等无原生 WebView 环境下安全忽略
+    }
+    if (mounted) {
+      setState(() => _preparing = false);
+    }
+  }
 
   Future<void> _showImportCookies() async {
     final ok = await showDialog<bool>(
@@ -52,11 +81,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         if (c.name == 'ngaPassportUrlencodedUname') {
           final rawUname = c.value?.toString() ?? '';
           if (rawUname.isNotEmpty) {
-            try {
-              uname = code_utils.urlDecodeGbk(rawUname);
-            } catch (_) {
-              uname = rawUname;
-            }
+            uname = code_utils.decodeNgaUsername(rawUname);
           }
         }
       }
@@ -85,10 +110,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     try {
       final raw = message.substring('loginSuccess : '.length);
       final map = json.decode(raw) as Map;
+      final decodedName = code_utils.decodeNgaUsername(
+        map['username']?.toString() ?? '',
+      );
       await ref.read(accountProvider.notifier).saveLogin(
             map['uid'].toString(),
             map['token'].toString(),
-            map['username'].toString(),
+            decodedName.isEmpty ? 'UID ${map['uid']}' : decodedName,
           );
       if (mounted) {
         ScaffoldMessenger.of(
@@ -124,54 +152,53 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          InAppWebView(
-            initialUrlRequest: URLRequest(url: WebUri.uri(loginUrl)),
-            initialSettings: InAppWebViewSettings(
-              javaScriptEnabled: true,
-              domStorageEnabled: true,
-            ),
-            onWebViewCreated: (c) => _controller = c,
-            onLoadStop: (c, url) async {
-              if (mounted) setState(() => _loading = false);
-              await _tryCaptureWebCookies(url);
-            },
-            onConsoleMessage: (_, msg) => _handleConsoleLogin(msg.message),
-          ),
-          if (_loading) const LinearProgressIndicator(),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 16,
-            child: Card(
-              color: Theme.of(context).colorScheme.surfaceContainerHigh,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
+      body: _preparing
+          ? const Center(child: CircularProgressIndicator())
+          : Stack(
+              children: [
+                InAppWebView(
+                  initialUrlRequest: URLRequest(url: WebUri.uri(loginUrl)),
+                  initialSettings: InAppWebViewSettings(
+                    javaScriptEnabled: true,
+                    domStorageEnabled: true,
+                    thirdPartyCookiesEnabled: true,
+                    clearCache: true,
+                  ),
+                  onWebViewCreated: (c) => _controller = c,
+                  onLoadStop: (c, url) async {
+                    if (mounted) setState(() => _loading = false);
+                    await _tryCaptureWebCookies(url);
+                  },
+                  onConsoleMessage: (_, msg) =>
+                      _handleConsoleLogin(msg.message),
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline, size: 18),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        '若网页登录遇到验证码或无法跳转，可直接点击右上角「导入 Cookies」',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '刷新页面',
-                      onPressed: () => _controller?.reload(),
-                      icon: const Icon(Icons.refresh, size: 18),
-                    ),
-                  ],
+                if (_loading) const LinearProgressIndicator(),
+              ],
+            ),
+      bottomNavigationBar: SafeArea(
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                const Icon(Icons.info_outline, size: 18),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '已自动隔离旧账号 Cookie；若遇验证码异常，可点右上角「导入 Cookies」',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ),
-              ),
+                IconButton(
+                  tooltip: '刷新页面',
+                  onPressed: () => _controller?.reload(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
