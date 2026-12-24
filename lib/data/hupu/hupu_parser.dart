@@ -539,20 +539,42 @@ class HupuParser {
       if (title.length < 2) continue;
 
       final container = a.parent?.parent ?? a.parent;
-      final containerText = container?.text ?? '';
-      final repliesMatch = RegExp(r'(\d+)\s*(?:回复|评论)').firstMatch(
-        containerText,
-      );
-      final replies = int.tryParse(repliesMatch?.group(1) ?? '') ?? 0;
+      final row = container?.parent ?? container;
+      final containerText = row?.text ?? container?.text ?? '';
+      final authEl = row?.querySelector('.post-auth') ??
+          container?.querySelector('.post-auth');
+      final authorText = _cleanPlainTitle(authEl?.text ?? '');
+      final timeEl = row?.querySelector('.post-time') ??
+          container?.querySelector('.post-time');
+      final timeText = _cleanPlainTitle(timeEl?.text ?? '');
+      final datumEl = row?.querySelector('.post-datum') ??
+          container?.querySelector('.post-datum');
+
+      var replies = 0;
+      if (datumEl != null) {
+        final slashMatch = RegExp(r'(\d+)\s*/\s*\d+').firstMatch(
+          datumEl.text,
+        );
+        if (slashMatch != null) {
+          replies = int.tryParse(slashMatch.group(1) ?? '') ?? 0;
+        }
+      }
+      if (replies == 0) {
+        final repliesMatch = RegExp(r'(\d+)\s*(?:回复|评论)').firstMatch(
+          containerText,
+        );
+        replies = int.tryParse(repliesMatch?.group(1) ?? '') ?? 0;
+      }
 
       result.add(
         HupuTopic(
           tid: tid,
           title: title,
-          author: '虎扑JRs',
+          author: authorText.isNotEmpty ? authorText : '虎扑JRs',
           boardSlug: defaultBoardSlug,
           boardName: defaultBoardName,
           replies: replies,
+          timeText: timeText.isNotEmpty ? timeText : null,
           url: href.startsWith('http') ? href : 'https://bbs.hupu.com/$tid.html',
         ),
       );

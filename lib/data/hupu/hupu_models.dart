@@ -216,7 +216,22 @@ class HupuBoard {
   int get hashCode => slug.hashCode;
 }
 
-/// 虎扑常用版块预设目录（免登录即开即用）。
+/// 旧版本错误/已变更的虎扑版块 slug 自动迁移映射，用于修复已持久化在本地收藏中的失效版块。
+const Map<String, String> kHupuLegacySlugMigrations = {
+  'movie': 'ent',
+  'pcgames': 'game',
+  'nba': 'vote',
+  'soccer': 'topic',
+  'job': 'history',
+};
+
+/// 将可能已失效的旧版虎扑版块 slug 规范化为有效官方 slug。
+String normalizeHupuBoardSlug(String slug) {
+  final clean = slug.trim().toLowerCase();
+  return kHupuLegacySlugMigrations[clean] ?? clean;
+}
+
+/// 虎扑常用版块预设目录（全部采用已验证有效的 `bbs.hupu.com/<slug>`，免登录即开即用）。
 const List<HupuBoard> kHupuDefaultBoards = [
   // 热门精选
   HupuBoard(
@@ -231,6 +246,18 @@ const List<HupuBoard> kHupuDefaultBoards = [
     category: '热门精选',
     description: '社会生活与万象热议',
   ),
+  HupuBoard(
+    slug: 'all-nba',
+    name: 'NBA热榜',
+    category: '热门精选',
+    description: 'NBA 当日焦点热帖',
+  ),
+  HupuBoard(
+    slug: 'all-soccer',
+    name: '国际足球热榜',
+    category: '热门精选',
+    description: '五大联赛与欧冠当日热帖',
+  ),
   // 数码与生活
   HupuBoard(
     slug: 'digital',
@@ -239,7 +266,7 @@ const List<HupuBoard> kHupuDefaultBoards = [
     description: '手机电脑硬件与消费电子',
   ),
   HupuBoard(
-    slug: 'movie',
+    slug: 'ent',
     name: '影视区',
     category: '数码与生活',
     description: '电影剧集综艺与影评',
@@ -252,21 +279,21 @@ const List<HupuBoard> kHupuDefaultBoards = [
   ),
   HupuBoard(
     slug: 'love',
-    name: '情感区',
+    name: '恋爱区',
     category: '数码与生活',
-    description: '恋爱婚姻与人际相处',
+    description: '恋爱婚姻与情感交流',
   ),
   HupuBoard(
     slug: 'stock',
-    name: '股票投资',
+    name: '股票区',
     category: '数码与生活',
     description: '股市基金与财经资讯',
   ),
   HupuBoard(
-    slug: 'job',
-    name: '职场规划',
+    slug: 'history',
+    name: '历史区',
     category: '数码与生活',
-    description: '求职面试与行业交流',
+    description: '中外历史与人文讨论',
   ),
   // 游戏电竞
   HupuBoard(
@@ -276,10 +303,10 @@ const List<HupuBoard> kHupuDefaultBoards = [
     description: 'LPL/LCK 赛事与版本讨论',
   ),
   HupuBoard(
-    slug: 'pcgames',
-    name: '单机主机',
+    slug: 'game',
+    name: '游戏区',
     category: '游戏电竞',
-    description: 'Steam / PS / Switch 游戏',
+    description: '单机主机与热门网游讨论',
   ),
   HupuBoard(
     slug: 'acg',
@@ -293,9 +320,15 @@ const List<HupuBoard> kHupuDefaultBoards = [
     category: '游戏电竞',
     description: 'KPL 赛事与排位攻略',
   ),
+  HupuBoard(
+    slug: 'dota2',
+    name: 'DOTA2',
+    category: '游戏电竞',
+    description: 'DOTA2 赛事与版本讨论',
+  ),
   // 体育竞技
   HupuBoard(
-    slug: 'nba',
+    slug: 'vote',
     name: '湿乎乎的话题',
     category: '体育竞技',
     description: 'NBA 篮球热点与赛后讨论',
@@ -307,8 +340,8 @@ const List<HupuBoard> kHupuDefaultBoards = [
     description: '中国男篮与 CBA 联赛',
   ),
   HupuBoard(
-    slug: 'soccer',
-    name: '国际足球',
+    slug: 'topic',
+    name: '足球话题区',
     category: '体育竞技',
     description: '五大联赛与欧冠热议',
   ),
@@ -325,10 +358,43 @@ const List<String> kHupuDefaultFavouriteSlugs = [
   'all-gambia',
   'bxj',
   'digital',
-  'movie',
+  'ent',
   'lol',
-  'nba',
+  'vote',
 ];
+
+/// 自动修复并去重旧版持久化在本地的虎扑收藏版块列表（如 `movie` -> `ent`）。
+({List<HupuBoard> boards, bool changed}) migrateHupuBoards(
+  List<HupuBoard> boards,
+) {
+  final bySlug = {for (final b in kHupuDefaultBoards) b.slug: b};
+  final seen = <String>{};
+  final result = <HupuBoard>[];
+  var changed = false;
+
+  for (final board in boards) {
+    final normalized = normalizeHupuBoardSlug(board.slug);
+    if (normalized.isEmpty) {
+      changed = true;
+      continue;
+    }
+    if (normalized != board.slug) {
+      changed = true;
+    }
+    if (!seen.add(normalized)) {
+      changed = true;
+      continue;
+    }
+    final canonical = bySlug[normalized];
+    if (canonical != null && normalized != board.slug) {
+      result.add(canonical);
+    } else {
+      result.add(board);
+    }
+  }
+
+  return (boards: result, changed: changed);
+}
 
 List<HupuBoard> buildDefaultFavouriteHupuBoards() {
   final bySlug = {for (final b in kHupuDefaultBoards) b.slug: b};

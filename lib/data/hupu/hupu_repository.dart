@@ -31,7 +31,11 @@ class HupuRepository {
 
   static const String mobileUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+  static const String desktopUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
   /// 创建虎扑专用 Dio，并通过严格域名白名单仅向 `*.hupu.com` 注入虎扑 Cookie。
   static Dio createDefaultDio({String? Function()? cookieProvider}) {
@@ -117,31 +121,47 @@ class HupuRepository {
     );
   }
 
-  /// 获取虎扑版块帖子列表（优先 `bbs.hupu.com/{slug}` SSR，失败自动降级 `m.hupu.com`）。
+  /// 获取虎扑版块帖子列表（优先桌面端 UA 拉取 `bbs.hupu.com/{slug}` 完整 SSR，
+  /// 避免移动端 UA 被重定向到空壳 SPA；失败自动降级 `-hot` 与 `m.hupu.com`）。
   Future<HupuTopicListPage> fetchBoardTopics(
     String slug, {
     int page = 1,
     String? boardName,
   }) async {
-    final cleanSlug = slug.trim();
-    if (cleanSlug.isEmpty) {
+    final resolvedSlug = normalizeHupuBoardSlug(slug);
+    if (resolvedSlug.isEmpty) {
       throw ArgumentError('虎扑版块标识不能为空');
     }
 
-    final urls = <String>[
-      page <= 1
-          ? 'https://bbs.hupu.com/$cleanSlug'
-          : 'https://bbs.hupu.com/$cleanSlug-$page',
-      if (page <= 1) 'https://m.hupu.com/bbs/$cleanSlug',
+    final attempts = <({String url, String userAgent})>[
+      (
+        url: page <= 1
+            ? 'https://bbs.hupu.com/$resolvedSlug'
+            : 'https://bbs.hupu.com/$resolvedSlug-$page',
+        userAgent: desktopUserAgent,
+      ),
+      if (page <= 1 && !resolvedSlug.endsWith('-hot') && !resolvedSlug.startsWith('all-'))
+        (
+          url: 'https://bbs.hupu.com/$resolvedSlug-hot',
+          userAgent: desktopUserAgent,
+        ),
+      if (page <= 1)
+        (
+          url: 'https://m.hupu.com/bbs/$resolvedSlug',
+          userAgent: mobileUserAgent,
+        ),
     ];
 
     Object? lastError;
-    for (final url in urls) {
+    for (final attempt in attempts) {
       try {
-        final html = await _getString(url);
+        final html = await _getString(
+          attempt.url,
+          userAgent: attempt.userAgent,
+        );
         final parsed = HupuParser.parseBoardTopics(
           html,
-          boardSlug: cleanSlug,
+          boardSlug: resolvedSlug,
           boardName: boardName,
           page: page,
         );
@@ -152,7 +172,7 @@ class HupuRepository {
         lastError = e;
         AppLogger.instance.warn(
           'HupuRepository',
-          '拉取版块 $cleanSlug ($url) 失败: $e',
+          '拉取版块 $resolvedSlug (${attempt.url}) 失败: $e',
           detail: '$st',
         );
       }
@@ -484,10 +504,13 @@ class HupuRepository {
     );
   }
 
-  Future<String> _getString(String url) async {
+  Future<String> _getString(String url, {String? userAgent}) async {
     final res = await _dio.get<String>(
       url,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: userAgent != null ? {'User-Agent': userAgent} : null,
+      ),
     );
     return res.data ?? '';
   }

@@ -963,7 +963,11 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
             }
           }
         }
-        return boards;
+        final migrated = migrateHupuBoards(boards);
+        if (migrated.changed) {
+          Future.microtask(() => _persist(migrated.boards));
+        }
+        return migrated.boards;
       }
     } catch (_) {}
     return buildDefaultFavouriteHupuBoards();
@@ -992,7 +996,7 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
   }
 
   Future<void> addCustom(String slug, {String? name}) async {
-    final cleanSlug = slug.trim();
+    final cleanSlug = normalizeHupuBoardSlug(slug);
     if (cleanSlug.isEmpty) return;
     if (state.any((b) => b.slug == cleanSlug)) return;
     final preset = kHupuDefaultBoards.where((b) => b.slug == cleanSlug);
