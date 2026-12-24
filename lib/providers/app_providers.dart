@@ -1019,6 +1019,29 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
     ];
     await _persist(deduped);
   }
+
+  /// 尝试从虎扑云端同步当前已登录账号的关注版块，并与本地收藏合并。
+  /// 返回本次从云端获取到的版块数量（0 表示未登录或云端接口未返回关注列表）。
+  Future<int> syncRemote() async {
+    final account = ref.read(hupuAccountProvider);
+    if (account == null || !account.isValid) return 0;
+    final remote = await ref.read(hupuRepositoryProvider).fetchFollowedBoards();
+    if (remote.isEmpty) return 0;
+    final seen = <String>{};
+    final merged = <HupuBoard>[];
+    for (final b in remote) {
+      if (b.slug.isNotEmpty && seen.add(b.slug)) {
+        merged.add(b);
+      }
+    }
+    for (final b in state) {
+      if (b.slug.isNotEmpty && seen.add(b.slug)) {
+        merged.add(b);
+      }
+    }
+    await _persist(merged);
+    return remote.length;
+  }
 }
 
 final hupuFavouriteBoardsProvider =

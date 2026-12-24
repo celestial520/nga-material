@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -107,6 +108,9 @@ Future<bool?> showImportHupuCookiesDialog(
                       cookieCtrl.text,
                       username: nameCtrl.text.trim(),
                     );
+                unawaited(
+                  ref.read(hupuFavouriteBoardsProvider.notifier).syncRemote(),
+                );
                 if (ctx.mounted) {
                   Navigator.of(ctx).pop(true);
                 }
@@ -240,6 +244,7 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
 
       _handledLogin = true;
       await ref.read(hupuAccountProvider.notifier).saveAccount(account);
+      unawaited(ref.read(hupuFavouriteBoardsProvider.notifier).syncRemote());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('虎扑登录成功')),

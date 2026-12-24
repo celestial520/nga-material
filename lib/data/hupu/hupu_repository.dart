@@ -121,6 +121,31 @@ class HupuRepository {
     );
   }
 
+  /// 尝试拉取已登录虎扑账号的云端关注版块列表（需已持有有效虎扑 Cookie）。
+  Future<List<HupuBoard>> fetchFollowedBoards() async {
+    const endpoints = <({String url, String userAgent})>[
+      (url: 'https://bbs.hupu.com/api/v2/nav', userAgent: desktopUserAgent),
+      (url: 'https://bbs.hupu.com/all-gambia', userAgent: desktopUserAgent),
+      (url: 'https://m.hupu.com/bbs', userAgent: mobileUserAgent),
+    ];
+
+    for (final ep in endpoints) {
+      try {
+        final raw = await _getString(ep.url, userAgent: ep.userAgent);
+        final boards = HupuParser.parseFollowedBoards(raw);
+        if (boards.isNotEmpty) {
+          return boards;
+        }
+      } catch (e) {
+        AppLogger.instance.warn(
+          'HupuRepository',
+          '拉取虎扑关注版块 (${ep.url}) 失败: $e',
+        );
+      }
+    }
+    return const [];
+  }
+
   /// 获取虎扑版块帖子列表（优先桌面端 UA 拉取 `bbs.hupu.com/{slug}` 完整 SSR，
   /// 避免移动端 UA 被重定向到空壳 SPA；失败自动降级 `-hot` 与 `m.hupu.com`）。
   Future<HupuTopicListPage> fetchBoardTopics(

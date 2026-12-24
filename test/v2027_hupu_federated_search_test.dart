@@ -405,7 +405,7 @@ window.\$\$data = {
       await tester.tap(find.text('虎扑'));
       await tester.pumpAndSettle();
 
-      expect(find.text('我的版块'), findsOneWidget);
+      expect(find.text('我的收藏'), findsOneWidget);
       expect(find.text('全部版块'), findsOneWidget);
       expect(find.text('步行街热榜'), findsOneWidget);
     });
@@ -451,7 +451,9 @@ window.\$\$data = {
       expect(find.text('全部回复 (1)'), findsOneWidget);
       expect(find.byType(SelectionArea), findsWidgets);
 
-      await tester.tap(find.byTooltip('复制主贴正文'));
+      await tester.tap(find.byTooltip('帖子选项'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('复制主贴正文'));
       await tester.pumpAndSettle();
       expect(copied, contains('虎扑测试帖子标题'));
       expect(copied, contains('主贴正文第一行'));

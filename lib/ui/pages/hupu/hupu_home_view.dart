@@ -188,6 +188,34 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
     await ref.read(hupuFavouriteBoardsProvider.notifier).reorder(list);
   }
 
+  Future<void> _syncRemoteBoards() async {
+    final account = ref.read(hupuAccountProvider);
+    if (account == null || !account.isValid) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 2),
+          content: Text('请先在「我的」页登录虎扑账号后再下拉同步'),
+        ),
+      );
+      return;
+    }
+    final count = await ref
+        .read(hupuFavouriteBoardsProvider.notifier)
+        .syncRemote();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text(
+          count > 0
+              ? '已同步 $count 个虎扑关注版块'
+              : '虎扑网页端未返回关注版块，可在「全部版块」星标或点右上角 + 添加',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -262,7 +290,10 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
             ),
           ),
         Expanded(
-          child: GridView.builder(
+          child: RefreshIndicator(
+            onRefresh: _syncRemoteBoards,
+            notificationPredicate: (_) => !_editing,
+            child: GridView.builder(
             key: _gridKey,
             controller: _scrollCtrl,
             padding: const EdgeInsets.all(14),
@@ -362,6 +393,7 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
                 ),
               );
             },
+          ),
           ),
         ),
       ],
@@ -508,8 +540,8 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
                             duration: const Duration(seconds: 1),
                             content: Text(
                               added
-                                  ? '已收藏「${board.name}」到我的版块'
-                                  : '已从我的版块移除「${board.name}」',
+                                  ? '已收藏「${board.name}」到我的收藏'
+                                  : '已从我的收藏移除「${board.name}」',
                             ),
                           ),
                         );
@@ -564,16 +596,16 @@ class _HupuBoardCard extends StatelessWidget {
               onLongPress: editing ? null : onLongPress,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
+                  horizontal: 10,
                   vertical: 8,
                 ),
                 child: Row(
                   children: [
                     Container(
-                      width: 34,
-                      height: 34,
+                      width: 32,
+                      height: 32,
                       decoration: BoxDecoration(
-                        color: scheme.errorContainer.withValues(alpha: 0.75),
+                        color: scheme.primaryContainer.withValues(alpha: 0.85),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       alignment: Alignment.center,
@@ -582,55 +614,41 @@ class _HupuBoardCard extends StatelessWidget {
                             ? board.name.substring(0, 1)
                             : '虎',
                         style: textTheme.titleSmall?.copyWith(
-                          color: scheme.onErrorContainer,
+                          color: scheme.onPrimaryContainer,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            board.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (board.description.isNotEmpty)
-                            Text(
-                              board.description,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
+                      child: Text(
+                        board.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          height: 1.25,
+                        ),
                       ),
                     ),
                     if (onToggleFavourite != null && isFavourite != null)
-                      IconButton(
-                        tooltip: isFavourite! ? '取消收藏' : '收藏到我的版块',
-                        visualDensity: VisualDensity.compact,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 28,
-                          minHeight: 28,
-                        ),
-                        onPressed: onToggleFavourite,
-                        icon: Icon(
-                          isFavourite!
-                              ? Icons.star_rounded
-                              : Icons.star_border_rounded,
-                          size: 19,
-                          color: isFavourite!
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
+                      Tooltip(
+                        message: isFavourite! ? '取消收藏' : '收藏到我的收藏',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: onToggleFavourite,
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              isFavourite!
+                                  ? Icons.star_rounded
+                                  : Icons.star_border_rounded,
+                              size: 19,
+                              color: isFavourite!
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ),
                   ],
@@ -715,7 +733,7 @@ Future<void> showOpenCustomHupuBoardDialog(
                 value: addToFav,
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('同时收藏到我的版块'),
+                title: const Text('同时收藏到我的收藏'),
                 onChanged: (v) => setDialogState(() => addToFav = v ?? true),
               ),
             ],

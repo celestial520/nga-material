@@ -256,17 +256,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('虎扑脉络树测试帖'), findsOneWidget);
         expect(find.text('全部回复 (2)'), findsOneWidget);
-        expect(find.byTooltip('全贴图集 (1)'), findsOneWidget);
-
-        // 3. 切换脉络视图（递进树）
-        await tester.tap(find.byTooltip('切换脉络视图'));
+        // 3. 切换脉络视图（递进树，对齐 NGA 顶栏按钮）
+        await tester.tap(find.byTooltip('切换为递进树阅读'));
         await tester.pumpAndSettle();
         expect(find.byType(ThreadedTreeBanner), findsOneWidget);
         expect(find.byType(HupuThreadedTreeTile), findsNWidgets(2));
         expect(find.text('脉络回复 (2)'), findsOneWidget);
 
-        // 4. 验证只看楼主过滤
-        await tester.tap(find.byTooltip('只看楼主'));
+        // 4. 通过 NGA 风格菜单验证「查看全部图片 (1)」与「只看楼主」过滤
+        await tester.tap(find.byTooltip('帖子选项'));
+        await tester.pumpAndSettle();
+        expect(find.text('查看全部图片'), findsOneWidget);
+        expect(find.text('1'), findsWidgets);
+        await tester.tap(find.text('只看楼主'));
         await tester.pumpAndSettle();
         expect(find.text('脉络回复 (1)'), findsOneWidget);
 

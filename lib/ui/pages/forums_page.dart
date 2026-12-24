@@ -405,7 +405,7 @@ class _ForumsPageState extends ConsumerState<ForumsPage> {
             ],
             bottom: const TabBar(
               tabs: [
-                Tab(text: '我的版块'),
+                Tab(text: '我的收藏'),
                 Tab(text: '全部版块'),
               ],
             ),

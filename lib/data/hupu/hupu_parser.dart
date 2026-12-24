@@ -223,14 +223,27 @@ class HupuParser {
     );
     if (title.isEmpty && contentRaw.isEmpty) return null;
 
-    final authorObj = _asMap(threadMap['author']) ?? _asMap(threadMap['user']);
+    final authorObj =
+        _asMap(threadMap['author']) ??
+        _asMap(threadMap['user']) ??
+        _asMap(threadMap['userInfo']) ??
+        _asMap(threadMap['user_info']);
     final author = _readString(
       threadMap,
-      const ['username', 'userName', 'authorName', 'nickname'],
+      const [
+        'username',
+        'userName',
+        'authorName',
+        'author_name',
+        'user_name',
+        'nickname',
+        'nickName',
+        'uname',
+      ],
     ).ifEmpty(
       () => _readString(
         authorObj,
-        const ['username', 'userName', 'nickname', 'name'],
+        const ['username', 'userName', 'nickname', 'nickName', 'name', 'uname'],
       ),
     );
     final authorAvatar = _normalizeUrl(
@@ -275,10 +288,12 @@ class HupuParser {
       title: title.isNotEmpty ? title : '虎扑帖子 #$tid',
       author: author.isNotEmpty ? author : '虎扑JRs',
       authorAvatar: authorAvatar.isEmpty ? null : authorAvatar,
-      ipLocation: _readString(
-        threadMap,
-        const ['ipLocation', 'ip_location', 'location', 'attr'],
-      ).nullIfEmpty,
+      ipLocation: _sanitizeIpLocation(
+        _readString(
+          threadMap,
+          const ['ipLocation', 'ip_location', 'location'],
+        ),
+      ),
       boardSlug: _readString(
         topicInfo,
         const ['slug', 'url', 'topicId'],
@@ -594,14 +609,27 @@ class HupuParser {
       final pid = _readString(map, const ['pid', 'id', 'replyId']).ifEmpty(
         () => 'r_$i',
       );
-      final authorObj = _asMap(map['author']) ?? _asMap(map['user']);
+      final authorObj =
+          _asMap(map['author']) ??
+          _asMap(map['user']) ??
+          _asMap(map['userInfo']) ??
+          _asMap(map['user_info']);
       final author = _readString(
         map,
-        const ['username', 'userName', 'authorName', 'nickname'],
+        const [
+          'username',
+          'userName',
+          'authorName',
+          'author_name',
+          'user_name',
+          'nickname',
+          'nickName',
+          'uname',
+        ],
       ).ifEmpty(
         () => _readString(
           authorObj,
-          const ['username', 'userName', 'nickname', 'name'],
+          const ['username', 'userName', 'nickname', 'nickName', 'name', 'uname'],
         ),
       );
       final uid = _readString(map, const ['puid', 'uid', 'authorId']);
@@ -650,10 +678,12 @@ class HupuParser {
           floor: floorVal > 0 ? floorVal : null,
           author: author.isNotEmpty ? author : '虎扑JRs',
           authorAvatar: avatar.isEmpty ? null : avatar,
-          ipLocation: _readString(
-            map,
-            const ['ipLocation', 'ip_location', 'location', 'attr'],
-          ).nullIfEmpty,
+          ipLocation: _sanitizeIpLocation(
+            _readString(
+              map,
+              const ['ipLocation', 'ip_location', 'location'],
+            ),
+          ),
           timeText: _formatTimeField(
             map,
             const ['createTimeFormat', 'createdAtFormat', 'time', 'createTime', 'createdAt'],
@@ -672,6 +702,127 @@ class HupuParser {
       );
     }
     return list;
+  }
+
+  /// 过滤掉虎扑 `attr` 等 PHP 序列化串或异常长串，只保留干净的地域名称。
+  static String? _sanitizeIpLocation(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty || s.length > 16) return null;
+    if (s.contains('{') ||
+        s.contains('}') ||
+        s.contains(';') ||
+        s.contains(':') ||
+        s.contains('"')) {
+      return null;
+    }
+    return s;
+  }
+
+  /// 解析虎扑登录态接口或 SSR 页面中用户已关注的版块（专区）列表。
+  static List<HupuBoard> parseFollowedBoards(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const [];
+
+    Map<String, dynamic>? root;
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) root = decoded;
+      } catch (_) {}
+    } else {
+      root = extractNextData(trimmed) ?? extractWindowData(trimmed);
+    }
+    if (root == null) return const [];
+
+    const followKeys = {
+      'mytopic',
+      'mytopics',
+      'followtopic',
+      'followtopics',
+      'myfollow',
+      'myfollows',
+      'followlist',
+      'userfollows',
+      'collectedtopics',
+      'myboards',
+      'myforums',
+      'followforums',
+      'subscribe',
+      'subscribelist',
+    };
+
+    final foundLists = <List<dynamic>>[];
+    final queue = <dynamic>[root];
+    var visited = 0;
+    while (queue.isNotEmpty && visited < 120) {
+      visited++;
+      final current = queue.removeAt(0);
+      if (current is Map) {
+        for (final entry in current.entries) {
+          final k = '${entry.key}'.toLowerCase();
+          final v = entry.value;
+          if (v is List && v.isNotEmpty && followKeys.contains(k)) {
+            foundLists.add(v);
+          } else if (v is Map || v is List) {
+            queue.add(v);
+          }
+        }
+      } else if (current is List) {
+        for (final item in current.take(20)) {
+          if (item is Map || item is List) {
+            queue.add(item);
+          }
+        }
+      }
+    }
+
+    final presetBySlug = {for (final b in kHupuDefaultBoards) b.slug: b};
+    final seen = <String>{};
+    final result = <HupuBoard>[];
+
+    for (final list in foundLists) {
+      for (final item in list) {
+        final map = _asMap(item);
+        if (map == null) continue;
+        final rawUrl = _readString(map, const ['url', 'link', 'href', 'path']);
+        var slug = _readString(map, const ['slug', 'ename', 'enName', 'boardSlug']);
+        if (slug.isEmpty && rawUrl.isNotEmpty) {
+          final uri = Uri.tryParse(rawUrl);
+          final segs = (uri?.pathSegments ?? rawUrl.split('/'))
+              .where((s) => s.trim().isNotEmpty)
+              .toList();
+          if (segs.isNotEmpty) {
+            final last = segs.last;
+            if (!last.endsWith('.html')) {
+              slug = last;
+            }
+          }
+        }
+        if (slug.isEmpty) {
+          slug = _readString(map, const ['topicId', 'fid', 'id']);
+        }
+        slug = normalizeHupuBoardSlug(slug);
+        if (slug.isEmpty || !seen.add(slug)) continue;
+
+        final name = _cleanPlainTitle(
+          _readString(map, const ['name', 'topicName', 'title', 'forumName']),
+        );
+        final preset = presetBySlug[slug];
+        if (preset != null) {
+          result.add(preset);
+        } else if (name.isNotEmpty) {
+          result.add(
+            HupuBoard(
+              slug: slug,
+              name: name,
+              category: '我的关注',
+              description: 'bbs.hupu.com/$slug',
+            ),
+          );
+        }
+      }
+    }
+    return result;
   }
 
   /// 从虎扑 HTML 正文中提取去重后的图片链接列表（供全贴图集与大图预览使用）。
