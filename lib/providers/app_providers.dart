@@ -982,16 +982,28 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
         .setString(_kPrefKey, json.encode([for (final b in boards) b.toJson()]));
   }
 
-  bool isFavourite(String slug) => state.any((b) => b.slug == slug);
+  bool isFavourite(String slug) {
+    final clean = normalizeHupuBoardSlug(slug);
+    return state.any((b) => normalizeHupuBoardSlug(b.slug) == clean);
+  }
 
   Future<bool> toggle(HupuBoard board) async {
-    final idx = state.indexWhere((b) => b.slug == board.slug);
+    final targetSlug = normalizeHupuBoardSlug(board.slug);
+    final targetNameKey = normalizeHupuBoardNameKey(board.name);
+    final idx = state.indexWhere((b) {
+      if (normalizeHupuBoardSlug(b.slug) == targetSlug) return true;
+      if (targetNameKey.isNotEmpty &&
+          normalizeHupuBoardNameKey(b.name) == targetNameKey) {
+        return true;
+      }
+      return false;
+    });
     if (idx >= 0) {
       final next = List<HupuBoard>.of(state)..removeAt(idx);
       await _persist(next);
       return false;
     }
-    final next = <HupuBoard>[...state, board];
+    final next = dedupeHupuBoards([...state, board]);
     await _persist(next);
     return true;
   }
@@ -999,47 +1011,29 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
   Future<void> addCustom(String slug, {String? name}) async {
     final cleanSlug = normalizeHupuBoardSlug(slug);
     if (cleanSlug.isEmpty) return;
-    if (state.any((b) => b.slug == cleanSlug)) return;
-    final preset = kHupuDefaultBoards.where((b) => b.slug == cleanSlug);
-    final board = preset.isNotEmpty
-        ? preset.first
-        : HupuBoard(
-            slug: cleanSlug,
-            name: (name?.trim().isNotEmpty ?? false) ? name!.trim() : cleanSlug,
-            category: '自定义',
-            description: 'bbs.hupu.com/$cleanSlug',
-          );
-    await _persist([...state, board]);
+    final candidate = HupuBoard(
+      slug: cleanSlug,
+      name: (name?.trim().isNotEmpty ?? false) ? name!.trim() : cleanSlug,
+      category: '自定义',
+      description: 'bbs.hupu.com/$cleanSlug',
+    );
+    final next = dedupeHupuBoards([...state, candidate]);
+    if (next.length == state.length) return;
+    await _persist(next);
   }
 
   Future<void> reorder(List<HupuBoard> ordered) async {
-    final seen = <String>{};
-    final deduped = <HupuBoard>[
-      for (final b in ordered)
-        if (b.slug.isNotEmpty && seen.add(b.slug)) b,
-    ];
-    await _persist(deduped);
+    await _persist(dedupeHupuBoards(ordered));
   }
 
-  /// 尝试从虎扑云端同步当前已登录账号的关注版块，并与本地收藏合并。
+  /// 尝试从虎扑云端同步当前已登录账号的关注版块，并与本地收藏按 slug 与名称双重去重合并。
   /// 返回本次从云端获取到的版块数量（0 表示未登录或云端接口未返回关注列表）。
   Future<int> syncRemote() async {
     final account = ref.read(hupuAccountProvider);
     if (account == null || !account.isValid) return 0;
     final remote = await ref.read(hupuRepositoryProvider).fetchFollowedBoards();
     if (remote.isEmpty) return 0;
-    final seen = <String>{};
-    final merged = <HupuBoard>[];
-    for (final b in remote) {
-      if (b.slug.isNotEmpty && seen.add(b.slug)) {
-        merged.add(b);
-      }
-    }
-    for (final b in state) {
-      if (b.slug.isNotEmpty && seen.add(b.slug)) {
-        merged.add(b);
-      }
-    }
+    final merged = dedupeHupuBoards([...remote, ...state]);
     await _persist(merged);
     return remote.length;
   }
@@ -1071,28 +1065,23 @@ class HupuBoardDirectoryNotifier extends Notifier<List<HupuBoard>> {
   }
 
   List<HupuBoard> _loadCached(SharedPreferences prefs) {
-    final seen = <String>{};
-    final result = <HupuBoard>[
-      for (final b in kHupuDefaultBoards)
-        if (seen.add(b.slug)) b,
-    ];
+    final collected = <HupuBoard>[...kHupuDefaultBoards];
     final raw = prefs.getString(_kCacheKey);
-    if (raw == null || raw.trim().isEmpty) return result;
-    try {
-      final decoded = json.decode(raw);
-      if (decoded is List) {
-        for (final item in decoded) {
-          if (item is Map) {
-            final board = HupuBoard.fromJson(Map<String, dynamic>.from(item));
-            final slug = normalizeHupuBoardSlug(board.slug);
-            if (slug.isNotEmpty && seen.add(slug)) {
-              result.add(board);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = json.decode(raw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              collected.add(
+                HupuBoard.fromJson(Map<String, dynamic>.from(item)),
+              );
             }
           }
         }
-      }
-    } catch (_) {}
-    return result;
+      } catch (_) {}
+    }
+    return dedupeHupuBoards(collected, normalizeCategory: true);
   }
 
   Future<int> refresh({bool silent = false}) async {

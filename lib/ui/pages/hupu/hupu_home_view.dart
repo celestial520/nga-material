@@ -448,7 +448,12 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
     final scheme = Theme.of(context).colorScheme;
     final favs = ref.watch(hupuFavouriteBoardsProvider);
     final directory = ref.watch(hupuBoardDirectoryProvider);
-    final favSlugs = {for (final b in favs) b.slug};
+    final favSlugs = {for (final b in favs) normalizeHupuBoardSlug(b.slug)};
+    final favNameKeys = {
+      for (final b in favs)
+        if (normalizeHupuBoardNameKey(b.name).isNotEmpty)
+          normalizeHupuBoardNameKey(b.name),
+    };
     final filtered = searchHupuBoards(_keyword, source: directory);
 
     final grouped = <String, List<HupuBoard>>{};
@@ -586,7 +591,13 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
                         itemCount: grouped[category]!.length,
                         itemBuilder: (context, index) {
                           final board = grouped[category]![index];
-                          final isFav = favSlugs.contains(board.slug);
+                          final boardNameKey = normalizeHupuBoardNameKey(board.name);
+                          final isFav =
+                              favSlugs.contains(
+                                normalizeHupuBoardSlug(board.slug),
+                              ) ||
+                              (boardNameKey.isNotEmpty &&
+                                  favNameKeys.contains(boardNameKey));
                           return _HupuBoardCard(
                             board: board,
                             isFavourite: isFav,

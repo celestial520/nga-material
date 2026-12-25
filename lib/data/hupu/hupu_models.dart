@@ -223,12 +223,112 @@ const Map<String, String> kHupuLegacySlugMigrations = {
   'nba': 'vote',
   'soccer': 'topic',
   'job': 'history',
+  'all-lol': 'lol',
+  'all-digital': 'digital',
+  'all-cars': 'cars',
+  'all-ent': 'ent',
+  'all-game': 'game',
+  'all-stock': 'stock',
+  'all-love': 'love',
+  'all-history': 'history',
+  'all-kog': 'kog',
+  'all-dota2': 'dota2',
+  'all-pubg': 'pubg',
+  'all-acg': 'acg',
 };
 
-/// 将可能已失效的旧版虎扑版块 slug 规范化为有效官方 slug。
+/// 将可能已失效或同义别名的虎扑版块 slug 规范化为有效官方 slug。
 String normalizeHupuBoardSlug(String slug) {
   final clean = slug.trim().toLowerCase();
   return kHupuLegacySlugMigrations[clean] ?? clean;
+}
+
+/// 生成用于去重的版块名称规范化键：忽略大小写与空白，并在词干长度 >= 2 时剥离
+/// 末尾冗余的「专区 / 板块 / 版块 / 区 / 版」，防止「英雄联盟」「英雄联盟版」「英雄联盟专区」重复出现。
+String normalizeHupuBoardNameKey(String name) {
+  var key = name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+  if (key.isEmpty) return '';
+  for (final suffix in const ['专区', '板块', '版块', '区', '版']) {
+    if (key.endsWith(suffix) && key.length - suffix.length >= 2) {
+      key = key.substring(0, key.length - suffix.length);
+      break;
+    }
+  }
+  return key;
+}
+
+/// 将虎扑线上导航返回的各种细碎分类归并到统一分区，避免出现重复的「数码」「汽车」等小分类。
+String normalizeHupuBoardCategory(String rawCategory) {
+  final cat = rawCategory.trim();
+  if (cat.isEmpty) return '更多版块';
+  const presetCats = {
+    '热门精选',
+    '数码与生活',
+    '游戏电竞',
+    '篮球专区',
+    '足球与综合体育',
+    '我的关注',
+    '自定义',
+  };
+  if (presetCats.contains(cat)) return cat;
+
+  final lower = cat.toLowerCase();
+  if (cat.contains('热门') || cat.contains('热榜') || cat.contains('精选')) {
+    return '热门精选';
+  }
+  if (cat.contains('游戏') ||
+      cat.contains('电竞') ||
+      cat.contains('动漫') ||
+      cat.contains('二次元') ||
+      cat.contains('英雄联盟') ||
+      cat.contains('王者') ||
+      lower.contains('acg') ||
+      lower.contains('lol') ||
+      lower.contains('dota')) {
+    return '游戏电竞';
+  }
+  if (cat.contains('篮球') || lower.contains('nba') || lower.contains('cba')) {
+    return '篮球专区';
+  }
+  if (cat.contains('足球') ||
+      cat.contains('英超') ||
+      cat.contains('西甲') ||
+      cat.contains('意甲') ||
+      cat.contains('德甲') ||
+      cat.contains('法甲') ||
+      cat.contains('中超') ||
+      cat.contains('欧冠') ||
+      cat.contains('综合体育') ||
+      cat.contains('体育') ||
+      cat.contains('赛车') ||
+      cat.contains('网球') ||
+      cat.contains('羽毛球') ||
+      cat.contains('乒乓球') ||
+      lower.contains('f1')) {
+    return '足球与综合体育';
+  }
+  if (cat.contains('数码') ||
+      cat.contains('手机') ||
+      cat.contains('电脑') ||
+      cat.contains('硬件') ||
+      cat.contains('汽车') ||
+      cat.contains('机车') ||
+      cat.contains('影视') ||
+      cat.contains('娱乐') ||
+      cat.contains('生活') ||
+      cat.contains('步行街') ||
+      cat.contains('装备') ||
+      cat.contains('潮流') ||
+      cat.contains('情感') ||
+      cat.contains('财经') ||
+      cat.contains('股票') ||
+      cat.contains('历史') ||
+      cat.contains('职场') ||
+      cat.contains('家装') ||
+      cat.contains('房产')) {
+    return '数码与生活';
+  }
+  return cat;
 }
 
 /// 虎扑常用版块预设目录（全部采用已验证有效的 `bbs.hupu.com/<slug>`，并与线上实时目录合并）。
@@ -436,37 +536,72 @@ const List<String> kHupuDefaultFavouriteSlugs = [
   'vote',
 ];
 
-/// 自动修复并去重旧版持久化在本地的虎扑收藏版块列表（如 `movie` -> `ent`）。
+/// 按规范化 slug 与版块名称双重去重，并将命中预设目录的别名/数字 ID 版块归一为标准预设条目。
+List<HupuBoard> dedupeHupuBoards(
+  Iterable<HupuBoard> boards, {
+  bool normalizeCategory = false,
+}) {
+  final bySlug = {for (final b in kHupuDefaultBoards) b.slug: b};
+  final byNameKey = <String, HupuBoard>{
+    for (final b in kHupuDefaultBoards)
+      if (normalizeHupuBoardNameKey(b.name).isNotEmpty)
+        normalizeHupuBoardNameKey(b.name): b,
+  };
+  final seenSlugs = <String>{};
+  final seenNameKeys = <String>{};
+  final result = <HupuBoard>[];
+
+  for (final board in boards) {
+    final normalizedSlug = normalizeHupuBoardSlug(board.slug);
+    if (normalizedSlug.isEmpty) continue;
+
+    final rawNameKey = normalizeHupuBoardNameKey(board.name);
+    final preset =
+        bySlug[normalizedSlug] ??
+        (rawNameKey.isNotEmpty ? byNameKey[rawNameKey] : null);
+
+    final resolved = preset ??
+        HupuBoard(
+          slug: normalizedSlug,
+          name: board.name.trim().isNotEmpty ? board.name.trim() : normalizedSlug,
+          category: normalizeCategory
+              ? normalizeHupuBoardCategory(board.category)
+              : board.category.trim(),
+          description: board.description,
+        );
+
+    final finalNameKey = normalizeHupuBoardNameKey(resolved.name);
+    if (seenSlugs.contains(resolved.slug)) continue;
+    if (finalNameKey.isNotEmpty && seenNameKeys.contains(finalNameKey)) {
+      continue;
+    }
+
+    seenSlugs.add(resolved.slug);
+    if (finalNameKey.isNotEmpty) {
+      seenNameKeys.add(finalNameKey);
+    }
+    result.add(resolved);
+  }
+
+  return result;
+}
+
+/// 自动修复并去重旧版持久化在本地的虎扑收藏版块列表（如 `movie` -> `ent`、同义重复项合并）。
 ({List<HupuBoard> boards, bool changed}) migrateHupuBoards(
   List<HupuBoard> boards,
 ) {
-  final bySlug = {for (final b in kHupuDefaultBoards) b.slug: b};
-  final seen = <String>{};
-  final result = <HupuBoard>[];
-  var changed = false;
-
-  for (final board in boards) {
-    final normalized = normalizeHupuBoardSlug(board.slug);
-    if (normalized.isEmpty) {
-      changed = true;
-      continue;
-    }
-    if (normalized != board.slug) {
-      changed = true;
-    }
-    if (!seen.add(normalized)) {
-      changed = true;
-      continue;
-    }
-    final canonical = bySlug[normalized];
-    if (canonical != null && normalized != board.slug) {
-      result.add(canonical);
-    } else {
-      result.add(board);
+  final deduped = dedupeHupuBoards(boards);
+  var changed = deduped.length != boards.length;
+  if (!changed) {
+    for (var i = 0; i < boards.length; i++) {
+      if (boards[i].slug != deduped[i].slug ||
+          boards[i].name != deduped[i].name) {
+        changed = true;
+        break;
+      }
     }
   }
-
-  return (boards: result, changed: changed);
+  return (boards: deduped, changed: changed);
 }
 
 List<HupuBoard> buildDefaultFavouriteHupuBoards() {

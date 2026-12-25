@@ -154,23 +154,12 @@ class HupuRepository {
       (url: 'https://bbs.hupu.com/all-gambia', userAgent: desktopUserAgent),
     ];
 
-    final seen = <String>{};
-    final merged = <HupuBoard>[];
-    for (final b in kHupuDefaultBoards) {
-      if (seen.add(b.slug)) {
-        merged.add(b);
-      }
-    }
+    final collected = <HupuBoard>[...kHupuDefaultBoards];
 
     for (final ep in endpoints) {
       try {
         final raw = await _getString(ep.url, userAgent: ep.userAgent);
-        final parsed = HupuParser.parseBoardDirectory(raw);
-        for (final b in parsed) {
-          if (seen.add(b.slug)) {
-            merged.add(b);
-          }
-        }
+        collected.addAll(HupuParser.parseBoardDirectory(raw));
       } catch (e) {
         AppLogger.instance.warn(
           'HupuRepository',
@@ -179,7 +168,7 @@ class HupuRepository {
       }
     }
 
-    return merged;
+    return dedupeHupuBoards(collected, normalizeCategory: true);
   }
 
   /// 获取虎扑版块帖子列表（优先桌面端 UA 拉取 `bbs.hupu.com/{slug}` 完整 SSR，

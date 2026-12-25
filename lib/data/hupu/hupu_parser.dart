@@ -822,7 +822,7 @@ class HupuParser {
         }
       }
     }
-    return result;
+    return dedupeHupuBoards(result);
   }
 
   /// 解析虎扑全站导航接口（`api/v2/nav`）或社区首页 SSR/DOM 中的完整版块目录。
@@ -880,12 +880,12 @@ class HupuParser {
         result.add(preset);
         return;
       }
-      final cleanCat = _cleanPlainTitle(category);
+      final cleanCat = normalizeHupuBoardCategory(_cleanPlainTitle(category));
       result.add(
         HupuBoard(
           slug: cleanSlug,
           name: name,
-          category: cleanCat.isNotEmpty ? cleanCat : '更多版块',
+          category: cleanCat,
           description: 'bbs.hupu.com/$cleanSlug',
         ),
       );
@@ -995,7 +995,7 @@ class HupuParser {
       }
     }
 
-    return result;
+    return dedupeHupuBoards(result, normalizeCategory: true);
   }
 
   /// 从虎扑 HTML 正文中提取去重后的图片链接列表（供全贴图集与大图预览使用）。
