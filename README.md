@@ -75,6 +75,11 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.38
+- **虎扑点赞/赞同交互与 NGA 全面统一**：将虎扑楼层点亮按钮从右上角灯泡图标迁移至与 NGA `ReplyCard` 完全一致的**正文左下角圆角灰色赞同胶囊**（`Icons.thumb_up_outlined` / 点亮后 `primaryContainer` 高亮 `Icons.thumb_up` + 票数），并在楼层右上角 `更多` 菜单首项同步提供 `赞同 (N)`；主楼推荐数同步采用底部赞同胶囊，帖子列表与亮评区图标同步切换为 `Icons.thumb_up_outlined`。
+- **虎扑帖子详情页楼层视觉全面对标 NGA `ReplyCard`**：移除主楼与每条回复外层独立圆角灰卡，统一为 NGA 全宽通栏扁平楼层 + `0.6px` 细分割线；头像升级为 NGA 圆角方形（`38×38` / 脉络树子节点 `24×24`，`borderRadius: 10/6`）；头部信息统一为左侧双行（作者 + 描边 `楼主` / `热评` / `已关注` / 备注标签 + IP 属地）+ 右侧时间 / `#楼层` / 回复 / 更多菜单；脉络树 `HupuThreadedTreeTile` 同步补齐 `isLastInTree` 树尾全宽分割线。
+- **收藏与历史 / 版块网格 / 帖子卡片细节拉齐**：收藏与历史页虎扑「收藏 / 历史 / 离线」三栏升级为与 NGA 一致的 Material 3 圆角卡片（`PressScale` + `surfaceContainerLow`）；`HupuTopicCard` 已读标题透明度对齐 NGA `0.42` 并展示虎扑用户备注标签；「全部版块」网格比例与间距对齐 NGA（`maxCrossAxisExtent: 190`、`childAspectRatio: 2.4`）。
+
 ### v2.0.37
 - **虎扑版块卡片排版与彩色图标对齐 NGA**：修复虎扑收藏/全部版块卡片高度塌陷导致的行间留白问题，完全对齐 NGA 网格卡片尺寸与间距；内置语义化彩色版块图标体系（篮球、足球、电竞、游戏、数码/手机/PC、汽车/机车/骑行、影视、财经、职场、步行街等），彻底告别单字方块占位。
 - **虎扑帖子标题排版对齐 NGA**：将主帖标题移出卡片外置于版块标签下方，采用与 NGA `TopicDetailPage` 完全一致的 `18px` 粗体可选中排版。

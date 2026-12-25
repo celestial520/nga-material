@@ -64,13 +64,11 @@ class HupuThreadedTreeTile extends StatelessWidget {
             child: child,
           ),
         ),
-        if (node.depth == 0 && !node.hasChildren)
+        if (node.isLastInTree)
           Divider(
             height: 1,
             thickness: 0.6,
-            indent: _leftMargin,
-            endIndent: _leftMargin,
-            color: scheme.outlineVariant.withValues(alpha: 0.35),
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
           ),
       ],
     );

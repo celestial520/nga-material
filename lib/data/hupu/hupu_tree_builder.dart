@@ -21,6 +21,11 @@ class HupuThreadedNode {
   final bool isLastSibling;
   final List<bool> ancestorHasMore;
   final HupuReply? parentReply;
+
+  /// 是否为整棵根树的最后一个节点（与 NGA `ThreadedTreeNode.isLastInTree` 一致）。
+  bool get isLastInTree =>
+      !hasChildren &&
+      (depth == 0 || (isLastSibling && ancestorHasMore.every((m) => !m)));
 }
 
 const Set<String> _kGenericHupuAuthors = {

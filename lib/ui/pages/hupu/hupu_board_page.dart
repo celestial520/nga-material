@@ -631,6 +631,13 @@ class HupuTopicCard extends ConsumerWidget {
     final listScale = ref.watch(
       settingsProvider.select((s) => s.listFontScale),
     );
+    final userNotes = ref.watch(
+      settingsProvider.select((s) => s.userNotes),
+    );
+    final authorTrimmed = topic.author.trim();
+    final authorNote = authorTrimmed.isNotEmpty && authorTrimmed != '虎扑JRs'
+        ? (userNotes['hupu:$authorTrimmed'] ?? '').trim()
+        : '';
     final baseTitleSize = textTheme.titleSmall?.fontSize ?? 14.0;
     final baseMetaSize = textTheme.bodySmall?.fontSize ?? 12.0;
 
@@ -671,7 +678,7 @@ class HupuTopicCard extends ConsumerWidget {
                                 ? FontWeight.w400
                                 : FontWeight.w500,
                             color: isVisited
-                                ? scheme.onSurface.withValues(alpha: 0.52)
+                                ? scheme.onSurface.withValues(alpha: 0.42)
                                 : scheme.onSurface,
                             height: 1.35,
                           ),
@@ -726,6 +733,27 @@ class HupuTopicCard extends ConsumerWidget {
                                 color: scheme.onSurfaceVariant,
                               ),
                             ),
+                            if (authorNote.isNotEmpty) ...[
+                              const SizedBox(width: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.secondaryContainer,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  authorNote,
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSecondaryContainer,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       if (topic.lights > 0)
@@ -733,17 +761,17 @@ class HupuTopicCard extends ConsumerWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.lightbulb_outline,
+                              Icons.thumb_up_outlined,
                               size: 13 * listScale.clamp(0.9, 1.25),
-                              color: scheme.tertiary,
+                              color: scheme.onSurfaceVariant,
                             ),
-                            const SizedBox(width: 2),
+                            const SizedBox(width: 3),
                             Text(
                               '${topic.lights}',
                               style: textTheme.bodySmall?.copyWith(
                                 fontSize:
                                     baseMetaSize * listScale.clamp(0.9, 1.25),
-                                color: scheme.tertiary,
+                                color: scheme.onSurfaceVariant,
                               ),
                             ),
                           ],

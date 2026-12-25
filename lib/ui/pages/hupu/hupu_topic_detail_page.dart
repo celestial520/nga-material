@@ -1386,7 +1386,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                           child: Row(
                             children: [
                               Icon(
-                                Icons.lightbulb_outline,
+                                Icons.thumb_up_outlined,
                                 size: 18,
                                 color: scheme.primary,
                               ),
@@ -1417,7 +1417,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                 lineHeight: lineHeight,
                                 showIp: showIp,
                                 hideRedundantQuote: node.depth > 0,
-                                compactTreeCard: true,
+                                treeGutterAttached: true,
+                                compactTreeChild: node.depth > 0,
+                                showDivider: false,
                               ),
                             );
                           },
@@ -1509,7 +1511,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                 lineHeight: lineHeight,
                                 showIp: showIp,
                                 hideRedundantQuote: node.depth > 0,
-                                compactTreeCard: true,
+                                treeGutterAttached: true,
+                                compactTreeChild: node.depth > 0,
+                                showDivider: false,
                               ),
                             );
                           },
@@ -1791,43 +1795,102 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final note = (settings.userNotes[key] ?? '').trim();
     final isFollowed = settings.followedUsers.containsKey(key);
     return [
-      if (note.isNotEmpty) ...[
-        const SizedBox(width: 4),
+      if (isFollowed)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            '已关注',
+            style: textTheme.labelSmall?.copyWith(
+              color: scheme.onPrimaryContainer,
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      if (note.isNotEmpty)
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
           decoration: BoxDecoration(
             color: scheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(5),
           ),
           child: Text(
             note,
             style: textTheme.labelSmall?.copyWith(
               color: scheme.onSecondaryContainer,
               fontSize: 10,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),
-      ],
-      if (isFollowed) ...[
-        const SizedBox(width: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-          decoration: BoxDecoration(
-            color: scheme.tertiaryContainer,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            '已关注',
-            style: textTheme.labelSmall?.copyWith(
-              color: scheme.onTertiaryContainer,
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
     ];
+  }
+
+  Widget _buildOpBadge(ColorScheme scheme, TextTheme textTheme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        '楼主',
+        style: textTheme.labelSmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
+  /// 对标 NGA `ReplyCard._VotePill`：正文左下角圆角灰色赞同/亮了胶囊。
+  Widget _buildVotePill(
+    BuildContext context, {
+    required int count,
+    required bool lighted,
+    VoidCallback? onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final bgColor =
+        lighted ? scheme.primaryContainer : scheme.surfaceContainerHighest;
+    final fgColor =
+        lighted ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                lighted ? Icons.thumb_up : Icons.thumb_up_outlined,
+                size: 14,
+                color: fgColor,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                count > 0 ? '$count' : '赞同',
+                style: textTheme.labelSmall?.copyWith(
+                  color: fgColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildOpCard(
@@ -1840,134 +1903,203 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   }) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final ipMeta = showIp &&
+            detail.ipLocation != null &&
+            detail.ipLocation!.isNotEmpty
+        ? 'IP ${detail.ipLocation!}'
+        : '';
 
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-      color: scheme.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-
-            Row(
+    return Material(
+      color: Colors.transparent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 10, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Builder(
-                  builder: (anchorCtx) => InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => _showAuthorMenu(anchorCtx, detail.author),
-                    child: _buildAvatar(
-                      detail.author,
-                      detail.authorAvatar,
-                      scheme,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Builder(
+                      builder: (anchorCtx) => InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => _showAuthorMenu(anchorCtx, detail.author),
+                        child: _buildAvatar(
+                          detail.author,
+                          detail.authorAvatar,
+                          scheme,
+                          size: 38,
+                          radius: 10,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Flexible(
-                            child: Builder(
-                              builder: (anchorCtx) => InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () =>
-                                    _showAuthorMenu(anchorCtx, detail.author),
-                                child: Text(
-                                  detail.author,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Builder(
+                                builder: (anchorCtx) => InkWell(
+                                  borderRadius: BorderRadius.circular(4),
+                                  onTap: () => _showAuthorMenu(
+                                    anchorCtx,
+                                    detail.author,
+                                  ),
+                                  child: Text(
+                                    detail.author,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ),
+                              _buildOpBadge(scheme, textTheme),
+                              ..._buildUserNoteAndFollowBadges(
+                                detail.author,
+                                scheme,
+                                textTheme,
+                              ),
+                            ],
+                          ),
+                          if (ipMeta.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              ipMeta,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (detail.timeText != null &&
+                            detail.timeText!.isNotEmpty) ...[
+                          Text(
+                            detail.timeText!,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12,
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '楼主',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: scheme.onPrimaryContainer,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          ..._buildUserNoteAndFollowBadges(
-                            detail.author,
-                            scheme,
-                            textTheme,
-                          ),
                         ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        [
-                          if (detail.timeText != null &&
-                              detail.timeText!.isNotEmpty)
-                            detail.timeText!,
-                          if (showIp &&
-                              detail.ipLocation != null &&
-                              detail.ipLocation!.isNotEmpty)
-                            'IP ${detail.ipLocation!}',
-                          if (detail.lightsCount > 0)
-                            '推荐 ${detail.lightsCount}',
-                        ].join(' · '),
-                        style: textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                        Text(
+                          '#0',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                        IconButton(
+                          tooltip: '回复主贴',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: () => _showReplySheet(),
+                          icon: Icon(
+                            Icons.reply_outlined,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        SpringPopupMenuButton<String>(
+                          tooltip: '更多操作',
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            Icons.more_vert,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onSelected: (v) async {
+                            switch (v) {
+                              case 'copy':
+                                final plain = HupuParser.extractPlainText(
+                                  detail.contentHtml,
+                                );
+                                await _copyText(plain, label: '已复制主贴内容');
+                              case 'card':
+                                _openMainShareCard();
+                              case 'only_op':
+                                _toggleOnlyOp();
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            const SpringPopupMenuItem(
+                              value: 'copy',
+                              icon: Icons.copy_outlined,
+                              label: '复制内容',
+                            ),
+                            const SpringPopupMenuItem(
+                              value: 'card',
+                              icon: Icons.share_outlined,
+                              label: '生成卡片',
+                            ),
+                            SpringPopupMenuItem(
+                              value: 'only_op',
+                              icon: _onlyOp
+                                  ? Icons.filter_alt_off
+                                  : Icons.person_outline,
+                              label: _onlyOp ? '查看全部楼层' : '只看楼主',
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: '生成主楼卡片',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: _openMainShareCard,
-                  icon: Icon(
-                    Icons.share_outlined,
-                    size: 18,
-                    color: scheme.onSurfaceVariant,
+                const SizedBox(height: 10),
+                if (detail.contentHtml.isNotEmpty)
+                  NgaHtml(
+                    detail.contentHtml,
+                    textStyle: textTheme.bodyMedium?.copyWith(
+                      fontSize:
+                          (textTheme.bodyMedium?.fontSize ?? 14.5) * fontScale,
+                      height: lineHeight,
+                    ),
+                    onTapLink: _openExternalUrl,
+                  )
+                else
+                  Text(
+                    '（主贴正文为空）',
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
+                if (detail.lightsCount > 0) ...[
+                  const SizedBox(height: 10),
+                  _buildVotePill(
+                    context,
+                    count: detail.lightsCount,
+                    lighted: false,
+                  ),
+                ],
               ],
             ),
-            const SizedBox(height: 12),
-            Divider(
-              height: 1,
-              color: scheme.outlineVariant.withValues(alpha: 0.45),
-            ),
-            const SizedBox(height: 12),
-            if (detail.contentHtml.isNotEmpty)
-              NgaHtml(
-                detail.contentHtml,
-                textStyle: textTheme.bodyMedium?.copyWith(
-                  fontSize: (textTheme.bodyMedium?.fontSize ?? 14.5) * fontScale,
-                  height: lineHeight,
-                ),
-                onTapLink: _openExternalUrl,
-              )
-            else
-              Text(
-                '（主贴正文为空）',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-          ],
-        ),
+          ),
+          Divider(
+            height: 1,
+            thickness: 0.6,
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ],
       ),
     );
   }
@@ -1980,324 +2112,380 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     required double lineHeight,
     required bool showIp,
     bool hideRedundantQuote = false,
-    bool compactTreeCard = false,
+    bool treeGutterAttached = false,
+    bool compactTreeChild = false,
+    bool showDivider = true,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final isHighlighted = _highlightedPid == reply.pid;
+    final isLighted = _lightedPids.contains(reply.pid);
     final hasQuote =
         !hideRedundantQuote &&
         ((reply.quoteAuthor != null && reply.quoteAuthor!.isNotEmpty) ||
             (reply.quoteContentHtml != null &&
                 reply.quoteContentHtml!.isNotEmpty));
-    final totalLights =
-        reply.lights + (_lightedPids.contains(reply.pid) ? 1 : 0);
+    final totalLights = reply.lights + (isLighted ? 1 : 0);
     final isFilteringThis =
         (_onlyOp && reply.isOp) || _onlyAuthorName == reply.author.trim();
     final canBlock =
         reply.author.trim().isNotEmpty && reply.author.trim() != '虎扑JRs';
+    final ipMeta = !compactTreeChild &&
+            showIp &&
+            reply.ipLocation != null &&
+            reply.ipLocation!.isNotEmpty
+        ? 'IP ${reply.ipLocation!}'
+        : '';
 
-    return Card(
+    final EdgeInsets contentPadding;
+    if (compactTreeChild) {
+      contentPadding = const EdgeInsets.fromLTRB(4, 6, 10, 10);
+    } else if (treeGutterAttached) {
+      contentPadding = const EdgeInsets.fromLTRB(4, 14, 10, 10);
+    } else {
+      contentPadding = const EdgeInsets.fromLTRB(16, 14, 10, 12);
+    }
+
+    return Material(
       key: isLightSection ? null : _keyForReply(reply.pid),
-      margin: compactTreeCard
-          ? const EdgeInsets.fromLTRB(0, 4, 12, 4)
-          : const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       color: isHighlighted
-          ? scheme.primaryContainer.withValues(alpha: 0.48)
-          : scheme.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+          ? scheme.primaryContainer.withValues(alpha: 0.45)
+          : Colors.transparent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: contentPadding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Builder(
-                  builder: (anchorCtx) => InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => _showAuthorMenu(anchorCtx, reply.author),
-                    child: _buildAvatar(
-                      reply.author,
-                      reply.authorAvatar,
-                      scheme,
-                      radius: 14,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Builder(
-                        builder: (anchorCtx) => InkWell(
-                          borderRadius: BorderRadius.circular(4),
-                          onTap: () => _showAuthorMenu(anchorCtx, reply.author),
-                          child: Text(
-                            reply.author,
-                            style: textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Builder(
+                      builder: (anchorCtx) => InkWell(
+                        borderRadius: BorderRadius.circular(
+                          compactTreeChild ? 6 : 10,
+                        ),
+                        onTap: () => _showAuthorMenu(anchorCtx, reply.author),
+                        child: _buildAvatar(
+                          reply.author,
+                          reply.authorAvatar,
+                          scheme,
+                          size: compactTreeChild ? 24 : 38,
+                          radius: compactTreeChild ? 6 : 10,
                         ),
                       ),
-                      if (reply.isOp)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            '楼主',
-                            style: textTheme.labelSmall?.copyWith(
-                              color: scheme.onPrimaryContainer,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ),
-                      ..._buildUserNoteAndFollowBadges(
-                        reply.author,
-                        scheme,
-                        textTheme,
-                      ),
-                      if (reply.floor != null)
-                        Text(
-                          '#${reply.floor}',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      if (reply.timeText != null && reply.timeText!.isNotEmpty)
-                        Text(
-                          reply.timeText!,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      if (showIp &&
-                          reply.ipLocation != null &&
-                          reply.ipLocation!.isNotEmpty)
-                        Text(
-                          reply.ipLocation!,
-                          style: textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => _lightReply(reply),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _lightedPids.contains(reply.pid)
-                              ? Icons.lightbulb
-                              : Icons.lightbulb_outline,
-                          size: 15,
-                          color: _lightedPids.contains(reply.pid)
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                        if (totalLights > 0) ...[
-                          const SizedBox(width: 2),
-                          Text(
-                            '$totalLights',
-                            style: textTheme.labelSmall?.copyWith(
-                              color: _lightedPids.contains(reply.pid)
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: '引用回复',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _showReplySheet(quote: reply),
-                  icon: Icon(
-                    Icons.reply_outlined,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                SpringPopupMenuButton<String>(
-                  tooltip: '更多操作',
-                  padding: EdgeInsets.zero,
-                  icon: Icon(
-                    Icons.more_vert,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  onSelected: (v) async {
-                    switch (v) {
-                      case 'copy':
-                        final plain = HupuParser.extractPlainText(
-                          reply.contentHtml,
-                        );
-                        await _copyText(plain, label: '已复制楼层内容');
-                      case 'card':
-                        _openReplyShareCard(reply, isHot: isLightSection);
-                      case 'only_author':
-                        _toggleOnlyAuthor(reply.author);
-                      case 'block':
-                        await _blockAuthor(reply.author);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    const SpringPopupMenuItem(
-                      value: 'copy',
-                      icon: Icons.copy_outlined,
-                      label: '复制内容',
-                    ),
-                    const SpringPopupMenuItem(
-                      value: 'card',
-                      icon: Icons.share_outlined,
-                      label: '生成卡片',
-                    ),
-                    SpringPopupMenuItem(
-                      value: 'only_author',
-                      icon: isFilteringThis
-                          ? Icons.filter_alt_off
-                          : Icons.manage_search,
-                      label: isFilteringThis ? '查看全部楼层' : '只看此人',
-                    ),
-                    if (canBlock)
-                      const SpringPopupMenuItem(
-                        value: 'block',
-                        icon: Icons.block,
-                        label: '屏蔽此人',
-                        destructive: true,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-            if (hasQuote) ...[
-              const SizedBox(height: 8),
-              InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: reply.quotePid != null && reply.quotePid!.isNotEmpty
-                    ? () => _jumpToReplyPid(reply.quotePid!)
-                    : null,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest.withValues(
-                      alpha: 0.65,
-                    ),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border(
-                      left: BorderSide(
-                        color: scheme.primary.withValues(alpha: 0.65),
-                        width: 3,
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (reply.quoteAuthor != null &&
-                          reply.quoteAuthor!.isNotEmpty)
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '引用 @${reply.quoteAuthor}'
-                                '${reply.quoteFloor != null ? ' #${reply.quoteFloor}' : ''}',
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: scheme.primary,
-                                  fontWeight: FontWeight.w600,
+                    SizedBox(width: compactTreeChild ? 8 : 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Builder(
+                                builder: (anchorCtx) => InkWell(
+                                  borderRadius: BorderRadius.circular(4),
+                                  onTap: () => _showAuthorMenu(
+                                    anchorCtx,
+                                    reply.author,
+                                  ),
+                                  child: Text(
+                                    reply.author,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: compactTreeChild ? 13 : null,
+                                    ),
+                                  ),
                                 ),
                               ),
+                              if (reply.isOp) _buildOpBadge(scheme, textTheme),
+                              if (isLightSection)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.errorContainer,
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    '热评',
+                                    style: textTheme.labelSmall?.copyWith(
+                                      color: scheme.onErrorContainer,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ..._buildUserNoteAndFollowBadges(
+                                reply.author,
+                                scheme,
+                                textTheme,
+                              ),
+                            ],
+                          ),
+                          if (ipMeta.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              ipMeta,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
                             ),
-                            if (reply.quotePid != null &&
-                                reply.quotePid!.isNotEmpty)
-                              Icon(
-                                Icons.north_west_rounded,
-                                size: 13,
-                                color: scheme.primary,
+                          ],
+                        ],
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (reply.timeText != null &&
+                            reply.timeText!.isNotEmpty) ...[
+                          Text(
+                            reply.timeText!,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (reply.floor != null)
+                          Text(
+                            '#${reply.floor}',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: '引用回复',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: () => _showReplySheet(quote: reply),
+                          icon: Icon(
+                            Icons.reply_outlined,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        SpringPopupMenuButton<String>(
+                          tooltip: '更多操作',
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            Icons.more_vert,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onSelected: (v) async {
+                            switch (v) {
+                              case 'like':
+                                await _lightReply(reply);
+                              case 'copy':
+                                final plain = HupuParser.extractPlainText(
+                                  reply.contentHtml,
+                                );
+                                await _copyText(plain, label: '已复制楼层内容');
+                              case 'card':
+                                _openReplyShareCard(reply, isHot: isLightSection);
+                              case 'only_author':
+                                _toggleOnlyAuthor(reply.author);
+                              case 'block':
+                                await _blockAuthor(reply.author);
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            SpringPopupMenuItem(
+                              value: 'like',
+                              icon: isLighted
+                                  ? Icons.thumb_up
+                                  : Icons.thumb_up_outlined,
+                              label: totalLights > 0
+                                  ? '赞同 ($totalLights)'
+                                  : '赞同',
+                            ),
+                            const SpringPopupMenuItem(
+                              value: 'copy',
+                              icon: Icons.copy_outlined,
+                              label: '复制内容',
+                            ),
+                            const SpringPopupMenuItem(
+                              value: 'card',
+                              icon: Icons.share_outlined,
+                              label: '生成卡片',
+                            ),
+                            SpringPopupMenuItem(
+                              value: 'only_author',
+                              icon: isFilteringThis
+                                  ? Icons.filter_alt_off
+                                  : Icons.manage_search,
+                              label: isFilteringThis ? '查看全部楼层' : '只看此人',
+                            ),
+                            if (canBlock)
+                              const SpringPopupMenuItem(
+                                value: 'block',
+                                icon: Icons.block,
+                                label: '屏蔽此人',
+                                destructive: true,
                               ),
                           ],
                         ),
-                      if (reply.quoteContentHtml != null &&
-                          reply.quoteContentHtml!.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          HupuParser.extractPlainText(reply.quoteContentHtml!),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            height: 1.4,
+                      ],
+                    ),
+                  ],
+                ),
+                if (hasQuote) ...[
+                  const SizedBox(height: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: reply.quotePid != null && reply.quotePid!.isNotEmpty
+                        ? () => _jumpToReplyPid(reply.quotePid!)
+                        : null,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest.withValues(
+                          alpha: 0.65,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border(
+                          left: BorderSide(
+                            color: scheme.primary.withValues(alpha: 0.65),
+                            width: 3,
                           ),
                         ),
-                      ],
-                    ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (reply.quoteAuthor != null &&
+                              reply.quoteAuthor!.isNotEmpty)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '引用 @${reply.quoteAuthor}'
+                                    '${reply.quoteFloor != null ? ' #${reply.quoteFloor}' : ''}',
+                                    style: textTheme.labelSmall?.copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (reply.quotePid != null &&
+                                    reply.quotePid!.isNotEmpty)
+                                  Icon(
+                                    Icons.north_west_rounded,
+                                    size: 13,
+                                    color: scheme.primary,
+                                  ),
+                              ],
+                            ),
+                          if (reply.quoteContentHtml != null &&
+                              reply.quoteContentHtml!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              HupuParser.extractPlainText(
+                                reply.quoteContentHtml!,
+                              ),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
+                ],
+                SizedBox(height: compactTreeChild ? 6 : 10),
+                NgaHtml(
+                  reply.contentHtml,
+                  textStyle: textTheme.bodyMedium?.copyWith(
+                    fontSize:
+                        (textTheme.bodyMedium?.fontSize ?? 14.5) * fontScale,
+                    height: lineHeight,
+                  ),
+                  onTapLink: _openExternalUrl,
                 ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            NgaHtml(
-              reply.contentHtml,
-              textStyle: textTheme.bodyMedium?.copyWith(
-                fontSize: (textTheme.bodyMedium?.fontSize ?? 14.5) * fontScale,
-                height: lineHeight,
-              ),
-              onTapLink: _openExternalUrl,
+                const SizedBox(height: 10),
+                _buildVotePill(
+                  context,
+                  count: totalLights,
+                  lighted: isLighted,
+                  onTap: () => _lightReply(reply),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          if (showDivider)
+            Divider(
+              height: 1,
+              thickness: 0.6,
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
+            ),
+        ],
       ),
     );
   }
 
+  /// 对标 NGA `ReplyCard._Avatar`：圆角方形头像（38x38，树子节点 24x24）。
   Widget _buildAvatar(
     String name,
     String? avatarUrl,
     ColorScheme scheme, {
-    double radius = 16,
+    double size = 38,
+    double radius = 10,
   }) {
     final initial = name.isNotEmpty ? name.substring(0, 1) : 'J';
-    if (avatarUrl != null && avatarUrl.isNotEmpty) {
-      return CircleAvatar(
-        radius: radius,
-        backgroundColor: scheme.surfaceContainerHighest,
-        backgroundImage: CachedNetworkImageProvider(avatarUrl),
-      );
-    }
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: scheme.errorContainer.withValues(alpha: 0.75),
+    final fallback = Container(
+      width: size,
+      height: size,
+      color: scheme.primaryContainer,
+      alignment: Alignment.center,
       child: Text(
         initial,
         style: TextStyle(
-          fontSize: radius * 0.78,
-          color: scheme.onErrorContainer,
-          fontWeight: FontWeight.w700,
+          fontSize: size * 0.42,
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w600,
         ),
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: avatarUrl != null && avatarUrl.isNotEmpty
+            ? CachedNetworkImage(
+                imageUrl: avatarUrl,
+                fit: BoxFit.cover,
+                placeholder: (_, _) => fallback,
+                errorWidget: (_, _, _) => fallback,
+              )
+            : fallback,
       ),
     );
   }

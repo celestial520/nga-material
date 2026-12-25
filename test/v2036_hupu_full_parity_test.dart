@@ -217,8 +217,12 @@ void main() {
         expect(find.byTooltip('上一页'), findsOneWidget);
         expect(find.byTooltip('下一页'), findsOneWidget);
 
-        // 点击「普通水友」弹出只看此人菜单并过滤
-        await tester.ensureVisible(find.text('普通水友').first);
+        // 滚动并点击「普通水友」弹出只看此人菜单并过滤
+        await tester.scrollUntilVisible(
+          find.text('普通水友'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('普通水友').first);
         await tester.pumpAndSettle();
@@ -228,10 +232,10 @@ void main() {
         expect(find.text('只看：普通水友'), findsOneWidget);
         expect(find.text('全部回复 (1)'), findsOneWidget);
 
-        // 生成主楼卡片进入 ShareCardPage
-        await tester.ensureVisible(find.byTooltip('生成主楼卡片'));
+        // 通过底部快捷操作菜单生成主楼卡片进入 ShareCardPage
+        await tester.tap(find.byTooltip('快捷操作'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('生成主楼卡片'));
+        await tester.tap(find.text('生成主楼卡片'));
         await tester.pumpAndSettle();
         expect(find.byType(ShareCardPage), findsOneWidget);
         expect(find.text('虎扑全面对标测试贴'), findsOneWidget);

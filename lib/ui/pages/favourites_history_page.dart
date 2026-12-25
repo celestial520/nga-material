@@ -5,6 +5,7 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/layout.dart';
 import '../../core/name_utils.dart';
 import '../../core/page_transitions.dart';
+import '../../core/ui_motion.dart';
 import '../../core/scroll_behavior.dart';
 import '../../data/models/favorite_folder.dart';
 import '../../data/models/saved_topic.dart';
@@ -1004,15 +1005,16 @@ class _HupuSavedListTab extends ConsumerWidget {
           ),
         ),
         Expanded(
-          child: ListView.separated(
+          child: ListView.builder(
+            padding: const EdgeInsets.only(bottom: 16),
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
             itemCount: items.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final item = items[index];
               final selected = selectedTid == item.tid;
+              final textTheme = Theme.of(context).textTheme;
               final meta = [
                 if (item.boardName != null && item.boardName!.isNotEmpty)
                   item.boardName!,
@@ -1020,37 +1022,76 @@ class _HupuSavedListTab extends ConsumerWidget {
                 if (isHistory && item.lastPage > 1) '读到第 ${item.lastPage} 页',
               ].join(' · ');
 
-              return ListTile(
-                selected: selected,
-                selectedTileColor: scheme.secondaryContainer.withValues(
-                  alpha: 0.45,
+              return PressScale(
+                style: AppPress.row,
+                child: Card(
+                  color: selected
+                      ? scheme.secondaryContainer.withValues(alpha: 0.55)
+                      : scheme.surfaceContainerLow,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 5,
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => onTap(item),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.35,
+                                  ),
+                                ),
+                                if (meta.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    meta,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: isHistory ? '删除记录' : '取消收藏',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.close,
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            onPressed: () {
+                              if (isHistory) {
+                                ref
+                                    .read(hupuHistoryProvider.notifier)
+                                    .remove(item.tid);
+                              } else {
+                                ref
+                                    .read(hupuFavouriteTopicsProvider.notifier)
+                                    .remove(item.tid);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                title: Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: meta.isNotEmpty
-                    ? Text(
-                        meta,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      )
-                    : null,
-                trailing: IconButton(
-                  tooltip: isHistory ? '删除记录' : '取消收藏',
-                  icon: const Icon(Icons.close, size: 18),
-                  onPressed: () {
-                    if (isHistory) {
-                      ref.read(hupuHistoryProvider.notifier).remove(item.tid);
-                    } else {
-                      ref
-                          .read(hupuFavouriteTopicsProvider.notifier)
-                          .remove(item.tid);
-                    }
-                  },
-                ),
-                onTap: () => onTap(item),
               );
             },
           ),
@@ -1130,15 +1171,16 @@ class _HupuOfflineListTab extends ConsumerWidget {
           ),
         ),
         Expanded(
-          child: ListView.separated(
+          child: ListView.builder(
+            padding: const EdgeInsets.only(bottom: 16),
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
             itemCount: items.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final record = items[index];
               final selected = selectedTid == record.tid;
+              final textTheme = Theme.of(context).textTheme;
               final meta = [
                 if (record.boardName != null && record.boardName!.isNotEmpty)
                   record.boardName!,
@@ -1147,33 +1189,72 @@ class _HupuOfflineListTab extends ConsumerWidget {
                 if (record.imageCount > 0) '${record.imageCount} 图',
               ].join(' · ');
 
-              return ListTile(
-                selected: selected,
-                selectedTileColor: scheme.secondaryContainer.withValues(
-                  alpha: 0.45,
+              return PressScale(
+                style: AppPress.row,
+                child: Card(
+                  color: selected
+                      ? scheme.secondaryContainer.withValues(alpha: 0.55)
+                      : scheme.surfaceContainerLow,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 5,
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => onTap(record),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.offline_pin_outlined,
+                            size: 20,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  record.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.35,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  meta,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: '删除离线帖子',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.close,
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            onPressed: () => ref
+                                .read(hupuOfflineTopicsProvider.notifier)
+                                .remove(record.tid),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                leading: Icon(
-                  Icons.offline_pin_outlined,
-                  color: scheme.primary,
-                ),
-                title: Text(
-                  record.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  tooltip: '删除离线帖子',
-                  icon: const Icon(Icons.close, size: 18),
-                  onPressed: () => ref
-                      .read(hupuOfflineTopicsProvider.notifier)
-                      .remove(record.tid),
-                ),
-                onTap: () => onTap(record),
               );
             },
           ),

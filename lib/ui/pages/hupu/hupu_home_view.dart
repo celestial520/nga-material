@@ -584,10 +584,10 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
                       sliver: SliverGrid.builder(
                         gridDelegate:
                             const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 200,
+                          maxCrossAxisExtent: 190,
                           mainAxisSpacing: 8,
                           crossAxisSpacing: 8,
-                          childAspectRatio: 2.35,
+                          childAspectRatio: 2.4,
                         ),
                         itemCount: grouped[category]!.length,
                         itemBuilder: (context, index) {
