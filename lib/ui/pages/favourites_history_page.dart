@@ -35,12 +35,16 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
   SelectedTopic? _selected;
   SavedTopicRecord? _selectedOffline;
   HupuSavedTopic? _selectedHupu;
+  HupuOfflineTopic? _selectedHupuOffline;
 
   void _openHupuTopic(bool isTwoPane, HupuSavedTopic topic) {
-    ref.read(hupuRepositoryProvider).prefetchTopicDetail(topic.tid);
+    if (topic.lastPage <= 1) {
+      ref.read(hupuRepositoryProvider).prefetchTopicDetail(topic.tid);
+    }
     if (isTwoPane) {
       setState(() {
         _selectedHupu = topic;
+        _selectedHupuOffline = null;
         _selected = null;
         _selectedOffline = null;
       });
@@ -51,6 +55,29 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
             tid: topic.tid,
             initialTitle: topic.title,
             boardName: topic.boardName,
+            initialPage: topic.lastPage > 1 ? topic.lastPage : null,
+          ),
+        ),
+      );
+    }
+  }
+
+  void _openHupuOffline(bool isTwoPane, HupuOfflineTopic record) {
+    if (isTwoPane) {
+      setState(() {
+        _selectedHupuOffline = record;
+        _selectedHupu = null;
+        _selected = null;
+        _selectedOffline = null;
+      });
+    } else {
+      Navigator.of(context).push(
+        SpringOptionPageRoute<void>(
+          builder: (_) => HupuTopicDetailPage(
+            tid: record.tid,
+            initialTitle: record.title,
+            boardName: record.boardName,
+            offlineRecord: record,
           ),
         ),
       );
@@ -111,7 +138,7 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => DefaultTabController(
         key: ValueKey('fav-tabs-${_source.name}'),
-        length: isHupu ? 2 : 3,
+        length: 3,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('收藏与历史'),
@@ -143,17 +170,12 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
                 ),
               ),
             ],
-            bottom: TabBar(
-              tabs: isHupu
-                  ? const [
-                      Tab(text: '收藏帖子'),
-                      Tab(text: '浏览历史'),
-                    ]
-                  : const [
-                      Tab(text: '收藏帖子'),
-                      Tab(text: '浏览历史'),
-                      Tab(text: '离线'),
-                    ],
+            bottom: const TabBar(
+              tabs: [
+                Tab(text: '收藏帖子'),
+                Tab(text: '浏览历史'),
+                Tab(text: '离线'),
+              ],
             ),
           ),
           body: TabBarView(
@@ -169,6 +191,10 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
                       isHistory: true,
                       selectedTid: _selectedHupu?.tid,
                       onTap: (t) => _openHupuTopic(isTwoPane, t),
+                    ),
+                    _HupuOfflineListTab(
+                      selectedTid: _selectedHupuOffline?.tid,
+                      onTap: (record) => _openHupuOffline(isTwoPane, record),
                     ),
                   ]
                 : [
@@ -209,18 +235,31 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
       ),
       detailBuilder: (_) {
         if (isHupu) {
+          final hupuOffline = _selectedHupuOffline;
+          if (hupuOffline != null) {
+            return HupuTopicDetailPage(
+              key: ValueKey('hupu-offline-${hupuOffline.tid}'),
+              tid: hupuOffline.tid,
+              initialTitle: hupuOffline.title,
+              boardName: hupuOffline.boardName,
+              embedded: true,
+              offlineRecord: hupuOffline,
+              onClose: () => setState(() => _selectedHupuOffline = null),
+            );
+          }
           final hupu = _selectedHupu;
           if (hupu == null) {
             return const MasterDetailEmptyPlaceholder(
               icon: Icons.bookmarks_outlined,
-              title: '选择虎扑收藏或历史记录中的帖子',
+              title: '选择虎扑收藏、历史或离线记录中的帖子',
             );
           }
           return HupuTopicDetailPage(
-            key: ValueKey('hupu-fav-${hupu.tid}'),
+            key: ValueKey('hupu-fav-${hupu.tid}-${hupu.lastPage}'),
             tid: hupu.tid,
             initialTitle: hupu.title,
             boardName: hupu.boardName,
+            initialPage: hupu.lastPage > 1 ? hupu.lastPage : null,
             embedded: true,
             onClose: () => setState(() => _selectedHupu = null),
           );
@@ -978,6 +1017,7 @@ class _HupuSavedListTab extends ConsumerWidget {
                 if (item.boardName != null && item.boardName!.isNotEmpty)
                   item.boardName!,
                 if (item.author.isNotEmpty) item.author,
+                if (isHistory && item.lastPage > 1) '读到第 ${item.lastPage} 页',
               ].join(' · ');
 
               return ListTile(
@@ -1011,6 +1051,129 @@ class _HupuSavedListTab extends ConsumerWidget {
                   },
                 ),
                 onTap: () => onTap(item),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+
+class _HupuOfflineListTab extends ConsumerWidget {
+  const _HupuOfflineListTab({
+    required this.selectedTid,
+    required this.onTap,
+  });
+
+  final String? selectedTid;
+  final ValueChanged<HupuOfflineTopic> onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final items = ref.watch(hupuOfflineTopicsProvider);
+    final scheme = Theme.of(context).colorScheme;
+
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.offline_pin_outlined,
+                size: 48,
+                color: scheme.outline,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '暂无虎扑离线帖子',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '在虎扑帖子右上角菜单点击「保存整帖」即可离线留存',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.outline,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+          child: Row(
+            children: [
+              Text(
+                '离线副本 (${items.length})',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: () =>
+                    ref.read(hupuOfflineTopicsProvider.notifier).clear(),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                label: const Text('清空'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final record = items[index];
+              final selected = selectedTid == record.tid;
+              final meta = [
+                if (record.boardName != null && record.boardName!.isNotEmpty)
+                  record.boardName!,
+                '${record.pages.length} 页',
+                '${record.replyCount} 回复',
+                if (record.imageCount > 0) '${record.imageCount} 图',
+              ].join(' · ');
+
+              return ListTile(
+                selected: selected,
+                selectedTileColor: scheme.secondaryContainer.withValues(
+                  alpha: 0.45,
+                ),
+                leading: Icon(
+                  Icons.offline_pin_outlined,
+                  color: scheme.primary,
+                ),
+                title: Text(
+                  record.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: '删除离线帖子',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => ref
+                      .read(hupuOfflineTopicsProvider.notifier)
+                      .remove(record.tid),
+                ),
+                onTap: () => onTap(record),
               );
             },
           ),

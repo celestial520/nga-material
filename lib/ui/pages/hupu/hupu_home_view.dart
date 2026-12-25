@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -634,6 +635,156 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
   }
 }
 
+/// 根据虎扑版块 slug / 名称 / 分类解析语义化彩色图标，对齐 NGA 版块图标网格观感。
+({IconData icon, Color tint}) resolveHupuBoardVisual(HupuBoard board) {
+  final slug = board.slug.toLowerCase();
+  final name = board.name.toLowerCase();
+  final cat = board.category.toLowerCase();
+  bool has(List<String> keys) =>
+      keys.any((k) => slug.contains(k) || name.contains(k));
+
+  if (has(['all-gambia', 'bxj', '步行街', '热榜'])) {
+    if (has(['nba', 'cba', '篮球'])) {
+      return (icon: Icons.sports_basketball_rounded, tint: const Color(0xFFEF6C00));
+    }
+    if (has(['soccer', '足球'])) {
+      return (icon: Icons.sports_soccer_rounded, tint: const Color(0xFF2E7D32));
+    }
+    return (icon: Icons.local_fire_department_rounded, tint: const Color(0xFFE53935));
+  }
+  if (has(['lol', 'dota', 'kog', 'pubg', '英雄联盟', '王者', '电竞', '绝地求生', '无畏契约', 'cs'])) {
+    return (icon: Icons.sports_esports_rounded, tint: const Color(0xFF3949AB));
+  }
+  if (has(['game', '游戏', '主机', 'ps', 'switch', 'steam', '单机'])) {
+    return (icon: Icons.videogame_asset_rounded, tint: const Color(0xFF7B1FA2));
+  }
+  if (has(['acg', '动漫', '二次元', '漫画'])) {
+    return (icon: Icons.auto_awesome_rounded, tint: const Color(0xFFD81B60));
+  }
+  if (has(['手机', 'phone', 'iphone', 'android'])) {
+    return (icon: Icons.smartphone_rounded, tint: const Color(0xFF0288D1));
+  }
+  if (has(['pc', '电脑', '硬件', '显卡', 'diy'])) {
+    return (icon: Icons.computer_rounded, tint: const Color(0xFF1565C0));
+  }
+  if (has(['digital', '数码', '科技'])) {
+    return (icon: Icons.devices_other_rounded, tint: const Color(0xFF00838F));
+  }
+  if (has(['自行车', '骑行', 'bike'])) {
+    return (icon: Icons.pedal_bike_rounded, tint: const Color(0xFF558B2F));
+  }
+  if (has(['机车', '摩托', 'moto'])) {
+    return (icon: Icons.two_wheeler_rounded, tint: const Color(0xFFD84315));
+  }
+  if (has(['cars', '汽车', '新能源', '车'])) {
+    return (icon: Icons.directions_car_rounded, tint: const Color(0xFF00796B));
+  }
+  if (has(['ent', '影视', '电影', '剧', '综艺'])) {
+    return (icon: Icons.movie_rounded, tint: const Color(0xFFF57C00));
+  }
+  if (has(['娱乐', '明星', '八卦'])) {
+    return (icon: Icons.theaters_rounded, tint: const Color(0xFFC2185B));
+  }
+  if (has(['stock', '股票', '基金', '财经'])) {
+    return (icon: Icons.candlestick_chart_rounded, tint: const Color(0xFFC62828));
+  }
+  if (has(['职场', '工作', '招聘', 'job'])) {
+    return (icon: Icons.work_rounded, tint: const Color(0xFF455A64));
+  }
+  if (has(['history', '历史', '人文'])) {
+    return (icon: Icons.account_balance_rounded, tint: const Color(0xFF6D4C41));
+  }
+  if (has(['love', '恋爱', '情感', '婚姻'])) {
+    return (icon: Icons.favorite_rounded, tint: const Color(0xFFE91E63));
+  }
+  if (has(['gear', '装备', '球鞋', '潮流', '穿搭'])) {
+    return (icon: Icons.checkroom_rounded, tint: const Color(0xFF5E35B1));
+  }
+  if (has(['selfie', '爆照', '摄影', '相机'])) {
+    return (icon: Icons.photo_camera_rounded, tint: const Color(0xFFF9A825));
+  }
+  if (has(['4836', '家装', '房产', '家居'])) {
+    return (icon: Icons.home_work_rounded, tint: const Color(0xFF00897B));
+  }
+  if (has(['f1', '赛车'])) {
+    return (icon: Icons.sports_motorsports_rounded, tint: const Color(0xFFD32F2F));
+  }
+  if (has(['网球', '羽毛球', '乒乓'])) {
+    return (icon: Icons.sports_tennis_rounded, tint: const Color(0xFF388E3C));
+  }
+  if (has(['健身', '跑步', '游泳'])) {
+    return (icon: Icons.fitness_center_rounded, tint: const Color(0xFF0097A7));
+  }
+  if (cat.contains('篮球') ||
+      has(['vote', 'nba', 'cba', '篮球', '湖人', '勇士', '火箭', '凯尔特人', '快船', '太阳', '掘金', '独行侠', '热火', '篮网', '公牛', '马刺'])) {
+    return (icon: Icons.sports_basketball_rounded, tint: const Color(0xFFEF6C00));
+  }
+  if (cat.contains('足球') ||
+      has(['topic', 'soccer', '足球', '英超', '西甲', '意甲', '德甲', '法甲', '中超', '欧冠', '曼城', '曼联', '阿森纳', '利物浦', '切尔西', '皇马', '巴萨', '拜仁', '国米', '米兰', '尤文', '蓉城', '三镇', '客家', '海牛', '西海岸'])) {
+    return (icon: Icons.sports_soccer_rounded, tint: const Color(0xFF2E7D32));
+  }
+
+  const fallbackPalette = <Color>[
+    Color(0xFF1E88E5),
+    Color(0xFF00897B),
+    Color(0xFF8E24AA),
+    Color(0xFFF4511E),
+    Color(0xFF3949AB),
+    Color(0xFF039BE5),
+  ];
+  final hash = (board.slug.isNotEmpty ? board.slug : board.name).hashCode.abs();
+  return (
+    icon: Icons.forum_rounded,
+    tint: fallbackPalette[hash % fallbackPalette.length],
+  );
+}
+
+class _HupuBoardIconBox extends StatelessWidget {
+  const _HupuBoardIconBox({required this.board});
+
+  final HupuBoard board;
+
+  Widget _buildSemanticBadge(BuildContext context) {
+    final visual = resolveHupuBoardVisual(board);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = visual.tint.withValues(alpha: isDark ? 0.24 : 0.14);
+    final borderColor = visual.tint.withValues(alpha: isDark ? 0.42 : 0.26);
+    final iconColor = isDark
+        ? Color.lerp(visual.tint, Colors.white, 0.28)!
+        : visual.tint;
+
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: bgColor,
+        shape: BoxShape.circle,
+        border: Border.all(color: borderColor, width: 1),
+      ),
+      alignment: Alignment.center,
+      child: Icon(visual.icon, size: 19, color: iconColor),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = board.iconUrl?.trim() ?? '';
+    if (url.isEmpty) return _buildSemanticBadge(context);
+    return ClipOval(
+      child: CachedNetworkImage(
+        imageUrl: url,
+        width: 34,
+        height: 34,
+        fit: BoxFit.cover,
+        memCacheWidth: 96,
+        memCacheHeight: 96,
+        placeholder: (_, _) => _buildSemanticBadge(context),
+        errorWidget: (_, _, _) => _buildSemanticBadge(context),
+      ),
+    );
+  }
+}
+
 class _HupuBoardCard extends StatelessWidget {
   const _HupuBoardCard({
     required this.board,
@@ -657,102 +808,97 @@ class _HupuBoardCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        PressScale(
-          style: AppPress.card,
-          child: Material(
-            color: scheme.surfaceContainerLow,
+    // 与 NGA _ForumGridCard 保持一致：非编辑态直接返回 card 撑满网格单元格，
+    // 编辑态使用 Positioned.fill 避免网格出现多余行间空白。
+    final card = RepaintBoundary(
+      child: PressScale(
+        style: AppPress.card,
+        enabled: !editing,
+        child: Material(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: editing ? null : () => onTap(captureWidgetRect(context)),
-              onLongPress: editing ? null : onLongPress,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: scheme.primaryContainer.withValues(alpha: 0.85),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        board.name.isNotEmpty
-                            ? board.name.substring(0, 1)
-                            : '虎',
-                        style: textTheme.titleSmall?.copyWith(
-                          color: scheme.onPrimaryContainer,
-                          fontWeight: FontWeight.w700,
-                        ),
+            onTap: editing ? null : () => onTap(captureWidgetRect(context)),
+            onLongPress: editing ? null : onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 8,
+              ),
+              child: Row(
+                children: [
+                  _HupuBoardIconBox(board: board),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      board.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        board.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          height: 1.25,
-                        ),
-                      ),
-                    ),
-                    if (onToggleFavourite != null && isFavourite != null)
-                      Tooltip(
-                        message: isFavourite! ? '取消收藏' : '收藏到我的收藏',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: onToggleFavourite,
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              isFavourite!
-                                  ? Icons.star_rounded
-                                  : Icons.star_border_rounded,
-                              size: 19,
-                              color: isFavourite!
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
+                  ),
+                  if (editing)
+                    Icon(
+                      Icons.drag_handle,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    )
+                  else if (onToggleFavourite != null && isFavourite != null)
+                    Tooltip(
+                      message: isFavourite! ? '取消收藏' : '收藏到我的收藏',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: onToggleFavourite,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(
+                            isFavourite!
+                                ? Icons.star_rounded
+                                : Icons.star_border_rounded,
+                            size: 19,
+                            color: isFavourite!
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
                           ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ),
         ),
-        if (editing && onRemove != null)
-          Positioned(
-            top: -5,
-            right: -5,
-            child: Material(
-              color: scheme.errorContainer,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onRemove,
-                child: Padding(
-                  padding: const EdgeInsets.all(3),
-                  child: Icon(
-                    Icons.close,
-                    size: 14,
-                    color: scheme.onErrorContainer,
-                  ),
-                ),
+      ),
+    );
+    if (!editing || onRemove == null) return card;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(child: card),
+        Positioned(
+          right: -4,
+          top: -4,
+          child: InkWell(
+            onTap: onRemove,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: scheme.error,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.close,
+                size: 14,
+                color: scheme.onError,
               ),
             ),
           ),
+        ),
       ],
     );
   }

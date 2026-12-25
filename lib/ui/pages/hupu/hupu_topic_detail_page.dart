@@ -34,6 +34,8 @@ class HupuTopicDetailPage extends ConsumerStatefulWidget {
     this.embedded = false,
     this.onClose,
     this.initialTreeMode,
+    this.initialPage,
+    this.offlineRecord,
   });
 
   final String tid;
@@ -42,6 +44,8 @@ class HupuTopicDetailPage extends ConsumerStatefulWidget {
   final bool embedded;
   final VoidCallback? onClose;
   final bool? initialTreeMode;
+  final int? initialPage;
+  final HupuOfflineTopic? offlineRecord;
 
   @override
   ConsumerState<HupuTopicDetailPage> createState() =>
@@ -71,6 +75,10 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   final Set<String> _lightedPids = <String>{};
   final Set<String> _lightingPids = <String>{};
   bool _historyRecorded = false;
+  bool _isOfflineMode = false;
+  bool _savingOffline = false;
+  List<HupuTopicDetail> _offlinePages = const [];
+  final Map<int, HupuTopicDetail> _loadedPagesCache = <int, HupuTopicDetail>{};
 
   bool get _hasAuthorFilter =>
       _onlyOp || (_onlyAuthorName != null && _onlyAuthorName!.isNotEmpty);
@@ -89,19 +97,46 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       );
     });
 
-    // 命中第 1 页内存热缓存时同步秒开
+    final offline = widget.offlineRecord;
+    if (offline != null && offline.pages.isNotEmpty) {
+      _isOfflineMode = true;
+      _offlinePages = List<HupuTopicDetail>.of(offline.pages);
+      for (final pg in _offlinePages) {
+        _loadedPagesCache[pg.page] = pg;
+      }
+      final first = _offlinePages.first;
+      _detail = first;
+      _replies = <HupuReply>[
+        for (final pg in _offlinePages) ...pg.replies,
+      ];
+      _page = _offlinePages.last.page;
+      _maxPage = _offlinePages.last.maxPage < _offlinePages.length
+          ? _offlinePages.length
+          : _offlinePages.last.maxPage;
+      _loading = false;
+      return;
+    }
+
+    final startPage = (widget.initialPage ??
+            ref.read(hupuHistoryProvider.notifier).lastPageFor(widget.tid))
+        .clamp(1, 9999);
+
+    // 命中内存热缓存时同步秒开
     final cached = ref
         .read(hupuRepositoryProvider)
-        .getCachedTopicDetail(widget.tid, page: 1);
+        .getCachedTopicDetail(widget.tid, page: startPage);
     if (cached != null) {
       _detail = cached;
+      _loadedPagesCache[startPage] = cached;
       _replies = List<HupuReply>.of(cached.replies);
-      _page = 1;
-      _maxPage = cached.maxPage < 1 ? 1 : cached.maxPage;
+      _page = startPage;
+      _maxPage = cached.maxPage < startPage ? startPage : cached.maxPage;
       _loading = false;
-      Future<void>.microtask(() => _recordHistoryIfNeeded(cached));
+      Future<void>.microtask(
+        () => _recordHistoryIfNeeded(cached, page: startPage),
+      );
     } else {
-      _load(page: 1, reset: true);
+      _load(page: startPage, reset: true);
     }
   }
 
@@ -117,6 +152,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     if (_loading || _loadingMore || _loadMoreError != null) return;
     if (_page >= _maxPage) return;
     if (!_scrollCtrl.hasClients) return;
+    if (_isOfflineMode) return;
     if (_scrollCtrl.position.extentAfter < 360) {
       _load(page: _page + 1, reset: false);
     }
@@ -151,6 +187,8 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
           );
       if (!mounted) return;
       setState(() {
+        _isOfflineMode = false;
+        _loadedPagesCache[page] = data;
         if (reset || _detail == null) {
           _detail = data;
           _replies = List<HupuReply>.of(data.replies);
@@ -167,7 +205,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         _loading = false;
         _loadingMore = false;
       });
-      _recordHistoryIfNeeded(_detail ?? data);
+      _recordHistoryIfNeeded(_detail ?? data, page: page);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -408,8 +446,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     );
   }
 
-  void _openReplyShareCard(HupuReply reply, {bool isHot = false}) {
-    final title = _detail?.title ?? widget.initialTitle ?? '虎扑帖子';
+  ShareCardEntry _replyToShareEntry(HupuReply reply, {bool isHot = false}) {
     final quoteBlock =
         (reply.quoteContentHtml != null && reply.quoteContentHtml!.isNotEmpty)
         ? '<blockquote>'
@@ -417,22 +454,87 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
               '${reply.quoteContentHtml!}'
               '</blockquote>'
         : '';
+    return ShareCardEntry(
+      author: reply.author,
+      lou: reply.floor ?? 0,
+      timeText: reply.timeText ?? '',
+      content: '$quoteBlock${reply.contentHtml}',
+      likeCount: reply.lights + (_lightedPids.contains(reply.pid) ? 1 : 0),
+      isHot: isHot,
+      isRawHtml: true,
+    );
+  }
+
+  Future<void> _openReplyShareCard(HupuReply reply, {bool isHot = false}) async {
+    final title = _detail?.title ?? widget.initialTitle ?? '虎扑帖子';
+    final idx = _replies.indexWhere((r) => r.pid == reply.pid);
+    if (isHot || idx < 0 || _detail == null) {
+      Navigator.of(context).push(
+        SpringOptionPageRoute<void>(
+          builder: (_) => ShareCardPage(
+            subject: title,
+            entries: [_replyToShareEntry(reply, isHot: isHot)],
+          ),
+        ),
+      );
+      return;
+    }
+
+    final totalFloors = idx + 2;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.crop_portrait_outlined),
+              title: const Text('仅生成当前楼层'),
+              onTap: () => Navigator.of(ctx).pop('single'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.view_agenda_outlined),
+              title: Text('生成前 $totalFloors 层'),
+              subtitle: const Text('包含主楼及之前楼层，适合分享完整讨论脉络'),
+              onTap: () => Navigator.of(ctx).pop('prefix'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    if (choice == 'single') {
+      Navigator.of(context).push(
+        SpringOptionPageRoute<void>(
+          builder: (_) => ShareCardPage(
+            subject: title,
+            entries: [_replyToShareEntry(reply)],
+          ),
+        ),
+      );
+      return;
+    }
+
+    final detail = _detail!;
+    final entries = <ShareCardEntry>[
+      ShareCardEntry(
+        author: detail.author,
+        lou: 0,
+        timeText: detail.timeText ?? '',
+        content: detail.contentHtml,
+        likeCount: detail.lightsCount,
+        isRawHtml: true,
+      ),
+      for (final r in _replies.take(idx + 1)) _replyToShareEntry(r),
+    ];
     Navigator.of(context).push(
       SpringOptionPageRoute<void>(
         builder: (_) => ShareCardPage(
           subject: title,
-          entries: [
-            ShareCardEntry(
-              author: reply.author,
-              lou: reply.floor ?? 0,
-              timeText: reply.timeText ?? '',
-              content: '$quoteBlock${reply.contentHtml}',
-              likeCount:
-                  reply.lights + (_lightedPids.contains(reply.pid) ? 1 : 0),
-              isHot: isHot,
-              isRawHtml: true,
-            ),
-          ],
+          entries: entries,
         ),
       ),
     );
@@ -552,14 +654,96 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  void _recordHistoryIfNeeded(HupuTopicDetail detail) {
-    if (_historyRecorded || !mounted) return;
-    _historyRecorded = true;
-    unawaited(
-      ref
-          .read(hupuHistoryProvider.notifier)
-          .record(HupuSavedTopic.fromDetail(detail)),
-    );
+  void _recordHistoryIfNeeded(HupuTopicDetail detail, {int? page}) {
+    if (!mounted) return;
+    final currentPage = (page ?? _page).clamp(1, 9999);
+    if (!_historyRecorded) {
+      _historyRecorded = true;
+      unawaited(
+        ref
+            .read(hupuHistoryProvider.notifier)
+            .record(HupuSavedTopic.fromDetail(detail, lastPage: currentPage)),
+      );
+    } else {
+      unawaited(
+        ref
+            .read(hupuHistoryProvider.notifier)
+            .updatePage(detail.tid, currentPage),
+      );
+    }
+  }
+
+  /// 离线保存整帖（最多抓取前 50 页，对齐 NGA 离线副本机制）。
+  Future<void> _saveOfflineTopic() async {
+    if (_savingOffline) return;
+    final detail = _detail;
+    if (detail == null) return;
+    setState(() => _savingOffline = true);
+    try {
+      final repo = ref.read(hupuRepositoryProvider);
+      final targetMax = _maxPage.clamp(1, 50);
+      final pages = <HupuTopicDetail>[];
+      for (var pIdx = 1; pIdx <= targetMax; pIdx++) {
+        final cached = _loadedPagesCache[pIdx];
+        if (cached != null) {
+          pages.add(cached);
+        } else {
+          try {
+            final fetched = await repo.fetchTopicDetail(widget.tid, page: pIdx);
+            _loadedPagesCache[pIdx] = fetched;
+            pages.add(fetched);
+          } catch (_) {
+            // 单页抓取失败不阻断其余页离线保存
+          }
+        }
+      }
+      if (pages.isEmpty) {
+        pages.add(detail);
+      }
+      final seenPids = <String>{};
+      var totalReplies = 0;
+      final seenImgs = <String>{};
+      for (final pg in pages) {
+        for (final url in HupuParser.extractImageUrls(pg.contentHtml)) {
+          seenImgs.add(url);
+        }
+        for (final r in pg.replies) {
+          if (seenPids.add(r.pid)) {
+            totalReplies++;
+            for (final url in HupuParser.extractImageUrls(r.contentHtml)) {
+              seenImgs.add(url);
+            }
+          }
+        }
+      }
+      final record = HupuOfflineTopic(
+        tid: detail.tid,
+        title: detail.title,
+        author: detail.author,
+        boardSlug: detail.boardSlug,
+        boardName: detail.boardName ?? widget.boardName,
+        savedAtMs: DateTime.now().millisecondsSinceEpoch,
+        pages: pages,
+        replyCount: totalReplies,
+        imageCount: seenImgs.length,
+      );
+      await ref.read(hupuOfflineTopicsProvider.notifier).save(record);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已保存离线副本（${pages.length} 页 · $totalReplies 条回复 · ${seenImgs.length} 张图）',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('保存离线副本失败: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingOffline = false);
+    }
   }
 
   Future<void> _toggleFavourite() async {
@@ -784,13 +968,53 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     }
   }
 
+  String _hupuUserKey(String author) => 'hupu:${author.trim()}';
+
+  Future<void> _showEditUserNoteDialog(String author) async {
+    final key = _hupuUserKey(author);
+    final existing = ref.read(settingsProvider).userNotes[key] ?? '';
+    final ctrl = TextEditingController(text: existing);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('为 $author 添加备注'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: '备注名称（留空则清除备注）',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (saved == null || !mounted) return;
+    await ref.read(settingsProvider.notifier).setUserNote(key, saved);
+  }
+
   Future<void> _showAuthorMenu(BuildContext anchorContext, String author) async {
     final trimmed = author.trim();
     if (trimmed.isEmpty) return;
     final isFilteringThis =
         (_onlyOp && _detail?.author.trim() == trimmed) ||
         _onlyAuthorName == trimmed;
-    final canBlock = trimmed != '虎扑JRs';
+    final canIdentify = trimmed != '虎扑JRs';
+    final userKey = _hupuUserKey(trimmed);
+    final settings = ref.read(settingsProvider);
+    final isFollowed = settings.followedUsers.containsKey(userKey);
+    final hasNote = (settings.userNotes[userKey] ?? '').trim().isNotEmpty;
 
     final action = await showSpringMenu<String>(
       context: anchorContext,
@@ -803,19 +1027,45 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
               ? Icons.filter_alt_off
               : Icons.manage_search,
         ),
-        if (canBlock)
+        if (canIdentify) ...[
+          SpringPopupMenuItem(
+            value: 'follow',
+            label: isFollowed ? '取消关注' : '关注此人',
+            icon: isFollowed
+                ? Icons.person_remove_outlined
+                : Icons.person_add_alt_1_outlined,
+          ),
+          SpringPopupMenuItem(
+            value: 'note',
+            label: hasNote ? '修改备注' : '添加备注',
+            icon: Icons.edit_note_outlined,
+          ),
           const SpringPopupMenuItem(
             value: 'block',
             label: '屏蔽此人',
             icon: Icons.block,
             destructive: true,
           ),
+        ],
       ],
     );
 
     if (!mounted) return;
     if (action == 'only_author') {
       _toggleOnlyAuthor(trimmed);
+    } else if (action == 'follow') {
+      await ref
+          .read(settingsProvider.notifier)
+          .toggleFollowUser(userKey, trimmed);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 1),
+          content: Text(isFollowed ? '已取消关注 $trimmed' : '已关注 $trimmed'),
+        ),
+      );
+    } else if (action == 'note') {
+      await _showEditUserNoteDialog(trimmed);
     } else if (action == 'block') {
       await _blockAuthor(trimmed);
     }
@@ -831,6 +1081,10 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         _toggleFavourite();
       case 'card':
         _openMainShareCard();
+      case 'save_offline':
+        _saveOfflineTopic();
+      case 'open_online':
+        _load(page: 1, reset: true, forceRefresh: true);
       case 'copy_op':
         if (_detail != null) {
           final plain = HupuParser.extractPlainText(_detail!.contentHtml);
@@ -969,6 +1223,22 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                 label: '生成主楼卡片',
               ),
             if (_detail != null)
+              SpringPopupMenuItem(
+                value: 'save_offline',
+                icon: Icons.download_for_offline_outlined,
+                label: ref
+                        .read(hupuOfflineTopicsProvider.notifier)
+                        .isSaved(widget.tid)
+                    ? '更新离线副本'
+                    : '保存整帖',
+              ),
+            if (_isOfflineMode)
+              const SpringPopupMenuItem(
+                value: 'open_online',
+                icon: Icons.cloud_outlined,
+                label: '打开原帖',
+              ),
+            if (_detail != null)
               const SpringPopupMenuItem(
                 value: 'copy_op',
                 icon: Icons.copy_outlined,
@@ -1030,41 +1300,71 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     SliverToBoxAdapter(
                       child: SizedBox(height: topBarHeight),
                     ),
-                    // 版块标签与作者筛选状态条（对齐 NGA 帖子页顶部排版）
-                    if ((boardName != null && boardName.isNotEmpty) ||
-                        _hasAuthorFilter)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (boardName != null && boardName.isNotEmpty)
-                                Chip(
-                                  label: Text(boardName),
-                                  visualDensity: VisualDensity.compact,
-                                  side: BorderSide.none,
-                                  backgroundColor: scheme.surfaceContainerHigh,
+                    // 顶部版块、状态标签与帖子标题（完全对齐 NGA TopicDetailPage 排版）
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if ((boardName != null && boardName.isNotEmpty) ||
+                                _isOfflineMode ||
+                                _hasAuthorFilter)
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (boardName != null && boardName.isNotEmpty)
+                                    Chip(
+                                      label: Text(boardName),
+                                      visualDensity: VisualDensity.compact,
+                                      side: BorderSide.none,
+                                      backgroundColor:
+                                          scheme.surfaceContainerHigh,
+                                    ),
+                                  if (_isOfflineMode)
+                                    Chip(
+                                      avatar: const Icon(
+                                        Icons.offline_pin_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text('离线副本'),
+                                      visualDensity: VisualDensity.compact,
+                                      side: BorderSide.none,
+                                      backgroundColor:
+                                          scheme.secondaryContainer,
+                                    ),
+                                  if (_onlyOp)
+                                    InputChip(
+                                      label: const Text('只看楼主中'),
+                                      visualDensity: VisualDensity.compact,
+                                      onDeleted: _clearAuthorFilter,
+                                    ),
+                                  if (_onlyAuthorName != null &&
+                                      _onlyAuthorName!.isNotEmpty)
+                                    InputChip(
+                                      label: Text('只看：$_onlyAuthorName'),
+                                      visualDensity: VisualDensity.compact,
+                                      onDeleted: _clearAuthorFilter,
+                                    ),
+                                ],
+                              ),
+                            if (title.trim().isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              SelectableText(
+                                title,
+                                style: textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 18,
+                                  height: 1.35,
                                 ),
-                              if (_onlyOp)
-                                InputChip(
-                                  label: const Text('只看楼主中'),
-                                  visualDensity: VisualDensity.compact,
-                                  onDeleted: _clearAuthorFilter,
-                                ),
-                              if (_onlyAuthorName != null &&
-                                  _onlyAuthorName!.isNotEmpty)
-                                InputChip(
-                                  label: Text('只看：$_onlyAuthorName'),
-                                  visualDensity: VisualDensity.compact,
-                                  onDeleted: _clearAuthorFilter,
-                                ),
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                       ),
+                    ),
 
                     // 主贴卡片
                     SliverToBoxAdapter(
@@ -1479,6 +1779,57 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     );
   }
 
+  List<Widget> _buildUserNoteAndFollowBadges(
+    String author,
+    ColorScheme scheme,
+    TextTheme textTheme,
+  ) {
+    final trimmed = author.trim();
+    if (trimmed.isEmpty || trimmed == '虎扑JRs') return const [];
+    final key = _hupuUserKey(trimmed);
+    final settings = ref.watch(settingsProvider);
+    final note = (settings.userNotes[key] ?? '').trim();
+    final isFollowed = settings.followedUsers.containsKey(key);
+    return [
+      if (note.isNotEmpty) ...[
+        const SizedBox(width: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: scheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            note,
+            style: textTheme.labelSmall?.copyWith(
+              color: scheme.onSecondaryContainer,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+      if (isFollowed) ...[
+        const SizedBox(width: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: scheme.tertiaryContainer,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            '已关注',
+            style: textTheme.labelSmall?.copyWith(
+              color: scheme.onTertiaryContainer,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ];
+  }
+
   Widget _buildOpCard(
     BuildContext context,
     HupuTopicDetail detail, {
@@ -1498,18 +1849,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectionArea(
-              child: Text(
-                title,
-                style: textTheme.titleLarge?.copyWith(
-                  fontSize: (textTheme.titleLarge?.fontSize ?? 20) *
-                      fontScale.clamp(0.9, 1.25),
-                  fontWeight: FontWeight.w700,
-                  height: 1.32,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
+
             Row(
               children: [
                 Builder(
@@ -1564,6 +1904,11 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                          ),
+                          ..._buildUserNoteAndFollowBadges(
+                            detail.author,
+                            scheme,
+                            textTheme,
                           ),
                         ],
                       ),
@@ -1716,6 +2061,11 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                             ),
                           ),
                         ),
+                      ..._buildUserNoteAndFollowBadges(
+                        reply.author,
+                        scheme,
+                        textTheme,
+                      ),
                       if (reply.floor != null)
                         Text(
                           '#${reply.floor}',

@@ -10,8 +10,12 @@ import '../../../core/page_transitions.dart';
 import '../../../core/scroll_behavior.dart';
 import '../../../core/ui_motion.dart';
 import '../../../data/hupu/hupu_models.dart';
+import '../../../data/models/block.dart';
+import '../../../data/models/topic.dart';
 import '../../../data/sources/forum_source.dart';
 import '../../../providers/app_providers.dart';
+import '../../widgets/block_topic_sheet.dart';
+import '../../widgets/blocked_topic_tile.dart';
 import '../../widgets/error_retry_view.dart';
 import '../search_page.dart';
 import 'hupu_topic_detail_page.dart';
@@ -36,6 +40,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   final ScrollController _scrollCtrl = ScrollController();
 
   List<HupuTopic> _topics = const [];
+  final Set<String> _expandedBlockedTids = <String>{};
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
@@ -165,9 +170,11 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
@@ -236,6 +243,42 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                 }
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.visibility_off_outlined),
+              title: const Text('屏蔽此帖'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final numTid = int.tryParse(topic.tid);
+                if (numTid == null) return;
+                final adapter = Topic(
+                  tid: numTid,
+                  subject: topic.title,
+                  author: topic.author,
+                  postDate: topic.postTimestamp,
+                  lastPost: topic.postTimestamp,
+                );
+                final rule = await showBlockTopicSheet(context, adapter);
+                if (rule == null || !mounted) return;
+                await ref
+                    .read(settingsProvider.notifier)
+                    .addBlockedTopic(rule);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 2),
+                    content: Text('已添加帖子屏蔽规则'),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.filter_alt_off_outlined),
+              title: const Text('屏蔽标题关键词'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _showBlockKeywordDialog(topic.title);
+              },
+            ),
             if (canBlockAuthor)
               ListTile(
                 leading: Icon(
@@ -260,6 +303,61 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
             const SizedBox(height: 8),
           ],
         ),
+      ),
+      ),
+    );
+  }
+
+  Future<void> _showBlockKeywordDialog(String initialTitle) async {
+    final ctrl = TextEditingController(text: initialTitle.trim());
+    final word = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('添加标题屏蔽词'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: '输入要屏蔽的关键词（可删减保留核心词）',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('添加屏蔽'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (word == null || word.isEmpty || !mounted) return;
+    await ref.read(settingsProvider.notifier).addBlockWord(word);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已添加屏蔽词「$word」')),
+    );
+  }
+
+  Future<void> _openNewTopicPage() async {
+    final cleanSlug = widget.slug.trim();
+    final url = cleanSlug.isNotEmpty
+        ? 'https://bbs.hupu.com/$cleanSlug'
+        : 'https://bbs.hupu.com/';
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text('已在浏览器打开「${widget.title}」，登录后可发布新主题'),
       ),
     );
   }
@@ -299,16 +397,21 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
     final isFav = favBoards.any((b) => b.slug == widget.slug);
     final visitedIds = ref.watch(hupuVisitedTopicIdsProvider);
     final blockMatcher = ref.watch(blockMatcherProvider);
+    final blockedTopicMap = ref.watch(blockedTopicRulesProvider);
 
-    final visibleTopics = blockMatcher.isEmpty
-        ? _topics
-        : _topics
-            .where(
-              (t) =>
-                  !blockMatcher.matchesUser(username: t.author) &&
-                  !blockMatcher.matchesText(t.title),
-            )
-            .toList(growable: false);
+    final visibleTopics = _topics.where((t) {
+      final numTid = int.tryParse(t.tid);
+      final topicRule = numTid != null ? blockedTopicMap[numTid] : null;
+      if (topicRule != null && topicRule.mode == BlockedTopicMode.hide) {
+        return false;
+      }
+      if (!blockMatcher.isEmpty &&
+          (blockMatcher.matchesUser(username: t.author) ||
+              blockMatcher.matchesText(t.title))) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
 
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => Scaffold(
@@ -397,6 +500,25 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                             return _buildFooter(scheme);
                           }
                           final topic = visibleTopics[index];
+                          final numTid = int.tryParse(topic.tid);
+                          final topicRule =
+                              numTid != null ? blockedTopicMap[numTid] : null;
+                          final isExpanded =
+                              _expandedBlockedTids.contains(topic.tid);
+                          if (topicRule != null &&
+                              topicRule.mode == BlockedTopicMode.collapse &&
+                              !isExpanded) {
+                            return BlockedTopicTile(
+                              rule: topicRule,
+                              onExpand: () => setState(
+                                () => _expandedBlockedTids.add(topic.tid),
+                              ),
+                              onRemove: () => ref
+                                  .read(settingsProvider.notifier)
+                                  .removeBlockedTopic(topicRule.tid),
+                            );
+                          }
+
                           return HupuTopicCard(
                             topic: topic,
                             isSelected:
@@ -418,6 +540,12 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                         },
                       ),
               ),
+        floatingActionButton: FloatingActionButton(
+          heroTag: 'hupu-board-publish-${widget.slug}',
+          tooltip: '发布新主题',
+          onPressed: _openNewTopicPage,
+          child: const Icon(Icons.edit_outlined),
+        ),
       ),
       detailBuilder: (_) => _selectedTopic == null
           ? const MasterDetailEmptyPlaceholder(

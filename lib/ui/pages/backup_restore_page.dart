@@ -33,12 +33,18 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
   String _buildBackupJson() {
     final settings = ref.read(settingsProvider.notifier).exportSettingsMap();
     final forums = ref.read(favouriteForumsProvider).value ?? const [];
+    final hupuBoards = ref.read(hupuFavouriteBoardsProvider);
+    final hupuFavTopics = ref.read(hupuFavouriteTopicsProvider);
+    final hupuHistory = ref.read(hupuHistoryProvider);
     return encodeBackup(
       AppBackupPayload(
         version: AppBackupPayload.currentVersion,
         exportedAt: DateTime.now().toUtc().toIso8601String(),
         settings: settings,
         favouriteForums: forums,
+        hupuFavouriteBoards: hupuBoards,
+        hupuFavouriteTopics: hupuFavTopics,
+        hupuHistory: hupuHistory,
       ),
     );
   }
@@ -116,7 +122,10 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
             children: [
               Text('导出时间：${payload.exportedAt}'),
               const SizedBox(height: 6),
-              Text('收藏版块：${payload.favouriteForums.length} 个'),
+              Text('NGA 收藏版块：${payload.favouriteForums.length} 个'),
+              Text('虎扑收藏版块：${payload.hupuFavouriteBoards.length} 个'),
+              Text('虎扑收藏帖子：${payload.hupuFavouriteTopics.length} 条'),
+              Text('虎扑浏览历史：${payload.hupuHistory.length} 条'),
               Text('关注用户：${_countOf(settings['followedUsers'])} 人'),
               Text('用户备注：${_countOf(settings['userNotes'])} 条'),
               Text('黑名单用户：${_countOf(settings['blockUsers'])} 个'),
@@ -150,6 +159,21 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
         await ref
             .read(favouriteForumsProvider.notifier)
             .reorder(payload.favouriteForums);
+      }
+      if (payload.hupuFavouriteBoards.isNotEmpty) {
+        await ref
+            .read(hupuFavouriteBoardsProvider.notifier)
+            .reorder(payload.hupuFavouriteBoards);
+      }
+      if (payload.hupuFavouriteTopics.isNotEmpty) {
+        await ref
+            .read(hupuFavouriteTopicsProvider.notifier)
+            .replaceAll(payload.hupuFavouriteTopics);
+      }
+      if (payload.hupuHistory.isNotEmpty) {
+        await ref
+            .read(hupuHistoryProvider.notifier)
+            .replaceAll(payload.hupuHistory);
       }
       _importCtrl.clear();
       if (!mounted) return;

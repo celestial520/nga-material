@@ -109,7 +109,7 @@ class HupuAccount {
   }
 }
 
-/// 虎扑本地收藏 / 浏览历史条目。
+/// 虎扑本地收藏 / 浏览历史条目（支持记录上次阅读页码以便续读）。
 class HupuSavedTopic {
   const HupuSavedTopic({
     required this.tid,
@@ -118,6 +118,7 @@ class HupuSavedTopic {
     this.boardSlug,
     this.boardName,
     required this.savedAtMs,
+    this.lastPage = 1,
   });
 
   final String tid;
@@ -126,8 +127,10 @@ class HupuSavedTopic {
   final String? boardSlug;
   final String? boardName;
   final int savedAtMs;
+  final int lastPage;
 
-  factory HupuSavedTopic.fromDetail(HupuTopicDetail detail) {
+  factory HupuSavedTopic.fromDetail(HupuTopicDetail detail, {int? lastPage}) {
+    final resolvedPage = (lastPage ?? detail.page).clamp(1, 9999);
     return HupuSavedTopic(
       tid: detail.tid,
       title: detail.title,
@@ -135,6 +138,26 @@ class HupuSavedTopic {
       boardSlug: detail.boardSlug,
       boardName: detail.boardName,
       savedAtMs: DateTime.now().millisecondsSinceEpoch,
+      lastPage: resolvedPage,
+    );
+  }
+
+  HupuSavedTopic copyWith({
+    String? title,
+    String? author,
+    String? boardSlug,
+    String? boardName,
+    int? savedAtMs,
+    int? lastPage,
+  }) {
+    return HupuSavedTopic(
+      tid: tid,
+      title: title ?? this.title,
+      author: author ?? this.author,
+      boardSlug: boardSlug ?? this.boardSlug,
+      boardName: boardName ?? this.boardName,
+      savedAtMs: savedAtMs ?? this.savedAtMs,
+      lastPage: (lastPage ?? this.lastPage).clamp(1, 9999),
     );
   }
 
@@ -145,9 +168,13 @@ class HupuSavedTopic {
     'boardSlug': boardSlug,
     'boardName': boardName,
     'savedAtMs': savedAtMs,
+    if (lastPage > 1) 'lastPage': lastPage,
   };
 
   factory HupuSavedTopic.fromJson(Map<String, dynamic> json) {
+    final rawPage = json['lastPage'] is int
+        ? json['lastPage'] as int
+        : int.tryParse('${json['lastPage'] ?? ''}') ?? 1;
     return HupuSavedTopic(
       tid: (json['tid'] ?? '').toString().trim(),
       title: (json['title'] ?? '').toString().trim(),
@@ -157,6 +184,7 @@ class HupuSavedTopic {
       savedAtMs: (json['savedAtMs'] is int)
           ? json['savedAtMs'] as int
           : int.tryParse('${json['savedAtMs'] ?? ''}') ?? 0,
+      lastPage: rawPage < 1 ? 1 : rawPage,
     );
   }
 }
@@ -181,12 +209,14 @@ class HupuBoard {
     required this.name,
     required this.category,
     this.description = '',
+    this.iconUrl,
   });
 
   final String slug;
   final String name;
   final String category;
   final String description;
+  final String? iconUrl;
 
   String get webUrl => 'https://bbs.hupu.com/$slug';
 
@@ -195,16 +225,19 @@ class HupuBoard {
     'name': name,
     'category': category,
     'description': description,
+    if (iconUrl != null && iconUrl!.trim().isNotEmpty) 'iconUrl': iconUrl,
   };
 
   factory HupuBoard.fromJson(Map<String, dynamic> json) {
     final slug = (json['slug'] ?? '').toString().trim();
     final name = (json['name'] ?? '').toString().trim();
+    final rawIcon = json['iconUrl']?.toString().trim();
     return HupuBoard(
       slug: slug,
       name: name.isNotEmpty ? name : slug,
       category: (json['category'] ?? '自定义').toString().trim(),
       description: (json['description'] ?? '').toString().trim(),
+      iconUrl: rawIcon != null && rawIcon.isNotEmpty ? rawIcon : null,
     );
   }
 
@@ -724,6 +757,41 @@ class HupuReply {
   final int? quoteFloor;
   final String? quoteAuthor;
   final String? quoteContentHtml;
+
+  Map<String, dynamic> toJson() => {
+    'pid': pid,
+    if (floor != null) 'floor': floor,
+    'author': author,
+    if (authorAvatar != null) 'authorAvatar': authorAvatar,
+    if (ipLocation != null) 'ipLocation': ipLocation,
+    if (timeText != null) 'timeText': timeText,
+    'contentHtml': contentHtml,
+    'lights': lights,
+    'isOp': isOp,
+    if (quotePid != null) 'quotePid': quotePid,
+    if (quoteFloor != null) 'quoteFloor': quoteFloor,
+    if (quoteAuthor != null) 'quoteAuthor': quoteAuthor,
+    if (quoteContentHtml != null) 'quoteContentHtml': quoteContentHtml,
+  };
+
+  factory HupuReply.fromJson(Map<String, dynamic> json) {
+    int? asInt(dynamic v) => v is int ? v : int.tryParse('${v ?? ''}');
+    return HupuReply(
+      pid: (json['pid'] ?? '').toString(),
+      floor: asInt(json['floor']),
+      author: (json['author'] ?? '虎扑JRs').toString(),
+      authorAvatar: json['authorAvatar']?.toString(),
+      ipLocation: json['ipLocation']?.toString(),
+      timeText: json['timeText']?.toString(),
+      contentHtml: (json['contentHtml'] ?? '').toString(),
+      lights: asInt(json['lights']) ?? 0,
+      isOp: json['isOp'] == true,
+      quotePid: json['quotePid']?.toString(),
+      quoteFloor: asInt(json['quoteFloor']),
+      quoteAuthor: json['quoteAuthor']?.toString(),
+      quoteContentHtml: json['quoteContentHtml']?.toString(),
+    );
+  }
 }
 
 /// 虎扑全贴图集条目。
@@ -780,4 +848,114 @@ class HupuTopicDetail {
   final String? webUrl;
 
   String get resolvedWebUrl => webUrl ?? 'https://bbs.hupu.com/$tid.html';
+
+  Map<String, dynamic> toJson() => {
+    'tid': tid,
+    'title': title,
+    'author': author,
+    if (authorAvatar != null) 'authorAvatar': authorAvatar,
+    if (ipLocation != null) 'ipLocation': ipLocation,
+    if (boardSlug != null) 'boardSlug': boardSlug,
+    if (boardName != null) 'boardName': boardName,
+    if (timeText != null) 'timeText': timeText,
+    'contentHtml': contentHtml,
+    'repliesCount': repliesCount,
+    'lightsCount': lightsCount,
+    'page': page,
+    'maxPage': maxPage,
+    'lights': [for (final r in lights) r.toJson()],
+    'replies': [for (final r in replies) r.toJson()],
+    if (webUrl != null) 'webUrl': webUrl,
+  };
+
+  factory HupuTopicDetail.fromJson(Map<String, dynamic> json) {
+    int asInt(dynamic v, [int fallback = 0]) =>
+        v is int ? v : (int.tryParse('${v ?? ''}') ?? fallback);
+    List<HupuReply> parseList(dynamic raw) {
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map) HupuReply.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    }
+
+    return HupuTopicDetail(
+      tid: (json['tid'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      author: (json['author'] ?? '虎扑JRs').toString(),
+      authorAvatar: json['authorAvatar']?.toString(),
+      ipLocation: json['ipLocation']?.toString(),
+      boardSlug: json['boardSlug']?.toString(),
+      boardName: json['boardName']?.toString(),
+      timeText: json['timeText']?.toString(),
+      contentHtml: (json['contentHtml'] ?? '').toString(),
+      repliesCount: asInt(json['repliesCount']),
+      lightsCount: asInt(json['lightsCount']),
+      page: asInt(json['page'], 1).clamp(1, 9999),
+      maxPage: asInt(json['maxPage'], 1).clamp(1, 9999),
+      lights: parseList(json['lights']),
+      replies: parseList(json['replies']),
+      webUrl: json['webUrl']?.toString(),
+    );
+  }
+}
+
+/// 虎扑整帖离线快照（对齐 NGA 的离线副本机制，断网或删帖后仍可完整查阅）。
+class HupuOfflineTopic {
+  const HupuOfflineTopic({
+    required this.tid,
+    required this.title,
+    this.author = '',
+    this.boardSlug,
+    this.boardName,
+    required this.savedAtMs,
+    required this.pages,
+    this.replyCount = 0,
+    this.imageCount = 0,
+  });
+
+  final String tid;
+  final String title;
+  final String author;
+  final String? boardSlug;
+  final String? boardName;
+  final int savedAtMs;
+  final List<HupuTopicDetail> pages;
+  final int replyCount;
+  final int imageCount;
+
+  Map<String, dynamic> toJson() => {
+    'tid': tid,
+    'title': title,
+    'author': author,
+    if (boardSlug != null) 'boardSlug': boardSlug,
+    if (boardName != null) 'boardName': boardName,
+    'savedAtMs': savedAtMs,
+    'replyCount': replyCount,
+    'imageCount': imageCount,
+    'pages': [for (final p in pages) p.toJson()],
+  };
+
+  factory HupuOfflineTopic.fromJson(Map<String, dynamic> json) {
+    int asInt(dynamic v, [int fallback = 0]) =>
+        v is int ? v : (int.tryParse('${v ?? ''}') ?? fallback);
+    final rawPages = json['pages'];
+    final parsedPages = <HupuTopicDetail>[
+      if (rawPages is List)
+        for (final item in rawPages)
+          if (item is Map)
+            HupuTopicDetail.fromJson(Map<String, dynamic>.from(item)),
+    ];
+    return HupuOfflineTopic(
+      tid: (json['tid'] ?? '').toString().trim(),
+      title: (json['title'] ?? '').toString().trim(),
+      author: (json['author'] ?? '').toString().trim(),
+      boardSlug: json['boardSlug']?.toString(),
+      boardName: json['boardName']?.toString(),
+      savedAtMs: asInt(json['savedAtMs']),
+      pages: parsedPages,
+      replyCount: asInt(json['replyCount']),
+      imageCount: asInt(json['imageCount']),
+    );
+  }
 }

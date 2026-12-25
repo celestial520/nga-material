@@ -1284,6 +1284,17 @@ class HupuFavouriteTopicsNotifier extends Notifier<List<HupuSavedTopic>> {
     if (state.isEmpty) return;
     await _persist(const []);
   }
+
+  Future<void> replaceAll(List<HupuSavedTopic> items) async {
+    final seen = <String>{};
+    final deduped = <HupuSavedTopic>[];
+    for (final item in items) {
+      if (item.tid.trim().isNotEmpty && seen.add(item.tid.trim())) {
+        deduped.add(item);
+      }
+    }
+    await _persist(deduped);
+  }
 }
 
 final hupuFavouriteTopicsProvider =
@@ -1348,6 +1359,41 @@ class HupuHistoryNotifier extends Notifier<List<HupuSavedTopic>> {
     }
   }
 
+  int lastPageFor(String tid) {
+    final cleanTid = tid.trim();
+    for (final item in state) {
+      if (item.tid == cleanTid) return item.lastPage.clamp(1, 9999);
+    }
+    return 1;
+  }
+
+  Future<void> updatePage(String tid, int page) async {
+    final cleanTid = tid.trim();
+    if (cleanTid.isEmpty) return;
+    final idx = state.indexWhere((t) => t.tid == cleanTid);
+    if (idx < 0) return;
+    final safePage = page.clamp(1, 9999);
+    if (state[idx].lastPage == safePage) return;
+    final next = List<HupuSavedTopic>.of(state);
+    next[idx] = next[idx].copyWith(
+      lastPage: safePage,
+      savedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _persist(next);
+  }
+
+  Future<void> replaceAll(List<HupuSavedTopic> items) async {
+    final seen = <String>{};
+    final deduped = <HupuSavedTopic>[];
+    for (final item in items) {
+      if (item.tid.trim().isNotEmpty && seen.add(item.tid.trim())) {
+        deduped.add(item);
+        if (deduped.length >= _maxEntries) break;
+      }
+    }
+    await _persist(deduped);
+  }
+
   Future<void> clear() async {
     if (state.isEmpty) return;
     await _persist(const []);
@@ -1357,4 +1403,91 @@ class HupuHistoryNotifier extends Notifier<List<HupuSavedTopic>> {
 final hupuHistoryProvider =
     NotifierProvider<HupuHistoryNotifier, List<HupuSavedTopic>>(
       HupuHistoryNotifier.new,
+    );
+
+/// 虎扑整帖离线副本存储（对齐 NGA 离线存帖，持久化至本地 SharedPreferences，按最新保存倒序）。
+class HupuOfflineTopicsNotifier extends Notifier<List<HupuOfflineTopic>> {
+  static const String _kIndexKey = 'hupu_offline_index_v1';
+  static const String _kTopicPrefix = 'hupu_offline_topic_v1_';
+  static const int _maxEntries = 40;
+
+  @override
+  List<HupuOfflineTopic> build() {
+    final prefs = ref.read(appStorageProvider).prefs;
+    final tids = prefs.getStringList(_kIndexKey) ?? const [];
+    final items = <HupuOfflineTopic>[];
+    for (final tid in tids) {
+      final raw = prefs.getString('$_kTopicPrefix$tid');
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final decoded = json.decode(raw);
+        if (decoded is Map) {
+          final topic = HupuOfflineTopic.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+          if (topic.tid.isNotEmpty) {
+            items.add(topic);
+          }
+        }
+      } catch (_) {}
+    }
+    return items;
+  }
+
+  bool isSaved(String tid) => state.any((t) => t.tid == tid.trim());
+
+  HupuOfflineTopic? getByTid(String tid) {
+    final clean = tid.trim();
+    for (final t in state) {
+      if (t.tid == clean) return t;
+    }
+    return null;
+  }
+
+  Future<void> save(HupuOfflineTopic record) async {
+    final cleanTid = record.tid.trim();
+    if (cleanTid.isEmpty) return;
+    final prefs = ref.read(appStorageProvider).prefs;
+    final filtered = state.where((t) => t.tid != cleanTid).toList();
+    final next = <HupuOfflineTopic>[record, ...filtered];
+    final dropped = <HupuOfflineTopic>[];
+    if (next.length > _maxEntries) {
+      dropped.addAll(next.sublist(_maxEntries));
+      next.removeRange(_maxEntries, next.length);
+    }
+    await prefs.setString(
+      '$_kTopicPrefix$cleanTid',
+      json.encode(record.toJson()),
+    );
+    for (final old in dropped) {
+      await prefs.remove('$_kTopicPrefix${old.tid}');
+    }
+    await prefs.setStringList(_kIndexKey, [for (final t in next) t.tid]);
+    state = next;
+  }
+
+  Future<void> remove(String tid) async {
+    final cleanTid = tid.trim();
+    final next = state.where((t) => t.tid != cleanTid).toList();
+    if (next.length == state.length) return;
+    final prefs = ref.read(appStorageProvider).prefs;
+    await prefs.remove('$_kTopicPrefix$cleanTid');
+    await prefs.setStringList(_kIndexKey, [for (final t in next) t.tid]);
+    state = next;
+  }
+
+  Future<void> clear() async {
+    if (state.isEmpty) return;
+    final prefs = ref.read(appStorageProvider).prefs;
+    for (final t in state) {
+      await prefs.remove('$_kTopicPrefix${t.tid}');
+    }
+    await prefs.remove(_kIndexKey);
+    state = const [];
+  }
+}
+
+final hupuOfflineTopicsProvider =
+    NotifierProvider<HupuOfflineTopicsNotifier, List<HupuOfflineTopic>>(
+      HupuOfflineTopicsNotifier.new,
     );

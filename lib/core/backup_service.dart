@@ -1,25 +1,32 @@
 import 'dart:convert';
 
+import '../data/hupu/hupu_models.dart';
 import '../data/models/forum.dart';
 
-/// 一份可导出的用户配置备份载荷。
+/// 一份可导出的用户配置备份载荷（涵盖 NGA 与虎扑非敏感偏好数据）。
 ///
-/// 安全底线：**绝不**包含 cid / cookie / accounts / lastCheckInByUid 等账号敏感信息。
+/// 安全底线：**绝不**包含 cid / cookie / accounts / hupuAccount / lastCheckInByUid 等账号敏感信息。
 class AppBackupPayload {
   const AppBackupPayload({
     required this.version,
     required this.exportedAt,
     required this.settings,
     required this.favouriteForums,
+    this.hupuFavouriteBoards = const [],
+    this.hupuFavouriteTopics = const [],
+    this.hupuHistory = const [],
   });
 
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
   static const String appIdentifier = 'nga_material';
 
   final int version;
   final String exportedAt;
   final Map<String, dynamic> settings;
   final List<Forum> favouriteForums;
+  final List<HupuBoard> hupuFavouriteBoards;
+  final List<HupuSavedTopic> hupuFavouriteTopics;
+  final List<HupuSavedTopic> hupuHistory;
 }
 
 /// 将备份载荷编码为带缩进的 JSON 字符串。
@@ -32,11 +39,18 @@ String encodeBackup(AppBackupPayload payload) {
     'favouriteForums': payload.favouriteForums
         .map((f) => {'fid': f.fid, 'name': f.name, 'type': f.type})
         .toList(),
+    'hupuFavouriteBoards': payload.hupuFavouriteBoards
+        .map((b) => b.toJson())
+        .toList(),
+    'hupuFavouriteTopics': payload.hupuFavouriteTopics
+        .map((t) => t.toJson())
+        .toList(),
+    'hupuHistory': payload.hupuHistory.map((t) => t.toJson()).toList(),
   };
   return const JsonEncoder.withIndent('  ').convert(root);
 }
 
-/// 解析并校验备份 JSON；非法输入统一抛出 [FormatException]。
+/// 解析并校验备份 JSON（兼容 v1 与 v2）；非法输入统一抛出 [FormatException]。
 AppBackupPayload decodeBackup(String rawJson) {
   final trimmed = rawJson.trim();
   if (trimmed.isEmpty) {
@@ -87,10 +101,39 @@ AppBackupPayload decodeBackup(String rawJson) {
     }
   }
 
+  final hupuBoards = <HupuBoard>[];
+  final rawHupuBoards = decoded['hupuFavouriteBoards'];
+  if (rawHupuBoards is List) {
+    for (final item in rawHupuBoards) {
+      if (item is! Map) continue;
+      final board = HupuBoard.fromJson(Map<String, dynamic>.from(item));
+      if (board.slug.isNotEmpty) {
+        hupuBoards.add(board);
+      }
+    }
+  }
+
+  List<HupuSavedTopic> parseHupuTopics(dynamic raw) {
+    if (raw is! List) return const [];
+    final seenTids = <String>{};
+    final list = <HupuSavedTopic>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final topic = HupuSavedTopic.fromJson(Map<String, dynamic>.from(item));
+      if (topic.tid.isNotEmpty && seenTids.add(topic.tid)) {
+        list.add(topic);
+      }
+    }
+    return list;
+  }
+
   return AppBackupPayload(
     version: version,
     exportedAt: decoded['exportedAt']?.toString() ?? '',
     settings: settings,
     favouriteForums: forums,
+    hupuFavouriteBoards: dedupeHupuBoards(hupuBoards),
+    hupuFavouriteTopics: parseHupuTopics(decoded['hupuFavouriteTopics']),
+    hupuHistory: parseHupuTopics(decoded['hupuHistory']),
   );
 }
