@@ -25,9 +25,10 @@ import 'topic_route_helper.dart';
 /// - 带 [initialFid] 时保持 NGA 版内搜索（与原行为一致）。
 /// - 全站模式支持跨站并发搜索（NGA + 虎扑），单列表混排带来源标签，支持按来源筛选与排序。
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key, this.initialFid});
+  const SearchPage({super.key, this.initialFid, this.initialSource});
 
   final int? initialFid;
+  final ForumSource? initialSource;
 
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
@@ -82,6 +83,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
   @override
   void initState() {
     super.initState();
+    _sourceFilter = widget.initialSource;
     _scrollCtrl.addListener(_onScroll);
   }
 

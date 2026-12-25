@@ -27,6 +27,7 @@ class _FakeHupuRepository extends HupuRepository {
     String slug, {
     int page = 1,
     String? boardName,
+    bool sortByHot = false,
   }) async {
     return const HupuTopicListPage(
           topics: [

@@ -177,20 +177,34 @@ class HupuRepository {
     String slug, {
     int page = 1,
     String? boardName,
+    bool sortByHot = false,
   }) async {
     final resolvedSlug = normalizeHupuBoardSlug(slug);
     if (resolvedSlug.isEmpty) {
       throw ArgumentError('虎扑版块标识不能为空');
     }
 
+    final canHotSuffix =
+        !resolvedSlug.endsWith('-hot') && !resolvedSlug.startsWith('all-');
+    final primarySlug = (sortByHot && canHotSuffix)
+        ? '$resolvedSlug-hot'
+        : resolvedSlug;
+
     final attempts = <({String url, String userAgent})>[
       (
         url: page <= 1
-            ? 'https://bbs.hupu.com/$resolvedSlug'
-            : 'https://bbs.hupu.com/$resolvedSlug-$page',
+            ? 'https://bbs.hupu.com/$primarySlug'
+            : 'https://bbs.hupu.com/$primarySlug-$page',
         userAgent: desktopUserAgent,
       ),
-      if (page <= 1 && !resolvedSlug.endsWith('-hot') && !resolvedSlug.startsWith('all-'))
+      if (sortByHot && canHotSuffix)
+        (
+          url: page <= 1
+              ? 'https://bbs.hupu.com/$resolvedSlug'
+              : 'https://bbs.hupu.com/$resolvedSlug-$page',
+          userAgent: desktopUserAgent,
+        )
+      else if (page <= 1 && canHotSuffix)
         (
           url: 'https://bbs.hupu.com/$resolvedSlug-hot',
           userAgent: desktopUserAgent,
@@ -276,6 +290,12 @@ class HupuRepository {
     required int page,
   }) async {
     Object? lastError;
+    HupuTopicDetail? partialFallback;
+
+    bool isCompleteDetail(HupuTopicDetail d) {
+      if (d.replies.isNotEmpty || d.lights.isNotEmpty) return true;
+      return d.contentHtml.isNotEmpty && d.repliesCount <= 0;
+    }
 
     // 1. 优先尝试公开 v2 JSON API
     try {
@@ -287,7 +307,7 @@ class HupuRepository {
           receiveTimeout: const Duration(seconds: 7),
           headers: const {
             'Accept': 'application/json, text/plain, */*',
-            'Referer': 'https://m.hupu.com/',
+            'Referer': 'https://bbs.hupu.com/',
           },
         ),
       );
@@ -300,11 +320,9 @@ class HupuRepository {
             tid: cleanTid,
             page: page,
           );
-          if (parsed != null &&
-              (parsed.contentHtml.isNotEmpty ||
-                  parsed.replies.isNotEmpty ||
-                  parsed.lights.isNotEmpty)) {
-            return parsed;
+          if (parsed != null) {
+            if (isCompleteDetail(parsed)) return parsed;
+            partialFallback ??= parsed;
           }
         }
       }
@@ -317,31 +335,46 @@ class HupuRepository {
       );
     }
 
-    // 2. 降级 m.hupu.com / bbs.hupu.com SSR
+    // 2. 降级 bbs.hupu.com 桌面端 Next.js SSR（完整含 detail.replies.list / allLightCount / puname），
+    //    再兜底 m.hupu.com 移动端 SSR
     final suffix = page > 1 ? '-$page' : '';
-    final fallbackUrls = <String>[
-      'https://m.hupu.com/bbs/$cleanTid$suffix.html',
-      'https://bbs.hupu.com/$cleanTid$suffix.html',
+    final fallbackAttempts = <({String url, String userAgent})>[
+      (
+        url: 'https://bbs.hupu.com/$cleanTid$suffix.html',
+        userAgent: desktopUserAgent,
+      ),
+      (
+        url: 'https://m.hupu.com/bbs/$cleanTid$suffix.html',
+        userAgent: mobileUserAgent,
+      ),
     ];
-    for (final url in fallbackUrls) {
+    for (final attempt in fallbackAttempts) {
       try {
-        final html = await _getString(url);
+        final html = await _getString(
+          attempt.url,
+          userAgent: attempt.userAgent,
+        );
         final parsed = HupuParser.parseThreadHtml(
           html,
           tid: cleanTid,
           page: page,
         );
         if (parsed != null) {
-          return parsed;
+          if (isCompleteDetail(parsed)) return parsed;
+          partialFallback ??= parsed;
         }
       } catch (e, st) {
         lastError = e;
         AppLogger.instance.warn(
           'HupuRepository',
-          '虎扑 SSR 读取 $url 失败: $e',
+          '虎扑 SSR 读取 ${attempt.url} 失败: $e',
           detail: '$st',
         );
       }
+    }
+
+    if (partialFallback != null) {
+      return partialFallback;
     }
 
     throw Exception(

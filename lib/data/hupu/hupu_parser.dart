@@ -231,6 +231,7 @@ class HupuParser {
     final author = _readString(
       threadMap,
       const [
+        'puname',
         'username',
         'userName',
         'authorName',
@@ -243,7 +244,15 @@ class HupuParser {
     ).ifEmpty(
       () => _readString(
         authorObj,
-        const ['username', 'userName', 'nickname', 'nickName', 'name', 'uname'],
+        const [
+          'puname',
+          'username',
+          'userName',
+          'nickname',
+          'nickName',
+          'name',
+          'uname',
+        ],
       ),
     );
     final authorAvatar = _normalizeUrl(
@@ -251,18 +260,26 @@ class HupuParser {
         () => _readString(authorObj, const ['header', 'avatar', 'userImg']),
       ),
     );
-    final opUid = _readString(threadMap, const ['puid', 'uid', 'authorId']);
+    final opUid = _readString(
+      threadMap,
+      const ['puid', 'uid', 'authorId', 'euid'],
+    ).ifEmpty(
+      () => _readString(authorObj, const ['puid', 'uid', 'id', 'euid']),
+    );
 
+    final lightsObj = _asMap(data['lights']) ?? _asMap(data['lightReplies']);
+    final repliesObj = _asMap(data['replies']) ?? _asMap(data['reply']);
     final lightsRaw =
         _asList(data['lights']) ??
+        _asList(lightsObj?['list']) ??
         _asList(data['lightReplies']) ??
         _asList(threadMap['lights']) ??
         const [];
     final repliesRaw =
         _asList(data['replies']) ??
+        _asList(repliesObj?['list']) ??
         _asList(data['list']) ??
         _asList(data['posts']) ??
-        _asList(_asMap(data['reply'])?['list']) ??
         _asList(threadMap['replies']) ??
         const [];
 
@@ -277,8 +294,13 @@ class HupuParser {
       data,
       const ['totalPage', 'allPage', 'pageCount', 'maxPage'],
     );
-    final computedMaxPage = totalPage > 0
-        ? totalPage
+    final repliesTotalPage = _readInt(
+      repliesObj,
+      const ['total', 'totalPage', 'allPage', 'pageCount', 'maxPage'],
+    );
+    final resolvedTotalPage = totalPage > 0 ? totalPage : repliesTotalPage;
+    final computedMaxPage = resolvedTotalPage > 0
+        ? resolvedTotalPage
         : (repliesCount > 0 ? ((repliesCount + 19) ~/ 20).clamp(1, 9999) : 1);
 
     final topicInfo = _asMap(threadMap['topic']) ?? _asMap(data['topic']);
@@ -310,7 +332,7 @@ class HupuParser {
       repliesCount: repliesCount > 0 ? repliesCount : replies.length,
       lightsCount: _readInt(
         threadMap,
-        const ['lights', 'lightCount', 'recommendNum', 'recs'],
+        const ['allLightCount', 'all_light_count', 'lights', 'lightCount', 'recommendNum', 'recs'],
       ),
       page: page,
       maxPage: computedMaxPage,
@@ -476,11 +498,11 @@ class HupuParser {
       final authorObj = _asMap(map['author']) ?? _asMap(map['user']);
       final author = _readString(
         map,
-        const ['username', 'userName', 'authorName', 'author', 'nickname'],
+        const ['puname', 'username', 'userName', 'authorName', 'author', 'nickname'],
       ).ifEmpty(
         () => _readString(
           authorObj,
-          const ['username', 'userName', 'nickname', 'name'],
+          const ['puname', 'username', 'userName', 'nickname', 'name'],
         ),
       );
 
@@ -498,7 +520,7 @@ class HupuParser {
       );
       final lights = _readInt(
         map,
-        const ['lights', 'lightCount', 'recommendNum', 'recs'],
+        const ['allLightCount', 'all_light_count', 'lights', 'lightCount', 'recommendNum', 'recs'],
       );
       final ts = _readTimestampSeconds(
         map,
@@ -606,9 +628,10 @@ class HupuParser {
     for (var i = 0; i < rawList.length; i++) {
       final map = _asMap(rawList[i]);
       if (map == null) continue;
-      final pid = _readString(map, const ['pid', 'id', 'replyId']).ifEmpty(
-        () => 'r_$i',
-      );
+      final pid = _readString(
+        map,
+        const ['pid', 'id', 'replyId', 'reply_id', 'post_id'],
+      ).ifEmpty(() => 'r_$i');
       final authorObj =
           _asMap(map['author']) ??
           _asMap(map['user']) ??
@@ -617,6 +640,7 @@ class HupuParser {
       final author = _readString(
         map,
         const [
+          'puname',
           'username',
           'userName',
           'authorName',
@@ -629,10 +653,23 @@ class HupuParser {
       ).ifEmpty(
         () => _readString(
           authorObj,
-          const ['username', 'userName', 'nickname', 'nickName', 'name', 'uname'],
+          const [
+            'puname',
+            'username',
+            'userName',
+            'nickname',
+            'nickName',
+            'name',
+            'uname',
+          ],
         ),
       );
-      final uid = _readString(map, const ['puid', 'uid', 'authorId']);
+      final uid = _readString(
+        map,
+        const ['puid', 'uid', 'authorId', 'euid'],
+      ).ifEmpty(
+        () => _readString(authorObj, const ['puid', 'uid', 'id', 'euid']),
+      );
       final avatar = _normalizeUrl(
         _readString(map, const ['userImg', 'avatar', 'header']).ifEmpty(
           () => _readString(authorObj, const ['header', 'avatar', 'userImg']),
@@ -644,25 +681,66 @@ class HupuParser {
       );
       if (contentRaw.trim().isEmpty) continue;
 
-      final quoteList = _asList(map['quote']);
+      final quoteList = _asList(map['quote']) ?? _asList(map['quote_data']);
       final quoteMap =
           _asMap(map['quote']) ??
+          _asMap(map['quote_data']) ??
+          _asMap(map['quoteInfo']) ??
+          _asMap(map['quote_info']) ??
+          _asMap(map['quoteReply']) ??
+          _asMap(map['parentReply']) ??
           (quoteList != null && quoteList.isNotEmpty
               ? _asMap(quoteList.first)
               : null);
+      final quoteUserObj =
+          _asMap(quoteMap?['userInfo']) ??
+          _asMap(quoteMap?['user_info']) ??
+          _asMap(quoteMap?['author']) ??
+          _asMap(quoteMap?['user']);
       final quotePid = _readString(
         quoteMap,
-        const ['pid', 'id', 'replyId', 'quotePid'],
+        const ['pid', 'id', 'replyId', 'reply_id', 'quotePid', 'quote_pid'],
       ).ifEmpty(
-        () => _readString(map, const ['quotePid', 'quoteId', 'parentId', 'replyPid']),
+        () => _readString(
+          map,
+          const [
+            'quotePid',
+            'quote_pid',
+            'quoteId',
+            'quote_id',
+            'parentId',
+            'parent_id',
+            'parent_pid',
+            'replyPid',
+            'reply_pid',
+          ],
+        ),
       ).nullIfEmpty;
-      final quoteFloorVal = _readInt(quoteMap, const ['floor', 'lou']);
+      final quoteFloorVal = _readInt(
+        quoteMap,
+        const ['floor', 'lou', 'quoteFloor', 'quote_floor'],
+      );
       final quoteAuthor = _readString(
         quoteMap,
-        const ['username', 'userName', 'author', 'header'],
+        const [
+          'puname',
+          'username',
+          'userName',
+          'author',
+          'author_name',
+          'user_name',
+          'nickname',
+          'nickName',
+          'header',
+        ],
+      ).ifEmpty(
+        () => _readString(
+          quoteUserObj,
+          const ['puname', 'username', 'userName', 'nickname', 'nickName', 'name'],
+        ),
       ).nullIfEmpty;
       final quoteContent = normalizeHupuHtml(
-        _readString(quoteMap, const ['content', 'body', 'html']),
+        _readString(quoteMap, const ['content', 'body', 'html', 'text']),
       ).nullIfEmpty;
 
       final floorVal = _readInt(map, const ['floor', 'lou']);
@@ -691,7 +769,16 @@ class HupuParser {
           contentHtml: normalizeHupuHtml(contentRaw),
           lights: _readInt(
             map,
-            const ['lightCount', 'lights', 'light_count', 'praiseNum'],
+            const [
+              'allLightCount',
+              'all_light_count',
+              'lightCount',
+              'lights',
+              'light_count',
+              'praiseNum',
+              'recommendNum',
+              'recs',
+            ],
           ),
           isOp: isOp,
           quotePid: quotePid,

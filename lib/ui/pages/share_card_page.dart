@@ -24,6 +24,7 @@ class ShareCardEntry {
     this.quoteBodyByPid,
     this.likeCount = 0,
     this.isHot = false,
+    this.isRawHtml = false,
   });
 
   final String author;
@@ -37,6 +38,7 @@ class ShareCardEntry {
   final Map<int, String>? quoteBodyByPid;
   final int likeCount;
   final bool isHot;
+  final bool isRawHtml;
 }
 
 /// 楼层长图预览 / 导出页。
@@ -395,6 +397,17 @@ class _ShareCardPageState extends State<ShareCardPage> {
   }
 
   Widget _buildEntryContent(ShareCardEntry entry) {
+    if (entry.isRawHtml) {
+      return NgaHtml(
+        entry.content,
+        isShareCard: true,
+        textStyle: const TextStyle(
+          fontSize: 14.5,
+          height: 1.6,
+          color: _inkColor,
+        ),
+      );
+    }
     return NgaHtmlContentView(
       content: entry.content,
       authorId: entry.authorId,

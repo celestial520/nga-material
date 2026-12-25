@@ -1,17 +1,23 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/layout.dart';
 import '../../../core/page_transitions.dart';
+import '../../../core/scroll_behavior.dart';
 import '../../../core/ui_motion.dart';
 import '../../../data/hupu/hupu_models.dart';
+import '../../../data/sources/forum_source.dart';
 import '../../../providers/app_providers.dart';
 import '../../widgets/error_retry_view.dart';
+import '../search_page.dart';
 import 'hupu_topic_detail_page.dart';
 
-/// 虎扑版块帖子列表页（支持收藏切换、点击预取、已读置灰、触底加载更多与平板双栏）。
+/// 虎扑版块帖子列表页（对标 NGA ForumDetailPage：
+/// 收藏切换、最新/热门切换、版内搜索、点击标题回顶、屏蔽过滤、长按快捷菜单、点击预取、已读置灰与平板双栏）。
 class HupuBoardPage extends ConsumerStatefulWidget {
   const HupuBoardPage({
     super.key,
@@ -33,10 +39,16 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
+  bool _sortByHot = false;
   int _page = 1;
   Object? _error;
   Object? _loadMoreError;
   HupuTopic? _selectedTopic;
+
+  bool get _canToggleSort {
+    final normalized = normalizeHupuBoardSlug(widget.slug);
+    return !normalized.endsWith('-hot') && !normalized.startsWith('all-');
+  }
 
   @override
   void initState() {
@@ -80,6 +92,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
             widget.slug,
             page: page,
             boardName: widget.title,
+            sortByHot: _sortByHot,
           );
       if (!mounted) return;
       setState(() {
@@ -112,6 +125,11 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
     }
   }
 
+  void _toggleSortMode() {
+    setState(() => _sortByHot = !_sortByHot);
+    _load(page: 1, reset: true);
+  }
+
   Future<void> _toggleBoardFavourite() async {
     final preset = kHupuDefaultBoards.where((b) => b.slug == widget.slug);
     final board = preset.isNotEmpty
@@ -131,6 +149,116 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
         duration: const Duration(seconds: 1),
         content: Text(
           added ? '已收藏「${board.name}」到我的版块' : '已取消收藏「${board.name}」',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showTopicActionSheet(HupuTopic topic) async {
+    final isFavourited = ref
+        .read(hupuFavouriteTopicsProvider)
+        .any((t) => t.tid == topic.tid);
+    final canBlockAuthor =
+        topic.author.trim().isNotEmpty && topic.author.trim() != '虎扑JRs';
+    final url = topic.webUrl;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                topic.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: Icon(
+                isFavourited ? Icons.bookmark : Icons.bookmark_border,
+              ),
+              title: Text(isFavourited ? '取消收藏帖子' : '收藏帖子'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final added = await ref
+                    .read(hupuFavouriteTopicsProvider.notifier)
+                    .toggle(
+                      HupuSavedTopic(
+                        tid: topic.tid,
+                        title: topic.title,
+                        author: topic.author,
+                        boardName: topic.boardName ?? widget.title,
+                        boardSlug: widget.slug,
+                        savedAtMs: DateTime.now().millisecondsSinceEpoch,
+                      ),
+                    );
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    duration: const Duration(seconds: 1),
+                    content: Text(added ? '已收藏到虎扑本地收藏' : '已取消收藏'),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('复制帖子链接'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await Clipboard.setData(ClipboardData(text: url));
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    duration: Duration(seconds: 1),
+                    content: Text('已复制帖子链接'),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.open_in_browser),
+              title: const Text('在浏览器打开'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final uri = Uri.tryParse(url);
+                if (uri != null) {
+                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+              },
+            ),
+            if (canBlockAuthor)
+              ListTile(
+                leading: Icon(
+                  Icons.block,
+                  color: Theme.of(ctx).colorScheme.error,
+                ),
+                title: Text(
+                  '屏蔽作者「${topic.author}」',
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await ref
+                      .read(settingsProvider.notifier)
+                      .addBlockUser(topic.author.trim());
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('已屏蔽「${topic.author}」')),
+                  );
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
         ),
       ),
     );
@@ -170,12 +298,62 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
     final favBoards = ref.watch(hupuFavouriteBoardsProvider);
     final isFav = favBoards.any((b) => b.slug == widget.slug);
     final visitedIds = ref.watch(hupuVisitedTopicIdsProvider);
+    final blockMatcher = ref.watch(blockMatcherProvider);
+
+    final visibleTopics = blockMatcher.isEmpty
+        ? _topics
+        : _topics
+            .where(
+              (t) =>
+                  !blockMatcher.matchesUser(username: t.author) &&
+                  !blockMatcher.matchesText(t.title),
+            )
+            .toList(growable: false);
 
     return MasterDetailLayout(
       masterBuilder: (_, isTwoPane) => Scaffold(
         appBar: AppBar(
-          title: Text('虎扑 · ${widget.title}'),
+          title: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (_scrollCtrl.hasClients) {
+                _scrollCtrl.animateTo(
+                  0,
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                );
+              }
+            },
+            child: Text(
+              _sortByHot
+                  ? '虎扑 · ${widget.title}（热门）'
+                  : '虎扑 · ${widget.title}',
+            ),
+          ),
           actions: [
+            if (_canToggleSort)
+              IconButton(
+                tooltip: _sortByHot ? '切换为最新回复' : '切换为热门帖子',
+                onPressed: _toggleSortMode,
+                icon: Icon(
+                  _sortByHot
+                      ? Icons.local_fire_department_rounded
+                      : Icons.local_fire_department_outlined,
+                  color: _sortByHot ? scheme.primary : null,
+                ),
+              ),
+            IconButton(
+              tooltip: '搜索虎扑',
+              onPressed: () {
+                Navigator.of(context).push(
+                  SpringOptionPageRoute<void>(
+                    builder: (_) =>
+                        const SearchPage(initialSource: ForumSource.hupu),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.search),
+            ),
             IconButton(
               tooltip: isFav ? '取消收藏版块' : '收藏到我的版块',
               onPressed: _toggleBoardFavourite,
@@ -193,14 +371,14 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
         ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _error != null && _topics.isEmpty
+            : _error != null && visibleTopics.isEmpty
             ? ErrorRetryView(
                 error: _error!,
                 onRetry: () => _load(page: 1, reset: true),
               )
             : RefreshIndicator(
                 onRefresh: () => _load(page: 1, reset: true),
-                child: _topics.isEmpty
+                child: visibleTopics.isEmpty
                     ? ListView(
                         physics: const AlwaysScrollableScrollPhysics(),
                         children: const [
@@ -210,16 +388,15 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                       )
                     : ListView.builder(
                         controller: _scrollCtrl,
-                        physics: const BouncingScrollPhysics(
-                          parent: AlwaysScrollableScrollPhysics(),
-                        ),
+                        physics: kAppBouncingScrollPhysics,
+                        scrollCacheExtent: ScrollCacheExtent.pixels(800),
                         padding: const EdgeInsets.only(top: 6, bottom: 24),
-                        itemCount: _topics.length + 1,
+                        itemCount: visibleTopics.length + 1,
                         itemBuilder: (context, index) {
-                          if (index >= _topics.length) {
+                          if (index >= visibleTopics.length) {
                             return _buildFooter(scheme);
                           }
-                          final topic = _topics[index];
+                          final topic = visibleTopics[index];
                           return HupuTopicCard(
                             topic: topic,
                             isSelected:
@@ -236,6 +413,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                               isTwoPane: isTwoPane,
                               sourceRect: rect,
                             ),
+                            onLongPress: () => _showTopicActionSheet(topic),
                           );
                         },
                       ),
@@ -299,13 +477,14 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   }
 }
 
-/// 虎扑帖子列表卡片，风格与 NGA 的 [TopicListTile] 保持一致（含已读置灰）。
+/// 虎扑帖子列表卡片，风格与 NGA 的 [TopicListTile] 保持一致（含已读置灰与长按快捷操作）。
 class HupuTopicCard extends ConsumerWidget {
   const HupuTopicCard({
     super.key,
     required this.topic,
     required this.onTap,
     this.onTapWithRect,
+    this.onLongPress,
     this.isSelected = false,
     this.isVisited = false,
   });
@@ -313,6 +492,7 @@ class HupuTopicCard extends ConsumerWidget {
   final HupuTopic topic;
   final VoidCallback onTap;
   final ValueChanged<Rect?>? onTapWithRect;
+  final VoidCallback? onLongPress;
   final bool isSelected;
   final bool isVisited;
 
@@ -336,6 +516,7 @@ class HupuTopicCard extends ConsumerWidget {
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
+            onLongPress: onLongPress,
             onTap: () {
               if (onTapWithRect != null) {
                 onTapWithRect!(captureWidgetRect(context));

@@ -23,13 +23,33 @@ class HupuThreadedNode {
   final HupuReply? parentReply;
 }
 
+const Set<String> _kGenericHupuAuthors = {
+  '虎扑jrs',
+  '匿名用户',
+  '虎扑用户',
+};
+
+String _normalizeTreeMatchText(String html) {
+  final plain = HupuParser.extractPlainText(html);
+  if (plain.isEmpty) return '';
+  return plain
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\s\u200B-\u200D\uFEFF]+'), '')
+      .trim();
+}
+
+bool _isGenericAuthor(String author) =>
+    author.isEmpty || _kGenericHupuAuthors.contains(author.toLowerCase());
+
 /// 将虎扑楼层列表组织为多级递进对话树（DFS 展平，保持 NGA 脉络视图体验）。
 ///
 /// 关联优先级：
-/// 1. 优先通过 `quotePid` 精确匹配前序回复；
-/// 2. 无 `quotePid` 但有 `quoteAuthor` 时，向前回溯匹配同作者且引用文本吻合（或最近）的前序回复；
-/// 3. 自动防自环/循环引用；
-/// 4. [onlyOp] 为 true 时仅保留楼主回复，并将其下级子回复提升到最近的合法父节点。
+/// 1. 优先通过 `quotePid` 精确匹配父楼层；
+/// 2. 其次通过 `quoteFloor` 精确匹配楼层号；
+/// 3. 无 `quotePid` / 无 `quoteAuthor`（或作者为通用占位「虎扑JRs」）时，通过引用正文文本
+///    规范化匹配父回复（先向前回溯，再支持亮评等非时间序场景向后检索）；
+/// 4. 仅在 `quoteAuthor` 为具体非匿名昵称时回退同作者最近前序回复；
+/// 5. 自动防自环/循环引用；[onlyOp] 为 true 时仅保留楼主回复。
 List<HupuThreadedNode> buildHupuThreadedTree(
   List<HupuReply> replies, {
   bool onlyOp = false,
@@ -42,14 +62,16 @@ List<HupuThreadedNode> buildHupuThreadedTree(
   if (filtered.isEmpty) return const [];
 
   final byPid = <String, HupuReply>{};
-  final plainByPid = <String, String>{};
-  final orderIndex = <String, int>{};
+  final byFloor = <int, HupuReply>{};
+  final normTextByPid = <String, String>{};
 
   for (var i = 0; i < filtered.length; i++) {
     final r = filtered[i];
     byPid[r.pid] = r;
-    orderIndex[r.pid] = i;
-    plainByPid[r.pid] = HupuParser.extractPlainText(r.contentHtml);
+    if (r.floor != null && r.floor! > 0) {
+      byFloor.putIfAbsent(r.floor!, () => r);
+    }
+    normTextByPid[r.pid] = _normalizeTreeMatchText(r.contentHtml);
   }
 
   final parentPidOf = <String, String>{};
@@ -67,7 +89,26 @@ List<HupuThreadedNode> buildHupuThreadedTree(
     }
   }
 
+  bool isTextMatch(String candidateNorm, String quoteNorm) {
+    if (candidateNorm.isEmpty || quoteNorm.isEmpty) return false;
+    if (candidateNorm == quoteNorm) return true;
+    final minLen = candidateNorm.length < quoteNorm.length
+        ? candidateNorm.length
+        : quoteNorm.length;
+    if (minLen >= 6 &&
+        (candidateNorm.contains(quoteNorm) ||
+            quoteNorm.contains(candidateNorm))) {
+      return true;
+    }
+    if (quoteNorm.length >= 16 && candidateNorm.length >= 16) {
+      final prefix = quoteNorm.substring(0, 16);
+      if (candidateNorm.contains(prefix)) return true;
+    }
+    return false;
+  }
+
   String? resolveParentPid(HupuReply reply, int currentIndex) {
+    // 1. 精确 quotePid 匹配
     final qPid = reply.quotePid?.trim();
     if (qPid != null &&
         qPid.isNotEmpty &&
@@ -77,31 +118,55 @@ List<HupuThreadedNode> buildHupuThreadedTree(
       return qPid;
     }
 
+    // 2. 精确 quoteFloor 匹配
+    final qFloor = reply.quoteFloor;
+    if (qFloor != null && qFloor > 0) {
+      final floorTarget = byFloor[qFloor];
+      if (floorTarget != null &&
+          floorTarget.pid != reply.pid &&
+          !createsCycle(reply.pid, floorTarget.pid)) {
+        return floorTarget.pid;
+      }
+    }
+
     final qAuthor = reply.quoteAuthor?.trim() ?? '';
-    if (qAuthor.isEmpty) return null;
-
-    final qSnippet = reply.quoteContentHtml != null
-        ? HupuParser.extractPlainText(reply.quoteContentHtml!)
+    final hasConcreteAuthor = !_isGenericAuthor(qAuthor);
+    final quoteNorm = reply.quoteContentHtml != null
+        ? _normalizeTreeMatchText(reply.quoteContentHtml!)
         : '';
-    final normalizedSnippet = qSnippet.length > 24
-        ? qSnippet.substring(0, 24)
-        : qSnippet;
 
-    String? authorFallback;
+    // 3. 引用正文内容匹配（无需 quoteAuthor，也能在亮评非时间序场景下精准挂靠）
+    if (quoteNorm.length >= 4) {
+      String? bestNonAuthorMatch;
+      // 先向前回溯，再向后查找（兼容亮评按亮数排序导致父回复在后的情况）
+      final indices = <int>[
+        for (var i = currentIndex - 1; i >= 0; i--) i,
+        for (var i = currentIndex + 1; i < filtered.length; i++) i,
+      ];
+      for (final i in indices) {
+        final candidate = filtered[i];
+        if (candidate.pid == reply.pid) continue;
+        if (createsCycle(reply.pid, candidate.pid)) continue;
+        final candidateNorm = normTextByPid[candidate.pid] ?? '';
+        if (!isTextMatch(candidateNorm, quoteNorm)) continue;
+        if (hasConcreteAuthor && candidate.author.trim() == qAuthor) {
+          return candidate.pid;
+        }
+        bestNonAuthorMatch ??= candidate.pid;
+      }
+      if (bestNonAuthorMatch != null) return bestNonAuthorMatch;
+    }
+
+    // 4. 同作者前序回退（仅限具体昵称，避免通用「虎扑JRs」误挂载）
+    if (!hasConcreteAuthor) return null;
     for (var i = currentIndex - 1; i >= 0; i--) {
       final candidate = filtered[i];
       if (candidate.pid == reply.pid) continue;
       if (candidate.author.trim() != qAuthor) continue;
       if (createsCycle(reply.pid, candidate.pid)) continue;
-      if (normalizedSnippet.isNotEmpty) {
-        final candidateText = plainByPid[candidate.pid] ?? '';
-        if (candidateText.contains(normalizedSnippet)) {
-          return candidate.pid;
-        }
-      }
-      authorFallback ??= candidate.pid;
+      return candidate.pid;
     }
-    return authorFallback;
+    return null;
   }
 
   for (var i = 0; i < filtered.length; i++) {

@@ -1137,6 +1137,28 @@ class HupuVisitedTopicIdsNotifier extends Notifier<Set<String>> {
   }
 }
 
+/// 虎扑独立递进树阅读开关（与 NGA `settingsProvider.threadReadMode` 完全隔离，互不覆盖）。
+class HupuTreeModeNotifier extends Notifier<bool> {
+  static const String _kPrefKey = 'hupu_tree_mode_v1';
+
+  @override
+  bool build() {
+    final prefs = ref.read(appStorageProvider).prefs;
+    final stored = prefs.getBool(_kPrefKey);
+    if (stored != null) return stored;
+    return ref.read(settingsProvider).threadReadMode == ThreadReadMode.tree;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await ref.read(appStorageProvider).prefs.setBool(_kPrefKey, enabled);
+  }
+}
+
+final hupuTreeModeProvider = NotifierProvider<HupuTreeModeNotifier, bool>(
+  HupuTreeModeNotifier.new,
+);
+
 final hupuVisitedTopicIdsProvider =
     NotifierProvider<HupuVisitedTopicIdsNotifier, Set<String>>(
       HupuVisitedTopicIdsNotifier.new,

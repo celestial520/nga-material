@@ -259,7 +259,7 @@ void main() {
         // 3. 切换脉络视图（递进树，对齐 NGA 顶栏按钮）
         await tester.tap(find.byTooltip('切换为递进树阅读'));
         await tester.pumpAndSettle();
-        expect(find.byType(ThreadedTreeBanner), findsOneWidget);
+        expect(find.byType(ThreadedTreeBanner), findsNothing);
         expect(find.byType(HupuThreadedTreeTile), findsNWidgets(2));
         expect(find.text('脉络回复 (2)'), findsOneWidget);
 
@@ -272,10 +272,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('脉络回复 (1)'), findsOneWidget);
 
-        // 5. 确认阅读模式已同步写入设置
+        // 5. 确认虎扑独立递进树模式已持久化，且不会覆盖 NGA 阅读设置
         final element = tester.element(find.byType(HupuTopicDetailPage));
         final container = ProviderScope.containerOf(element);
-        expect(container.read(settingsProvider).threadReadMode, ThreadReadMode.tree);
+        expect(container.read(hupuTreeModeProvider), isTrue);
+        expect(container.read(settingsProvider).threadReadMode, ThreadReadMode.list);
       },
     );
 

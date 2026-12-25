@@ -6,20 +6,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/page_transitions.dart';
+import '../../../core/scroll_behavior.dart';
+import '../../../core/scroll_visibility_controller.dart';
+import '../../../core/ui_motion.dart';
 import '../../../data/hupu/hupu_models.dart';
 import '../../../data/hupu/hupu_parser.dart';
 import '../../../data/hupu/hupu_tree_builder.dart';
-import '../../../core/thread_read_mode.dart';
-import '../../widgets/spring_popup_menu.dart';
 import '../../../providers/app_providers.dart';
 import '../../widgets/error_retry_view.dart';
 import '../../widgets/nga_html_view.dart';
-import '../../widgets/threaded_tree_tile.dart';
+import '../../widgets/spring_popup_menu.dart';
+import '../share_card_page.dart';
 import 'hupu_login_page.dart';
 import 'hupu_tree_tile.dart';
 
-/// 虎扑帖子详情页（对标 NGA 阅读体验：
-/// 0ms 缓存秒开 + 标题骨架 + 递进脉络树 + 只看楼主 + 页码滑块 + 引用跳楼与跳回 FAB + 全贴图集 + 长按选字与复制）。
+/// 虎扑帖子详情页（全面对标 NGA TopicDetailPage 体验：
+/// 0ms 缓存秒开 + 标题骨架 + 沉浸式滚动隐藏顶/底栏 + 悬浮翻页胶囊 + 递进脉络树 +
+/// 只看楼主/只看任意作者 + 屏蔽过滤 + 主楼/单楼分享卡片 + 全贴图集含定位与批量保存 +
+/// 引用跳楼与跳回 FAB + 长按选字与复制）。
 class HupuTopicDetailPage extends ConsumerStatefulWidget {
   const HupuTopicDetailPage({
     super.key,
@@ -45,6 +50,7 @@ class HupuTopicDetailPage extends ConsumerStatefulWidget {
 
 class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   final ScrollController _scrollCtrl = ScrollController();
+  final ScrollVisibilityController _scrollVis = ScrollVisibilityController();
   final Map<String, GlobalKey> _replyKeys = {};
 
   HupuTopicDetail? _detail;
@@ -58,6 +64,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
 
   bool _treeMode = false;
   bool _onlyOp = false;
+  String? _onlyAuthorName;
   String? _highlightedPid;
   Timer? _highlightTimer;
   double? _jumpBackOffset;
@@ -65,12 +72,13 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   final Set<String> _lightingPids = <String>{};
   bool _historyRecorded = false;
 
+  bool get _hasAuthorFilter =>
+      _onlyOp || (_onlyAuthorName != null && _onlyAuthorName!.isNotEmpty);
+
   @override
   void initState() {
     super.initState();
-    _treeMode =
-        widget.initialTreeMode ??
-        ref.read(settingsProvider).threadReadMode == ThreadReadMode.tree;
+    _treeMode = widget.initialTreeMode ?? ref.read(hupuTreeModeProvider);
     _scrollCtrl.addListener(_onScroll);
 
     // 延迟到首帧构建后记录已读，避免 initState 中同步修改 Riverpod Provider
@@ -100,6 +108,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   @override
   void dispose() {
     _highlightTimer?.cancel();
+    _scrollVis.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -179,16 +188,52 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       _treeMode = next;
       _jumpBackOffset = null;
     });
-    await ref
-        .read(settingsProvider.notifier)
-        .setThreadReadMode(next ? ThreadReadMode.tree : ThreadReadMode.list);
+    await ref.read(hupuTreeModeProvider.notifier).setEnabled(next);
   }
 
   void _toggleOnlyOp() {
     setState(() {
+      _onlyAuthorName = null;
       _onlyOp = !_onlyOp;
       _jumpBackOffset = null;
     });
+  }
+
+  void _toggleOnlyAuthor(String author) {
+    final trimmed = author.trim();
+    if (trimmed.isEmpty) return;
+    if (_detail != null && trimmed == _detail!.author.trim()) {
+      _toggleOnlyOp();
+      return;
+    }
+    setState(() {
+      _onlyOp = false;
+      _onlyAuthorName = _onlyAuthorName == trimmed ? null : trimmed;
+      _jumpBackOffset = null;
+    });
+  }
+
+  void _clearAuthorFilter() {
+    setState(() {
+      _onlyOp = false;
+      _onlyAuthorName = null;
+      _jumpBackOffset = null;
+    });
+  }
+
+  Future<void> _blockAuthor(String author) async {
+    final trimmed = author.trim();
+    if (trimmed.isEmpty || trimmed == '虎扑JRs') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('匿名或默认昵称不支持按用户名屏蔽')),
+      );
+      return;
+    }
+    await ref.read(settingsProvider.notifier).addBlockUser(trimmed);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已屏蔽「$trimmed」')),
+    );
   }
 
   GlobalKey _keyForReply(String pid) =>
@@ -241,6 +286,20 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     );
   }
 
+  void _jumpToTop() {
+    if (_page != 1) {
+      _load(page: 1, reset: true);
+      return;
+    }
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   List<HupuImageItem> _collectAllImages() {
     final detail = _detail;
     if (detail == null) return const [];
@@ -282,13 +341,98 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     return items;
   }
 
-  void _openGallery() {
+  Future<void> _openGallery() async {
     final images = _collectAllImages();
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final jumpPid = await Navigator.of(context).push<String>(
+      SpringOptionPageRoute<String>(
         builder: (_) => HupuImageGalleryPage(
           title: _detail?.title ?? widget.initialTitle ?? '虎扑帖子',
           images: images,
+          tid: widget.tid,
+          opAuthor: _detail?.author,
+          loadedPage: _page,
+          maxPage: _maxPage,
+        ),
+      ),
+    );
+    if (jumpPid != null && jumpPid.isNotEmpty && mounted) {
+      await _jumpToReplyPid(jumpPid);
+    }
+  }
+
+  void _openMainShareCard() {
+    final detail = _detail;
+    if (detail == null) return;
+    final entries = <ShareCardEntry>[
+      ShareCardEntry(
+        author: detail.author,
+        lou: 0,
+        timeText: detail.timeText ?? '主贴',
+        content: detail.contentHtml.isNotEmpty
+            ? detail.contentHtml
+            : '<p>${detail.title}</p>',
+        likeCount: detail.lightsCount,
+        isRawHtml: true,
+      ),
+    ];
+
+    // 优先带入官方亮评，最多 5 条；无亮评时回退为高点亮回复
+    final hotList = detail.lights.isNotEmpty
+        ? detail.lights.take(5).toList()
+        : (_replies.where((r) => r.lights > 0).toList()
+            ..sort((a, b) => b.lights.compareTo(a.lights)))
+            .take(5)
+            .toList();
+
+    for (final r in hotList) {
+      entries.add(
+        ShareCardEntry(
+          author: r.author,
+          lou: r.floor ?? 0,
+          timeText: r.timeText ?? '',
+          content: r.contentHtml,
+          likeCount: r.lights + (_lightedPids.contains(r.pid) ? 1 : 0),
+          isHot: detail.lights.isNotEmpty,
+          isRawHtml: true,
+        ),
+      );
+    }
+
+    Navigator.of(context).push(
+      SpringOptionPageRoute<void>(
+        builder: (_) => ShareCardPage(
+          subject: detail.title,
+          entries: entries,
+        ),
+      ),
+    );
+  }
+
+  void _openReplyShareCard(HupuReply reply, {bool isHot = false}) {
+    final title = _detail?.title ?? widget.initialTitle ?? '虎扑帖子';
+    final quoteBlock =
+        (reply.quoteContentHtml != null && reply.quoteContentHtml!.isNotEmpty)
+        ? '<blockquote>'
+              '${reply.quoteAuthor != null && reply.quoteAuthor!.isNotEmpty ? '<strong>引用 @${reply.quoteAuthor}</strong><br/>' : ''}'
+              '${reply.quoteContentHtml!}'
+              '</blockquote>'
+        : '';
+    Navigator.of(context).push(
+      SpringOptionPageRoute<void>(
+        builder: (_) => ShareCardPage(
+          subject: title,
+          entries: [
+            ShareCardEntry(
+              author: reply.author,
+              lou: reply.floor ?? 0,
+              timeText: reply.timeText ?? '',
+              content: '$quoteBlock${reply.contentHtml}',
+              likeCount:
+                  reply.lights + (_lightedPids.contains(reply.pid) ? 1 : 0),
+              isHot: isHot,
+              isRawHtml: true,
+            ),
+          ],
         ),
       ),
     );
@@ -349,13 +493,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     OutlinedButton.icon(
                       onPressed: () {
                         Navigator.of(ctx).pop();
-                        if (_scrollCtrl.hasClients) {
-                          _scrollCtrl.animateTo(
-                            0,
-                            duration: const Duration(milliseconds: 260),
-                            curve: Curves.easeOutCubic,
-                          );
-                        }
+                        _jumpToTop();
                       },
                       icon: const Icon(Icons.vertical_align_top, size: 18),
                       label: const Text('回顶'),
@@ -420,9 +558,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     unawaited(
       ref
           .read(hupuHistoryProvider.notifier)
-          .record(
-            HupuSavedTopic.fromDetail(detail),
-          ),
+          .record(HupuSavedTopic.fromDetail(detail)),
     );
   }
 
@@ -648,6 +784,74 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     }
   }
 
+  Future<void> _showAuthorMenu(BuildContext anchorContext, String author) async {
+    final trimmed = author.trim();
+    if (trimmed.isEmpty) return;
+    final isFilteringThis =
+        (_onlyOp && _detail?.author.trim() == trimmed) ||
+        _onlyAuthorName == trimmed;
+    final canBlock = trimmed != '虎扑JRs';
+
+    final action = await showSpringMenu<String>(
+      context: anchorContext,
+      anchorRect: captureWidgetRect(anchorContext),
+      items: [
+        SpringPopupMenuItem(
+          value: 'only_author',
+          label: isFilteringThis ? '查看全部楼层' : '只看此人',
+          icon: isFilteringThis
+              ? Icons.filter_alt_off
+              : Icons.manage_search,
+        ),
+        if (canBlock)
+          const SpringPopupMenuItem(
+            value: 'block',
+            label: '屏蔽此人',
+            icon: Icons.block,
+            destructive: true,
+          ),
+      ],
+    );
+
+    if (!mounted) return;
+    if (action == 'only_author') {
+      _toggleOnlyAuthor(trimmed);
+    } else if (action == 'block') {
+      await _blockAuthor(trimmed);
+    }
+  }
+
+  void _handleMenuAction(String value) {
+    switch (value) {
+      case 'only_op':
+        _toggleOnlyOp();
+      case 'all_images':
+        _openGallery();
+      case 'fav':
+        _toggleFavourite();
+      case 'card':
+        _openMainShareCard();
+      case 'copy_op':
+        if (_detail != null) {
+          final plain = HupuParser.extractPlainText(_detail!.contentHtml);
+          final full = plain.isEmpty
+              ? _detail!.title
+              : '${_detail!.title}\n\n$plain';
+          _copyText(full, label: '已复制主贴正文');
+        }
+      case 'top':
+        _jumpToTop();
+      case 'jump_page':
+        _showPageJumpSheet();
+      case 'refresh':
+        _load(page: 1, reset: true, forceRefresh: true);
+      case 'browser':
+        _openExternalUrl(
+          _detail?.resolvedWebUrl ?? 'https://bbs.hupu.com/${widget.tid}.html',
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -660,15 +864,45 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final fontScale = readPrefs.$1;
     final lineHeight = readPrefs.$2;
     final showIp = readPrefs.$3;
+    final blockMatcher = ref.watch(blockMatcherProvider);
 
     final title = _detail?.title ?? widget.initialTitle ?? '虎扑帖子';
     final boardName = _detail?.boardName ?? widget.boardName;
 
-    final visibleReplies = _onlyOp
-        ? _replies.where((r) => r.isOp).toList(growable: false)
-        : _replies;
+    bool isReplyAllowed(HupuReply r) {
+      if (!blockMatcher.isEmpty) {
+        if (blockMatcher.matchesUser(username: r.author)) {
+          return false;
+        }
+        if (blockMatcher.matchesText(
+          HupuParser.extractPlainText(r.contentHtml),
+        )) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    final unblockedLights = _detail == null
+        ? const <HupuReply>[]
+        : _detail!.lights.where(isReplyAllowed).toList(growable: false);
+    final unblockedReplies = _replies
+        .where(isReplyAllowed)
+        .toList(growable: false);
+
+    final filteredReplies = _onlyOp
+        ? unblockedReplies.where((r) => r.isOp).toList(growable: false)
+        : (_onlyAuthorName != null && _onlyAuthorName!.isNotEmpty)
+        ? unblockedReplies
+              .where((r) => r.author.trim() == _onlyAuthorName)
+              .toList(growable: false)
+        : unblockedReplies;
+
+    final lightTreeNodes = _treeMode && !_hasAuthorFilter
+        ? buildHupuThreadedTree(unblockedLights)
+        : const <HupuThreadedNode>[];
     final treeNodes = _treeMode
-        ? buildHupuThreadedTree(_replies, onlyOp: _onlyOp)
+        ? buildHupuThreadedTree(filteredReplies)
         : const <HupuThreadedNode>[];
     final imagesCount = _detail == null ? 0 : _collectAllImages().length;
     final isFavourited = ref.watch(
@@ -677,288 +911,318 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       ),
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        scrolledUnderElevation: 0,
-        leading: widget.embedded && widget.onClose != null
-            ? IconButton(
-                tooltip: '关闭详情',
-                onPressed: widget.onClose,
-                icon: const Icon(Icons.close),
-              )
-            : null,
-        titleSpacing: 0,
-        title: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_scrollCtrl.hasClients) {
-              _scrollCtrl.animateTo(
-                0,
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-              );
-            }
-          },
-          child: const SizedBox(
-            width: double.infinity,
-            height: kToolbarHeight,
+    final statusBarHeight = MediaQuery.paddingOf(context).top;
+    final topBarHeight = statusBarHeight + kToolbarHeight;
+
+    final appBarWidget = AppBar(
+      scrolledUnderElevation: 0,
+      leading: widget.embedded && widget.onClose != null
+          ? IconButton(
+              tooltip: '关闭详情',
+              onPressed: widget.onClose,
+              icon: const Icon(Icons.close),
+            )
+          : null,
+      titleSpacing: 0,
+      title: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _jumpToTop,
+        child: const SizedBox(
+          width: double.infinity,
+          height: kToolbarHeight,
+        ),
+      ),
+      actions: [
+        IconButton(
+          tooltip: _treeMode ? '切换为常规列表阅读' : '切换为递进树阅读',
+          onPressed: _toggleTreeMode,
+          icon: Icon(
+            _treeMode
+                ? Icons.list_alt_outlined
+                : Icons.account_tree_outlined,
           ),
         ),
-        actions: [
-          IconButton(
-            tooltip: _treeMode ? '切换为常规列表阅读' : '切换为递进树阅读',
-            onPressed: _toggleTreeMode,
-            icon: Icon(
-              _treeMode
-                  ? Icons.list_alt_outlined
-                  : Icons.account_tree_outlined,
+        SpringPopupMenuButton<String>(
+          tooltip: '帖子选项',
+          onSelected: _handleMenuAction,
+          itemBuilder: (_) => [
+            SpringPopupMenuItem(
+              value: 'only_op',
+              icon: Icons.person_outline,
+              label: _onlyOp ? '查看全部楼层' : '只看楼主',
             ),
-          ),
-          SpringPopupMenuButton<String>(
-            tooltip: '帖子选项',
-            onSelected: (value) {
-              switch (value) {
-                case 'only_op':
-                  _toggleOnlyOp();
-                case 'all_images':
-                  _openGallery();
-                case 'fav':
-                  _toggleFavourite();
-                case 'copy_op':
-                  if (_detail != null) {
-                    final plain = HupuParser.extractPlainText(
-                      _detail!.contentHtml,
-                    );
-                    final full = plain.isEmpty
-                        ? _detail!.title
-                        : '${_detail!.title}\n\n$plain';
-                    _copyText(full, label: '已复制主贴正文');
-                  }
-                case 'top':
-                  if (_page != 1) {
-                    _load(page: 1, reset: true);
-                  } else if (_scrollCtrl.hasClients) {
-                    _scrollCtrl.animateTo(
-                      0,
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                    );
-                  }
-                case 'jump_page':
-                  _showPageJumpSheet();
-                case 'refresh':
-                  _load(page: 1, reset: true, forceRefresh: true);
-                case 'browser':
-                  _openExternalUrl(
-                    _detail?.resolvedWebUrl ??
-                        'https://bbs.hupu.com/${widget.tid}.html',
-                  );
-              }
-            },
-            itemBuilder: (_) => [
-              SpringPopupMenuItem(
-                value: 'only_op',
-                icon: Icons.person_outline,
-                label: _onlyOp ? '查看全部楼层' : '只看楼主',
-              ),
-              SpringPopupMenuItem(
-                value: 'all_images',
-                icon: Icons.photo_library_outlined,
-                label: '查看全部图片',
-                trailingText: imagesCount > 0 ? '$imagesCount' : null,
-              ),
-              SpringPopupMenuItem(
-                value: 'fav',
-                icon: isFavourited ? Icons.bookmark : Icons.bookmark_border,
-                label: isFavourited ? '取消收藏' : '收藏帖子',
-              ),
-              if (_detail != null)
-                const SpringPopupMenuItem(
-                  value: 'copy_op',
-                  icon: Icons.copy_outlined,
-                  label: '复制主贴正文',
-                ),
+            SpringPopupMenuItem(
+              value: 'all_images',
+              icon: Icons.photo_library_outlined,
+              label: '查看全部图片',
+              trailingText: imagesCount > 0 ? '$imagesCount' : null,
+            ),
+            SpringPopupMenuItem(
+              value: 'fav',
+              icon: isFavourited ? Icons.bookmark : Icons.bookmark_border,
+              label: isFavourited ? '取消收藏' : '收藏帖子',
+            ),
+            if (_detail != null)
               const SpringPopupMenuItem(
-                value: 'top',
-                icon: Icons.vertical_align_top,
-                label: '回到第 1 页主楼',
+                value: 'card',
+                icon: Icons.share_outlined,
+                label: '生成主楼卡片',
               ),
-              if (_maxPage > 1)
-                const SpringPopupMenuItem(
-                  value: 'jump_page',
-                  icon: Icons.find_in_page_outlined,
-                  label: '跳转页码',
-                ),
+            if (_detail != null)
               const SpringPopupMenuItem(
-                value: 'refresh',
-                icon: Icons.refresh,
-                label: '刷新本帖',
+                value: 'copy_op',
+                icon: Icons.copy_outlined,
+                label: '复制主贴正文',
               ),
+            const SpringPopupMenuItem(
+              value: 'top',
+              icon: Icons.vertical_align_top,
+              label: '回到第 1 页主楼',
+            ),
+            if (_maxPage > 1)
               const SpringPopupMenuItem(
-                value: 'browser',
-                icon: Icons.open_in_browser,
-                label: '在浏览器打开',
+                value: 'jump_page',
+                icon: Icons.find_in_page_outlined,
+                label: '跳转页码',
               ),
-            ],
-          ),
-        ],
-      ),
-      floatingActionButton: _jumpBackOffset != null
-          ? FloatingActionButton.extended(
-              onPressed: _jumpBack,
-              icon: const Icon(Icons.undo_rounded),
-              label: const Text('跳回原位'),
-            )
-          : (_detail != null
-                ? FloatingActionButton(
-                    tooltip: '回复帖子',
-                    onPressed: () => _showReplySheet(),
-                    child: const Icon(Icons.edit_outlined),
-                  )
-                : null),
-      body: _loading && _detail == null
-          ? _HupuLoadingSkeleton(title: title, boardName: boardName)
-          : _error != null && _detail == null
-          ? ErrorRetryView(
-              error: _error!,
-              onRetry: () => _load(page: 1, reset: true, forceRefresh: true),
-            )
-          : RefreshIndicator(
-              onRefresh: () => _load(page: 1, reset: true, forceRefresh: true),
-              child: CustomScrollView(
-                controller: _scrollCtrl,
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                slivers: [
-                  if (_treeMode)
-                    SliverToBoxAdapter(
-                      child: ThreadedTreeBanner(onExit: _toggleTreeMode),
-                    ),
+            const SpringPopupMenuItem(
+              value: 'refresh',
+              icon: Icons.refresh,
+              label: '刷新本帖',
+            ),
+            const SpringPopupMenuItem(
+              value: 'browser',
+              icon: Icons.open_in_browser,
+              label: '在浏览器打开',
+            ),
+          ],
+        ),
+      ],
+    );
 
-                  // 版块标签与状态条（对齐 NGA 帖子页顶部排版）
-                  if ((boardName != null && boardName.isNotEmpty) || _onlyOp)
+    return Scaffold(
+      body: Stack(
+        children: [
+          if (_loading && _detail == null)
+            Padding(
+              padding: EdgeInsets.only(top: topBarHeight),
+              child: _HupuLoadingSkeleton(title: title, boardName: boardName),
+            )
+          else if (_error != null && _detail == null)
+            Padding(
+              padding: EdgeInsets.only(top: topBarHeight),
+              child: ErrorRetryView(
+                error: _error!,
+                onRetry: () => _load(page: 1, reset: true, forceRefresh: true),
+              ),
+            )
+          else
+            NotificationListener<ScrollNotification>(
+              onNotification: _scrollVis.handleNotification,
+              child: RefreshIndicator(
+                edgeOffset: topBarHeight,
+                onRefresh: () =>
+                    _load(page: 1, reset: true, forceRefresh: true),
+                child: CustomScrollView(
+                  controller: _scrollCtrl,
+                  physics: kAppBouncingScrollPhysics,
+                  slivers: [
                     SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (boardName != null && boardName.isNotEmpty)
-                              Chip(
-                                label: Text(boardName),
-                                visualDensity: VisualDensity.compact,
-                                side: BorderSide.none,
-                                backgroundColor: scheme.surfaceContainerHigh,
-                              ),
-                            if (_onlyOp)
-                              InputChip(
-                                label: const Text('只看楼主中'),
-                                visualDensity: VisualDensity.compact,
-                                onDeleted: _toggleOnlyOp,
-                              ),
-                          ],
+                      child: SizedBox(height: topBarHeight),
+                    ),
+                    // 版块标签与作者筛选状态条（对齐 NGA 帖子页顶部排版）
+                    if ((boardName != null && boardName.isNotEmpty) ||
+                        _hasAuthorFilter)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (boardName != null && boardName.isNotEmpty)
+                                Chip(
+                                  label: Text(boardName),
+                                  visualDensity: VisualDensity.compact,
+                                  side: BorderSide.none,
+                                  backgroundColor: scheme.surfaceContainerHigh,
+                                ),
+                              if (_onlyOp)
+                                InputChip(
+                                  label: const Text('只看楼主中'),
+                                  visualDensity: VisualDensity.compact,
+                                  onDeleted: _clearAuthorFilter,
+                                ),
+                              if (_onlyAuthorName != null &&
+                                  _onlyAuthorName!.isNotEmpty)
+                                InputChip(
+                                  label: Text('只看：$_onlyAuthorName'),
+                                  visualDensity: VisualDensity.compact,
+                                  onDeleted: _clearAuthorFilter,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
 
-                  // 主贴卡片
-                  SliverToBoxAdapter(
-                    child: _buildOpCard(
-                      context,
-                      _detail!,
-                      title: title,
-                      fontScale: fontScale,
-                      lineHeight: lineHeight,
-                      showIp: showIp,
-                    ),
-                  ),
-
-                  // 亮评区（非只看楼主时展示）
-                  if (!_onlyOp && _detail!.lights.isNotEmpty) ...[
+                    // 主贴卡片
                     SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.lightbulb_outline,
-                              size: 18,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '亮了 (${_detail!.lights.length})',
-                              style: textTheme.titleSmall?.copyWith(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    SliverList.builder(
-                      itemCount: _detail!.lights.length,
-                      itemBuilder: (context, index) => _buildReplyCard(
+                      child: _buildOpCard(
                         context,
-                        _detail!.lights[index],
-                        isLightSection: true,
+                        _detail!,
+                        title: title,
                         fontScale: fontScale,
                         lineHeight: lineHeight,
                         showIp: showIp,
                       ),
                     ),
-                  ],
 
-                  // 全部回复 / 脉络视图头部
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _treeMode
-                                ? Icons.account_tree_outlined
-                                : Icons.forum_outlined,
-                            size: 18,
-                            color: scheme.primary,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _treeMode
-                                ? '脉络回复 (${treeNodes.length})'
-                                : '全部回复 (${visibleReplies.length})',
-                            style: textTheme.titleSmall?.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const Spacer(),
-                          if (_maxPage > 1)
-                            TextButton.icon(
-                              onPressed: _showPageJumpSheet,
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
+                    // 亮评区（未开启作者筛选时展示）
+                    if (!_hasAuthorFilter && unblockedLights.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.lightbulb_outline,
+                                size: 18,
+                                color: scheme.primary,
                               ),
-                              icon: const Icon(Icons.layers_outlined, size: 15),
-                              label: Text('第 $_page/$_maxPage 页'),
+                              const SizedBox(width: 6),
+                              Text(
+                                '亮了 (${unblockedLights.length})',
+                                style: textTheme.titleSmall?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_treeMode)
+                        SliverList.builder(
+                          itemCount: lightTreeNodes.length,
+                          itemBuilder: (context, index) {
+                            final node = lightTreeNodes[index];
+                            return HupuThreadedTreeTile(
+                              node: node,
+                              child: _buildReplyCard(
+                                context,
+                                node.reply,
+                                isLightSection: true,
+                                fontScale: fontScale,
+                                lineHeight: lineHeight,
+                                showIp: showIp,
+                                hideRedundantQuote: node.depth > 0,
+                                compactTreeCard: true,
+                              ),
+                            );
+                          },
+                        )
+                      else
+                        SliverList.builder(
+                          itemCount: unblockedLights.length,
+                          itemBuilder: (context, index) => _buildReplyCard(
+                            context,
+                            unblockedLights[index],
+                            isLightSection: true,
+                            fontScale: fontScale,
+                            lineHeight: lineHeight,
+                            showIp: showIp,
+                          ),
+                        ),
+                    ],
+
+                    // 全部回复 / 脉络视图头部
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                        child: Row(
+                          children: [
+                            Icon(
+                              _treeMode
+                                  ? Icons.account_tree_outlined
+                                  : Icons.forum_outlined,
+                              size: 18,
+                              color: scheme.primary,
                             ),
-                        ],
+                            const SizedBox(width: 6),
+                            Text(
+                              _treeMode
+                                  ? '脉络回复 (${treeNodes.length})'
+                                  : '全部回复 (${filteredReplies.length})',
+                              style: textTheme.titleSmall?.copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const Spacer(),
+                            if (_maxPage > 1)
+                              TextButton.icon(
+                                onPressed: _showPageJumpSheet,
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: const Icon(
+                                  Icons.layers_outlined,
+                                  size: 15,
+                                ),
+                                label: Text('第 $_page/$_maxPage 页'),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
 
-                  if (_treeMode)
-                    if (treeNodes.isEmpty)
+                    if (_treeMode)
+                      if (treeNodes.isEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 28),
+                            child: Center(
+                              child: Text(
+                                _hasAuthorFilter
+                                    ? '当前已加载页中该作者暂无更多回复'
+                                    : '暂无回复',
+                                style: textTheme.bodyMedium?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        SliverList.builder(
+                          itemCount: treeNodes.length,
+                          itemBuilder: (context, index) {
+                            final node = treeNodes[index];
+                            return HupuThreadedTreeTile(
+                              node: node,
+                              child: _buildReplyCard(
+                                context,
+                                node.reply,
+                                isLightSection: false,
+                                fontScale: fontScale,
+                                lineHeight: lineHeight,
+                                showIp: showIp,
+                                hideRedundantQuote: node.depth > 0,
+                                compactTreeCard: true,
+                              ),
+                            );
+                          },
+                        )
+                    else if (filteredReplies.isEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 28),
                           child: Center(
                             child: Text(
-                              _onlyOp ? '当前已加载页中楼主暂无更多回复' : '暂无回复',
+                              _hasAuthorFilter
+                                  ? '当前已加载页中该作者暂无更多回复'
+                                  : '暂无回复',
                               style: textTheme.bodyMedium?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -968,57 +1232,250 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                       )
                     else
                       SliverList.builder(
-                        itemCount: treeNodes.length,
-                        itemBuilder: (context, index) {
-                          final node = treeNodes[index];
-                          return HupuThreadedTreeTile(
-                            node: node,
-                            child: _buildReplyCard(
-                              context,
-                              node.reply,
-                              isLightSection: false,
-                              fontScale: fontScale,
-                              lineHeight: lineHeight,
-                              showIp: showIp,
-                              hideRedundantQuote: node.depth > 0,
-                              compactTreeCard: true,
-                            ),
-                          );
-                        },
-                      )
-                  else if (visibleReplies.isEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 28),
-                        child: Center(
-                          child: Text(
-                            _onlyOp ? '当前已加载页中楼主暂无更多回复' : '暂无回复',
-                            style: textTheme.bodyMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
+                        itemCount: filteredReplies.length,
+                        itemBuilder: (context, index) => _buildReplyCard(
+                          context,
+                          filteredReplies[index],
+                          isLightSection: false,
+                          fontScale: fontScale,
+                          lineHeight: lineHeight,
+                          showIp: showIp,
+                        ),
+                      ),
+
+                    // 底部翻页状态（为悬浮胶囊底栏留出安全间距）
+                    SliverToBoxAdapter(child: _buildFooter(scheme)),
+                    const SliverPadding(padding: EdgeInsets.only(bottom: 100)),
+                  ],
+                ),
+              ),
+            ),
+
+          // 状态栏底层遮罩：顶部标题栏滑出隐藏时，避免正文与状态栏图标重叠
+          if (statusBarHeight > 0)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: statusBarHeight,
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: scheme.surface.withValues(alpha: 0.92),
+                ),
+              ),
+            ),
+
+          // 顶部标题栏：下滑平滑收起，上滑或回顶立即滑出（对标 NGA TopicDetailPage）
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _scrollVis.appBarVisible,
+              builder: (context, visible, child) => IgnorePointer(
+                ignoring: !visible,
+                child: AnimatedSlide(
+                  offset: visible ? Offset.zero : const Offset(0, -1),
+                  duration: const Duration(milliseconds: 240),
+                  curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+                  child: AnimatedOpacity(
+                    opacity: visible ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    child: child,
+                  ),
+                ),
+              ),
+              child: RepaintBoundary(child: appBarWidget),
+            ),
+          ),
+
+          // 底部悬浮翻页胶囊底栏（完全复刻 NGA TopicDetailPage 交互）
+          if (_detail != null)
+            Positioned(
+              left: 0,
+              right: 84,
+              bottom: 14,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _scrollVis.controlsVisible,
+                builder: (context, visible, child) => IgnorePointer(
+                  ignoring: !visible,
+                  child: AnimatedSlide(
+                    offset: visible ? Offset.zero : const Offset(0, 1.8),
+                    duration: const Duration(milliseconds: 240),
+                    curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+                    child: AnimatedOpacity(
+                      opacity: visible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      child: child,
+                    ),
+                  ),
+                ),
+                child: RepaintBoundary(
+                  child: SafeArea(
+                    top: false,
+                    child: Center(
+                      child: Material(
+                        elevation: 3,
+                        color: scheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(28),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: '上一页',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _page > 1 && !_loading
+                                    ? () => _load(page: _page - 1, reset: true)
+                                    : null,
+                                icon: const Icon(Icons.chevron_left, size: 20),
+                              ),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: _maxPage > 1 ? _showPageJumpSheet : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  child: Text(
+                                    '$_page / $_maxPage',
+                                    style: textTheme.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '下一页',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _page < _maxPage && !_loading
+                                    ? () => _load(page: _page + 1, reset: true)
+                                    : null,
+                                icon: const Icon(Icons.chevron_right, size: 20),
+                              ),
+                              IconButton(
+                                tooltip: '刷新当前页',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _loading
+                                    ? null
+                                    : () => _load(
+                                        page: _page,
+                                        reset: true,
+                                        forceRefresh: true,
+                                      ),
+                                icon: _loading
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh, size: 19),
+                              ),
+                              SpringPopupMenuButton<String>(
+                                tooltip: '快捷操作',
+                                padding: EdgeInsets.zero,
+                                icon: const Icon(Icons.more_vert, size: 19),
+                                onSelected: _handleMenuAction,
+                                itemBuilder: (_) => [
+                                  SpringPopupMenuItem(
+                                    value: 'only_op',
+                                    icon: Icons.person_outline,
+                                    label: _onlyOp ? '查看全部楼层' : '只看楼主',
+                                  ),
+                                  SpringPopupMenuItem(
+                                    value: 'all_images',
+                                    icon: Icons.photo_library_outlined,
+                                    label: '查看全部图片',
+                                    trailingText: imagesCount > 0
+                                        ? '$imagesCount'
+                                        : null,
+                                  ),
+                                  const SpringPopupMenuItem(
+                                    value: 'card',
+                                    icon: Icons.share_outlined,
+                                    label: '生成主楼卡片',
+                                  ),
+                                  SpringPopupMenuItem(
+                                    value: 'fav',
+                                    icon: isFavourited
+                                        ? Icons.bookmark
+                                        : Icons.bookmark_border,
+                                    label: isFavourited ? '取消收藏' : '收藏帖子',
+                                  ),
+                                  const SpringPopupMenuItem(
+                                    value: 'top',
+                                    icon: Icons.vertical_align_top,
+                                    label: '回到第 1 页主楼',
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    )
-                  else
-                    SliverList.builder(
-                      itemCount: visibleReplies.length,
-                      itemBuilder: (context, index) => _buildReplyCard(
-                        context,
-                        visibleReplies[index],
-                        isLightSection: false,
-                        fontScale: fontScale,
-                        lineHeight: lineHeight,
-                        showIp: showIp,
-                      ),
                     ),
-
-                  // 底部翻页状态
-                  SliverToBoxAdapter(child: _buildFooter(scheme)),
-                  const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
-                ],
+                  ),
+                ),
               ),
             ),
+
+          // 右下角 FAB：跳回原位 / 回复帖子（与 NGA 一致随滚动平滑隐藏）
+          if (_detail != null)
+            Positioned(
+              right: 16,
+              bottom: 14,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _scrollVis.controlsVisible,
+                builder: (context, visible, child) => IgnorePointer(
+                  ignoring: !visible,
+                  child: AnimatedSlide(
+                    offset: visible ? Offset.zero : const Offset(0, 1.8),
+                    duration: const Duration(milliseconds: 240),
+                    curve: visible ? Curves.easeOutCubic : Curves.easeInCubic,
+                    child: AnimatedOpacity(
+                      opacity: visible ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      child: child,
+                    ),
+                  ),
+                ),
+                child: RepaintBoundary(
+                  child: SafeArea(
+                    top: false,
+                    child: PressScale(
+                      style: AppPress.action,
+                      child: FloatingActionButton(
+                        heroTag: 'hupu-reply-fab-${widget.tid}',
+                        tooltip: _jumpBackOffset != null ? '跳回原位' : '回复帖子',
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        onPressed: _jumpBackOffset != null
+                            ? _jumpBack
+                            : () => _showReplySheet(),
+                        child: Icon(
+                          _jumpBackOffset != null
+                              ? Icons.undo_rounded
+                              : Icons.add,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1055,7 +1512,17 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
             const SizedBox(height: 10),
             Row(
               children: [
-                _buildAvatar(detail.author, detail.authorAvatar, scheme),
+                Builder(
+                  builder: (anchorCtx) => InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => _showAuthorMenu(anchorCtx, detail.author),
+                    child: _buildAvatar(
+                      detail.author,
+                      detail.authorAvatar,
+                      scheme,
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1064,12 +1531,19 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                       Row(
                         children: [
                           Flexible(
-                            child: Text(
-                              detail.author,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
+                            child: Builder(
+                              builder: (anchorCtx) => InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () =>
+                                    _showAuthorMenu(anchorCtx, detail.author),
+                                child: Text(
+                                  detail.author,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1103,12 +1577,24 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                               detail.ipLocation != null &&
                               detail.ipLocation!.isNotEmpty)
                             'IP ${detail.ipLocation!}',
+                          if (detail.lightsCount > 0)
+                            '推荐 ${detail.lightsCount}',
                         ].join(' · '),
                         style: textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
                     ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: '生成主楼卡片',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _openMainShareCard,
+                  icon: Icon(
+                    Icons.share_outlined,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -1159,6 +1645,12 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         ((reply.quoteAuthor != null && reply.quoteAuthor!.isNotEmpty) ||
             (reply.quoteContentHtml != null &&
                 reply.quoteContentHtml!.isNotEmpty));
+    final totalLights =
+        reply.lights + (_lightedPids.contains(reply.pid) ? 1 : 0);
+    final isFilteringThis =
+        (_onlyOp && reply.isOp) || _onlyAuthorName == reply.author.trim();
+    final canBlock =
+        reply.author.trim().isNotEmpty && reply.author.trim() != '虎扑JRs';
 
     return Card(
       key: isLightSection ? null : _keyForReply(reply.pid),
@@ -1169,17 +1661,23 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
           ? scheme.primaryContainer.withValues(alpha: 0.48)
           : scheme.surfaceContainerLow,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                _buildAvatar(
-                  reply.author,
-                  reply.authorAvatar,
-                  scheme,
-                  radius: 14,
+                Builder(
+                  builder: (anchorCtx) => InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => _showAuthorMenu(anchorCtx, reply.author),
+                    child: _buildAvatar(
+                      reply.author,
+                      reply.authorAvatar,
+                      scheme,
+                      radius: 14,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1188,10 +1686,16 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     runSpacing: 2,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        reply.author,
-                        style: textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
+                      Builder(
+                        builder: (anchorCtx) => InkWell(
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: () => _showAuthorMenu(anchorCtx, reply.author),
+                          child: Text(
+                            reply.author,
+                            style: textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ),
                       if (reply.isOp)
@@ -1258,11 +1762,10 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                               ? scheme.primary
                               : scheme.onSurfaceVariant,
                         ),
-                        if (reply.lights > 0 ||
-                            _lightedPids.contains(reply.pid)) ...[
+                        if (totalLights > 0) ...[
                           const SizedBox(width: 2),
                           Text(
-                            '${reply.lights + (_lightedPids.contains(reply.pid) ? 1 : 0)}',
+                            '$totalLights',
                             style: textTheme.labelSmall?.copyWith(
                               color: _lightedPids.contains(reply.pid)
                                   ? scheme.primary
@@ -1285,20 +1788,55 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                IconButton(
-                  tooltip: '复制楼层内容',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    final plain = HupuParser.extractPlainText(
-                      reply.contentHtml,
-                    );
-                    _copyText(plain, label: '已复制楼层内容');
-                  },
+                SpringPopupMenuButton<String>(
+                  tooltip: '更多操作',
+                  padding: EdgeInsets.zero,
                   icon: Icon(
-                    Icons.copy_outlined,
+                    Icons.more_vert,
                     size: 16,
                     color: scheme.onSurfaceVariant,
                   ),
+                  onSelected: (v) async {
+                    switch (v) {
+                      case 'copy':
+                        final plain = HupuParser.extractPlainText(
+                          reply.contentHtml,
+                        );
+                        await _copyText(plain, label: '已复制楼层内容');
+                      case 'card':
+                        _openReplyShareCard(reply, isHot: isLightSection);
+                      case 'only_author':
+                        _toggleOnlyAuthor(reply.author);
+                      case 'block':
+                        await _blockAuthor(reply.author);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const SpringPopupMenuItem(
+                      value: 'copy',
+                      icon: Icons.copy_outlined,
+                      label: '复制内容',
+                    ),
+                    const SpringPopupMenuItem(
+                      value: 'card',
+                      icon: Icons.share_outlined,
+                      label: '生成卡片',
+                    ),
+                    SpringPopupMenuItem(
+                      value: 'only_author',
+                      icon: isFilteringThis
+                          ? Icons.filter_alt_off
+                          : Icons.manage_search,
+                      label: isFilteringThis ? '查看全部楼层' : '只看此人',
+                    ),
+                    if (canBlock)
+                      const SpringPopupMenuItem(
+                        value: 'block',
+                        icon: Icons.block,
+                        label: '屏蔽此人',
+                        destructive: true,
+                      ),
+                  ],
                 ),
               ],
             ),
