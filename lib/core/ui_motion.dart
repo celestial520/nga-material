@@ -173,31 +173,25 @@ class _PressScaleState extends State<PressScale>
       return widget.child;
     }
     final ctrl = _ctrl;
-    final Widget scaled = ctrl == null
-        ? Transform.scale(
-            scale: 1.0,
-            alignment: Alignment.center,
-            child: widget.child,
-          )
-        : AnimatedBuilder(
-            animation: ctrl,
-            child: widget.child,
-            builder: (context, child) {
-              final scale = 1.0 - (1.0 - widget.style.scale) * ctrl.value;
-              return Transform.scale(
-                scale: scale,
-                alignment: Alignment.center,
-                child: child,
-              );
-            },
-          );
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: _press,
       onPointerMove: _onMove,
       onPointerUp: (e) => _release(e.pointer),
       onPointerCancel: (e) => _release(e.pointer),
-      child: scaled,
+      child: AnimatedBuilder(
+        animation: ctrl ?? const AlwaysStoppedAnimation<double>(0.0),
+        child: widget.child,
+        builder: (context, child) {
+          final v = ctrl?.value ?? 0.0;
+          final scale = 1.0 - (1.0 - widget.style.scale) * v;
+          return Transform.scale(
+            scale: scale,
+            alignment: Alignment.center,
+            child: child,
+          );
+        },
+      ),
     );
   }
 }
