@@ -526,13 +526,6 @@ class _QuoteCardState extends State<_QuoteCard> {
 
   @override
   Widget build(BuildContext context) {
-    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
-    if (!html.contains('<') && !html.contains('&')) {
-      final plain = Text(html, style: textStyle);
-      if (isShareCard || !wrapSelectionArea) return plain;
-      return SelectionArea(child: plain);
-    }
-
     final scheme = Theme.of(context).colorScheme;
     final rawAuthor = (widget.attributes['author'] ?? '').trim();
     final author = rawAuthor.startsWith('#anony_')
@@ -682,13 +675,6 @@ class _CollapseCardState extends State<_CollapseCard> {
 
   @override
   Widget build(BuildContext context) {
-    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
-    if (!html.contains('<') && !html.contains('&')) {
-      final plain = Text(html, style: textStyle);
-      if (isShareCard || !wrapSelectionArea) return plain;
-      return SelectionArea(child: plain);
-    }
-
     final scheme = Theme.of(context).colorScheme;
     final title = widget.title?.trim() ?? '';
     return Container(
@@ -754,13 +740,6 @@ class _AlbumCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
-    if (!html.contains('<') && !html.contains('&')) {
-      final plain = Text(html, style: textStyle);
-      if (isShareCard || !wrapSelectionArea) return plain;
-      return SelectionArea(child: plain);
-    }
-
     final scheme = Theme.of(context).colorScheme;
     final text = (title ?? '').trim();
     return Container(
@@ -798,13 +777,6 @@ class _HeadlineCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
-    if (!html.contains('<') && !html.contains('&')) {
-      final plain = Text(html, style: textStyle);
-      if (isShareCard || !wrapSelectionArea) return plain;
-      return SelectionArea(child: plain);
-    }
-
     final scheme = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -877,13 +849,6 @@ class _CryptCardState extends State<_CryptCard> {
 
   @override
   Widget build(BuildContext context) {
-    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
-    if (!html.contains('<') && !html.contains('&')) {
-      final plain = Text(html, style: textStyle);
-      if (isShareCard || !wrapSelectionArea) return plain;
-      return SelectionArea(child: plain);
-    }
-
     final scheme = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
