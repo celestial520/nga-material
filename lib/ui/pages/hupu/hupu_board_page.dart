@@ -385,11 +385,14 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
     required bool isTwoPane,
     Rect? sourceRect,
   }) {
-    // 同步 NGA 提速机制：点击时即刻预取第 1 页并记录已读
+    // 同步 NGA 提速机制：点击时即刻预取第 1 页，延后标记已读以免抢占转场首帧
     ref.read(hupuRepositoryProvider).prefetchTopicDetail(topic.tid);
-    unawaited(
-      ref.read(hupuVisitedTopicIdsProvider.notifier).markVisited(topic.tid),
-    );
+    Future<void>.delayed(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      unawaited(
+        ref.read(hupuVisitedTopicIdsProvider.notifier).markVisited(topic.tid),
+      );
+    });
     if (isTwoPane) {
       setState(() => _selectedTopic = topic);
       return;

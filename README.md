@@ -75,6 +75,12 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.40
+- **虎扑全链路后台 Isolate 解析（`topic_parse_worker.dart`、`hupu_repository.dart`、`hupu_parser.dart`、`hupu_models.dart`）**：扩展常驻 `TopicParseWorker` 支持 `hupuThreadApi` / `hupuThreadHtml` / `hupuBoardHtml` / `hupuSearchHtml`，虎扑网络层改用 `ResponseType.bytes` + `TransferableTypedData` 将 UTF-8 解码与 JSON/HTML 解析移出主线程；解析阶段预计算 `plainText` 与 `imageUrls` 并支持应用启动时预热 `TopicParseWorker.instance.warmUp()`（`main.dart`）。
+- **虎扑多页缓存与详情页渲染减负（`hupu_repository.dart`、`hupu_topic_detail_page.dart`、`hupu_tree_builder.dart`、`hupu_board_page.dart`、`hupu_tree_tile.dart`）**：内存 LRU 缓存与 `prefetchTopicDetail` 扩展至任意页码；`HupuTopicDetailPage` 对齐 `waitForRouteTransition(maxWait: 220ms)`，缓存过滤/脉络树/图片数派生结果，收窄 `_buildUserNoteAndFollowBadges` 的 `settingsProvider.select(...)`，启用 `scrollCacheExtent: 1200`、楼层 `RepaintBoundary` 与头像 `memCacheWidth/Height: 120`；`buildHupuThreadedTree` 复用预计算纯文本并消除每楼层 `indices` 列表分配；`HupuBoardPage._openTopic` 延后 180ms 写入已读避免抢占转场首帧；全贴图集按楼层模式改为单层 `CustomScrollView` + `SliverGrid` + `memCacheWidth: 480` 并消除 O(N²) `items.indexOf`，同时修复大图页 `Dio` 未释放。
+- **富文本与评论渲染提速（`nga_html_cache.dart`、`nga_html_view.dart`、`reply_card.dart`）**：`NgaHtmlCache.quoteKey` 多条引用改用零分配交换混合摘要；`NgaHtml` 新增纯文本快路径跳过 `HtmlWidget` 构建、支持页面级共享 `SelectionArea`（避免每楼层挂载）、`_CollapseCard` 改用懒挂载 `AnimatedSize`、`_QuoteCard` 释放并缓存 `TextPainter`、表情图增加 `memCacheHeight` 上限；修复 `_CommentSection` 每次构建泄漏 `TapGestureRecognizer` 的问题（改为 `WidgetSpan` + `GestureDetector`）。
+- **NGA 进帖速度与滚动流畅度（`topic_repository.dart`、`nga_dio_configurator.dart`、`topic_detail_page.dart`、`ui_motion.dart`、`hupu_home_view.dart`）**：官方 App 签名通道补齐 `6s` 发送/接收超时，备用策略仅在 IO/连接/超时异常后附加 `Connection: close`；`NgaDioConfigurator` 单次 UTF-8 探测复用解码结果消除双重解码；`TopicDetailPage` 将 `_currentPage` 改为 `ValueNotifier<int>` 局部刷新底栏胶囊、收窄 `savedTopicIdsProvider.select(...)`、缓存过滤/树形派生结果、滑动期间暂停 `_autoLoadTreePages`；`PressScale` 改为首次按压懒加载 `AnimationController`；`resolveHupuBoardVisual` 增加内存缓存并为虎扑版块网格开启 `scrollCacheExtent: 1000`。
+
 ### v2.0.39
 - **修复虎扑图库批量保存并发与崩溃风险（`hupu_tree_tile.dart`）**：批量下载改由 `started` / `dialogClosed` 双标志保护，防止 `StatefulBuilder` 重绘触发多份重复下载循环与多次 `Navigator.pop()` 崩溃，并在 `finally` 中释放 `Dio`。
 - **修复虎扑 WebView 登录竞态双退栈（`hupu_login_page.dart`）**：`_tryCaptureHupuCookies` 增加 `_capturingCookies` 在途锁并二次检查 `_handledLogin`，避免 `onLoadStop` 与 `onUpdateVisitedHistory` 并发导致连续 `pop` 两层路由；同时修复导入 Cookie 弹窗 `TextEditingController` 泄漏与 `catch` 中缺失 `mounted` 判断。

@@ -318,6 +318,7 @@ class HupuParser {
         ? resolvedTotalPage
         : (repliesCount > 0 ? ((repliesCount + 19) ~/ 20).clamp(1, 9999) : 1);
 
+    final normalizedContent = normalizeHupuHtml(contentRaw);
     final topicInfo = _asMap(threadMap['topic']) ?? _asMap(data['topic']);
 
     return HupuTopicDetail(
@@ -343,7 +344,9 @@ class HupuParser {
         threadMap,
         const ['createTimeFormat', 'createdAtFormat', 'createTime', 'createdAt', 'time'],
       ),
-      contentHtml: normalizeHupuHtml(contentRaw),
+      contentHtml: normalizedContent,
+      plainText: extractPlainText(normalizedContent),
+      imageUrls: extractImageUrls(normalizedContent),
       repliesCount: repliesCount > 0 ? repliesCount : replies.length,
       lightsCount: _readInt(
         threadMap,
@@ -780,6 +783,7 @@ class HupuParser {
           (opUid.isNotEmpty && uid == opUid) ||
           (opName.isNotEmpty && author == opName);
 
+      final normalizedReplyHtml = normalizeHupuHtml(contentRaw);
       list.add(
         HupuReply(
           pid: pid,
@@ -796,7 +800,9 @@ class HupuParser {
             map,
             const ['createTimeFormat', 'createdAtFormat', 'time', 'createTime', 'createdAt'],
           ),
-          contentHtml: normalizeHupuHtml(contentRaw),
+          contentHtml: normalizedReplyHtml,
+          plainText: extractPlainText(normalizedReplyHtml),
+          imageUrls: extractImageUrls(normalizedReplyHtml),
           lights: _readInt(
             map,
             const [

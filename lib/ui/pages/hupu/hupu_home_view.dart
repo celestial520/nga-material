@@ -297,6 +297,7 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
             child: GridView.builder(
             key: _gridKey,
             controller: _scrollCtrl,
+            scrollCacheExtent: ScrollCacheExtent.pixels(1000),
             padding: const EdgeInsets.all(14),
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
@@ -635,8 +636,21 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
   }
 }
 
+final Map<String, ({IconData icon, Color tint})> _hupuBoardVisualCache = {};
+
 /// 根据虎扑版块 slug / 名称 / 分类解析语义化彩色图标，对齐 NGA 版块图标网格观感。
 ({IconData icon, Color tint}) resolveHupuBoardVisual(HupuBoard board) {
+  final cacheKey = '${board.slug}|${board.name}|${board.category}';
+  final cached = _hupuBoardVisualCache[cacheKey];
+  if (cached != null) return cached;
+  final result = _resolveHupuBoardVisualUncached(board);
+  if (_hupuBoardVisualCache.length < 512) {
+    _hupuBoardVisualCache[cacheKey] = result;
+  }
+  return result;
+}
+
+({IconData icon, Color tint}) _resolveHupuBoardVisualUncached(HupuBoard board) {
   final slug = board.slug.toLowerCase();
   final name = board.name.toLowerCase();
   final cat = board.category.toLowerCase();

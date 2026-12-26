@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
 import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter_localizations/flutter_localizations.dart'
@@ -9,6 +11,7 @@ import 'package:timeago/timeago.dart' as time_ago;
 import 'core/scroll_behavior.dart';
 import 'core/theme.dart';
 import 'data/core/app_database.dart';
+import 'data/core/topic_parse_worker.dart';
 import 'providers/app_providers.dart';
 import 'ui/pages/home_shell.dart';
 
@@ -23,6 +26,8 @@ Future<void> main() async {
   time_ago.setLocaleMessages('zh', time_ago.ZhCnMessages());
   time_ago.setLocaleMessages('zh_cn', time_ago.ZhCnMessages());
   final storage = await AppStorage.ensureInitialized();
+  // 应用启动阶段提前预热常驻后台解析 Isolate，避免首次进帖触发冷启动抖动。
+  unawaited(TopicParseWorker.instance.warmUp());
   runApp(
     ProviderScope(
       overrides: [appStorageProvider.overrideWithValue(storage)],

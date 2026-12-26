@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../hupu/hupu_models.dart';
+import '../hupu/hupu_parser.dart';
 import '../models/topic_detail.dart';
 import 'nga_html_topic_parser.dart';
 
@@ -28,16 +30,23 @@ class _WorkerRequest {
     this.rawBytes,
     this.html,
     this.tid,
+    this.hupuTid,
+    this.boardSlug,
+    this.boardName,
     required this.page,
     this.pid,
     this.statusCode = 200,
   });
 
   final int id;
-  final String kind; // 'appSigned' | 'desktopHtml'
+  // 'appSigned' | 'desktopHtml' | 'hupuThreadApi' | 'hupuThreadHtml' | 'hupuBoardHtml' | 'hupuSearchHtml'
+  final String kind;
   final TransferableTypedData? rawBytes;
   final String? html;
   final int? tid;
+  final String? hupuTid;
+  final String? boardSlug;
+  final String? boardName;
   final int page;
   final int? pid;
   final int statusCode;
@@ -48,12 +57,16 @@ class _WorkerResponse {
     required this.id,
     this.appOutcome,
     this.detailData,
+    this.hupuDetail,
+    this.hupuListPage,
     this.error,
   });
 
   final int id;
   final AppSignedParseOutcome? appOutcome;
   final TopicDetailData? detailData;
+  final HupuTopicDetail? hupuDetail;
+  final HupuTopicListPage? hupuListPage;
   final Object? error;
 }
 
@@ -251,6 +264,189 @@ class TopicParseWorker {
     }
   }
 
+  /// 在后台常驻 Isolate 中解码并解析虎扑 v2 API JSON 字节流。
+  Future<HupuTopicDetail?> parseHupuThreadApiBytes(
+    List<int> rawBytes, {
+    required String tid,
+    required int page,
+  }) async {
+    final bytes = rawBytes is Uint8List ? rawBytes : Uint8List.fromList(rawBytes);
+    if (bytes.length <= 2048) {
+      return parseHupuThreadApiBytesSync(bytes, tid: tid, page: page);
+    }
+    try {
+      final resp = await _dispatch(
+        _WorkerRequest(
+          id: _nextId++,
+          kind: 'hupuThreadApi',
+          rawBytes: TransferableTypedData.fromList([bytes]),
+          hupuTid: tid,
+          page: page,
+        ),
+      );
+      if (resp.error != null) throw resp.error!;
+      return resp.hupuDetail;
+    } catch (_) {
+      return parseHupuThreadApiBytesSync(bytes, tid: tid, page: page);
+    }
+  }
+
+  /// 在后台常驻 Isolate 中解码并解析虎扑帖子 SSR HTML 字节流。
+  Future<HupuTopicDetail?> parseHupuThreadHtmlBytes(
+    List<int> rawBytes, {
+    required String tid,
+    required int page,
+  }) async {
+    final bytes = rawBytes is Uint8List ? rawBytes : Uint8List.fromList(rawBytes);
+    if (bytes.length <= 4096) {
+      return parseHupuThreadHtmlBytesSync(bytes, tid: tid, page: page);
+    }
+    try {
+      final resp = await _dispatch(
+        _WorkerRequest(
+          id: _nextId++,
+          kind: 'hupuThreadHtml',
+          rawBytes: TransferableTypedData.fromList([bytes]),
+          hupuTid: tid,
+          page: page,
+        ),
+      );
+      if (resp.error != null) throw resp.error!;
+      return resp.hupuDetail;
+    } catch (_) {
+      return parseHupuThreadHtmlBytesSync(bytes, tid: tid, page: page);
+    }
+  }
+
+  /// 在后台常驻 Isolate 中解码并解析虎扑版块帖子列表 SSR HTML 字节流。
+  Future<HupuTopicListPage> parseHupuBoardHtmlBytes(
+    List<int> rawBytes, {
+    required String boardSlug,
+    String? boardName,
+    required int page,
+  }) async {
+    final bytes = rawBytes is Uint8List ? rawBytes : Uint8List.fromList(rawBytes);
+    if (bytes.length <= 4096) {
+      return parseHupuBoardHtmlBytesSync(
+        bytes,
+        boardSlug: boardSlug,
+        boardName: boardName,
+        page: page,
+      );
+    }
+    try {
+      final resp = await _dispatch(
+        _WorkerRequest(
+          id: _nextId++,
+          kind: 'hupuBoardHtml',
+          rawBytes: TransferableTypedData.fromList([bytes]),
+          boardSlug: boardSlug,
+          boardName: boardName,
+          page: page,
+        ),
+      );
+      if (resp.error != null) throw resp.error!;
+      return resp.hupuListPage ??
+          HupuTopicListPage(topics: const [], page: page, hasMore: false);
+    } catch (_) {
+      return parseHupuBoardHtmlBytesSync(
+        bytes,
+        boardSlug: boardSlug,
+        boardName: boardName,
+        page: page,
+      );
+    }
+  }
+
+  /// 在后台常驻 Isolate 中解码并解析虎扑搜索结果 HTML 字节流。
+  Future<HupuTopicListPage> parseHupuSearchHtmlBytes(
+    List<int> rawBytes, {
+    required int page,
+  }) async {
+    final bytes = rawBytes is Uint8List ? rawBytes : Uint8List.fromList(rawBytes);
+    if (bytes.length <= 4096) {
+      return parseHupuSearchHtmlBytesSync(bytes, page: page);
+    }
+    try {
+      final resp = await _dispatch(
+        _WorkerRequest(
+          id: _nextId++,
+          kind: 'hupuSearchHtml',
+          rawBytes: TransferableTypedData.fromList([bytes]),
+          page: page,
+        ),
+      );
+      if (resp.error != null) throw resp.error!;
+      return resp.hupuListPage ??
+          HupuTopicListPage(topics: const [], page: page, hasMore: false);
+    } catch (_) {
+      return parseHupuSearchHtmlBytesSync(bytes, page: page);
+    }
+  }
+
+  static HupuTopicDetail? parseHupuThreadApiBytesSync(
+    Uint8List rawBytes, {
+    required String tid,
+    required int page,
+  }) {
+    if (rawBytes.isEmpty) return null;
+    final raw = utf8.decode(rawBytes, allowMalformed: true).trimLeft();
+    if (!raw.startsWith('{')) return null;
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return HupuParser.parseThreadApiJson(decoded, tid: tid, page: page);
+      }
+      if (decoded is Map) {
+        return HupuParser.parseThreadApiJson(
+          Map<String, dynamic>.from(decoded),
+          tid: tid,
+          page: page,
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static HupuTopicDetail? parseHupuThreadHtmlBytesSync(
+    Uint8List rawBytes, {
+    required String tid,
+    required int page,
+  }) {
+    if (rawBytes.isEmpty) return null;
+    final html = utf8.decode(rawBytes, allowMalformed: true);
+    return HupuParser.parseThreadHtml(html, tid: tid, page: page);
+  }
+
+  static HupuTopicListPage parseHupuBoardHtmlBytesSync(
+    Uint8List rawBytes, {
+    required String boardSlug,
+    String? boardName,
+    required int page,
+  }) {
+    if (rawBytes.isEmpty) {
+      return HupuTopicListPage(topics: const [], page: page, hasMore: false);
+    }
+    final html = utf8.decode(rawBytes, allowMalformed: true);
+    return HupuParser.parseBoardTopics(
+      html,
+      boardSlug: boardSlug,
+      boardName: boardName,
+      page: page,
+    );
+  }
+
+  static HupuTopicListPage parseHupuSearchHtmlBytesSync(
+    Uint8List rawBytes, {
+    required int page,
+  }) {
+    if (rawBytes.isEmpty) {
+      return HupuTopicListPage(topics: const [], page: page, hasMore: false);
+    }
+    final html = utf8.decode(rawBytes, allowMalformed: true);
+    return HupuParser.parseSearchHtml(html, page: page);
+  }
+
   /// 同步解析实现（供常驻 Worker 与回退路径共用，保证行为 100% 一致）。
   static AppSignedParseOutcome parseAppSignedBytesSync(
     Uint8List rawBytes, {
@@ -348,6 +544,50 @@ class TopicParseWorker {
           );
           mainSendPort.send(
             _WorkerResponse(id: message.id, appOutcome: outcome),
+          );
+        } else if (message.kind == 'hupuThreadApi') {
+          final bytes =
+              message.rawBytes?.materialize().asUint8List() ?? Uint8List(0);
+          final detail = parseHupuThreadApiBytesSync(
+            bytes,
+            tid: message.hupuTid ?? '',
+            page: message.page,
+          );
+          mainSendPort.send(
+            _WorkerResponse(id: message.id, hupuDetail: detail),
+          );
+        } else if (message.kind == 'hupuThreadHtml') {
+          final bytes =
+              message.rawBytes?.materialize().asUint8List() ?? Uint8List(0);
+          final detail = parseHupuThreadHtmlBytesSync(
+            bytes,
+            tid: message.hupuTid ?? '',
+            page: message.page,
+          );
+          mainSendPort.send(
+            _WorkerResponse(id: message.id, hupuDetail: detail),
+          );
+        } else if (message.kind == 'hupuBoardHtml') {
+          final bytes =
+              message.rawBytes?.materialize().asUint8List() ?? Uint8List(0);
+          final listPage = parseHupuBoardHtmlBytesSync(
+            bytes,
+            boardSlug: message.boardSlug ?? '',
+            boardName: message.boardName,
+            page: message.page,
+          );
+          mainSendPort.send(
+            _WorkerResponse(id: message.id, hupuListPage: listPage),
+          );
+        } else if (message.kind == 'hupuSearchHtml') {
+          final bytes =
+              message.rawBytes?.materialize().asUint8List() ?? Uint8List(0);
+          final listPage = parseHupuSearchHtmlBytesSync(
+            bytes,
+            page: message.page,
+          );
+          mainSendPort.send(
+            _WorkerResponse(id: message.id, hupuListPage: listPage),
           );
         } else {
           final detail = NgaHtmlTopicParser.parseTopicHtml(

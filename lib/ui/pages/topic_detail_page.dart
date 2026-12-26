@@ -88,7 +88,9 @@ class TopicDetailPage extends ConsumerStatefulWidget {
 }
 
 class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
-  int _currentPage = 1;
+  final ValueNotifier<int> _currentPageNotifier = ValueNotifier<int>(1);
+  int get _currentPage => _currentPageNotifier.value;
+  set _currentPage(int value) => _currentPageNotifier.value = value;
   int _loadedStartPage = 1;
   int _loadedEndPage = 1;
   int _maxPage = 1;
@@ -112,6 +114,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   final Map<int, TopicDetailData> _pagesData = {};
   final Map<int, int> _pidPageMap = {};
   List<Reply> _mergedReplies = const [];
+  int _mergedRepliesVersion = 0;
+  Object? _derivedViewKey;
+  List<Reply> _cachedFilteredReplies = const [];
+  List<_InlineTreeEntry> _cachedTreeEntries = const [];
   Map<int, String> _cachedQuoteCache = const {};
   final Map<int, Map<int, String>> _pageQuoteCaches = {};
   Map<String, User> _mergedUsers = const {};
@@ -158,6 +164,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _scrollCtrl.removeListener(_onScroll);
     _highlightTimer?.cancel();
     _centerPidThrottle?.cancel();
+    _currentPageNotifier.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -175,7 +182,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final pos = _scrollCtrl.position;
     if (pos.pixels <= 24) {
       if (_currentPage != _loadedStartPage) {
-        setState(() => _currentPage = _loadedStartPage);
+        _currentPage = _loadedStartPage;
       }
     } else {
       _scheduleCenterPidUpdate();
@@ -202,7 +209,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       final centerPid = _findCenterVisiblePid();
       final visiblePage = centerPid != null ? _pidPageMap[centerPid] : null;
       if (visiblePage != null && visiblePage != _currentPage) {
-        setState(() => _currentPage = visiblePage);
+        _currentPage = visiblePage;
       }
     });
   }
@@ -252,6 +259,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     }
     _cachedQuoteCache = mergedQuotes;
     _anyPartialTruncated = partial;
+    _mergedRepliesVersion++;
   }
 
   int? _findCenterVisiblePid() {
@@ -1318,6 +1326,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final repo = ref.read(topicRepositoryProvider);
     try {
       for (var i = 0; i < pending.length; i += 3) {
+        while (mounted &&
+            _treeMode &&
+            gen == _loadGeneration &&
+            _scrollCtrl.hasClients &&
+            _scrollCtrl.position.isScrollingNotifier.value) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
         if (!mounted || !_treeMode || gen != _loadGeneration) return;
         final batch = pending.sublist(i, math.min(i + 3, pending.length));
         final results = await Future.wait(
@@ -1567,8 +1582,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       },
     );
     final blockMatcher = ref.watch(blockMatcherProvider);
-    final isSavedOffline =
-        ref.watch(savedTopicIdsProvider).value?.contains(widget.tid) ?? false;
+    final isSavedOffline = ref.watch(
+      savedTopicIdsProvider.select((v) => v.value?.contains(widget.tid) ?? false),
+    );
     final rawSubject = _data?.topic.subject?.trim();
     final fallbackSubject = widget.subject?.trim();
     final subject = code_utils.unescapeHtml(
@@ -1581,15 +1597,26 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     final forumName = _data?.topic.parent?.name;
     final forumFid = _data?.topic.fid ?? widget.fid;
 
-    final replies = _mergedReplies.where((r) {
-      final user = _mergedUsers['${r.authorId}'];
-      return !blockMatcher.matchesReply(r, username: user?.username);
-    }).toList();
+    final derivedKey = (
+      _mergedRepliesVersion,
+      _onlyAuthorId,
+      _treeMode,
+      blockMatcher,
+    );
+    if (_derivedViewKey != derivedKey) {
+      _cachedFilteredReplies = _mergedReplies.where((r) {
+        final user = _mergedUsers['${r.authorId}'];
+        return !blockMatcher.matchesReply(r, username: user?.username);
+      }).toList(growable: false);
+      _cachedTreeEntries = _treeMode
+          ? _buildInlineTreeEntries(_cachedFilteredReplies)
+          : const <_InlineTreeEntry>[];
+      _derivedViewKey = derivedKey;
+    }
 
+    final replies = _cachedFilteredReplies;
     final quoteCache = _cachedQuoteCache;
-    final treeEntries = _treeMode
-        ? _buildInlineTreeEntries(replies)
-        : const <_InlineTreeEntry>[];
+    final treeEntries = _cachedTreeEntries;
     final bodyItemCount = _treeMode ? treeEntries.length : replies.length;
 
     final lastJump = _jumpStack.lastOrNull;
@@ -1996,56 +2023,80 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IconButton(
-                            tooltip: '上一页',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _currentPage > 1 && !_loading
-                                ? () => _goToPage(_currentPage - 1)
-                                : null,
-                            icon: const Icon(Icons.chevron_left, size: 20),
-                          ),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: _maxPage > 1 ? _showPagePicker : null,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 6,
-                              ),
-                              child: Text(
-                                '$_currentPage / $_maxPage',
-                                style: Theme.of(context).textTheme.labelMedium
-                                    ?.copyWith(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: '下一页',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _currentPage < _maxPage && !_loading
-                                ? () => _goToPage(_currentPage + 1)
-                                : null,
-                            icon: const Icon(Icons.chevron_right, size: 20),
-                          ),
-                          IconButton(
-                            tooltip: '刷新当前页',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _loading
-                                ? null
-                                : () => _loadPage(
-                                    _currentPage,
-                                    scrollToOffset: _currentScrollOffset,
-                                    forceRefresh: true,
-                                  ),
-                            icon: _loading
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                          ValueListenableBuilder<int>(
+                            valueListenable: _currentPageNotifier,
+                            builder: (context, currentPage, _) {
+                              return Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: '上一页',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: currentPage > 1 && !_loading
+                                        ? () => _goToPage(currentPage - 1)
+                                        : null,
+                                    icon: const Icon(
+                                      Icons.chevron_left,
+                                      size: 20,
                                     ),
-                                  )
-                                : const Icon(Icons.refresh, size: 19),
+                                  ),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: _maxPage > 1
+                                        ? _showPagePicker
+                                        : null,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 6,
+                                      ),
+                                      child: Text(
+                                        '$currentPage / $_maxPage',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '下一页',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed:
+                                        currentPage < _maxPage && !_loading
+                                        ? () => _goToPage(currentPage + 1)
+                                        : null,
+                                    icon: const Icon(
+                                      Icons.chevron_right,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '刷新当前页',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: _loading
+                                        ? null
+                                        : () => _loadPage(
+                                            currentPage,
+                                            scrollToOffset:
+                                                _currentScrollOffset,
+                                            forceRefresh: true,
+                                          ),
+                                    icon: _loading
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.refresh, size: 19),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                           SpringPopupMenuButton<String>(
                             tooltip: '快捷操作',

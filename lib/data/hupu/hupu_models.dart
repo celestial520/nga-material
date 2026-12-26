@@ -747,6 +747,8 @@ class HupuReply {
     this.quoteFloor,
     this.quoteAuthor,
     this.quoteContentHtml,
+    this.plainText,
+    this.imageUrls,
   });
 
   final String pid;
@@ -762,6 +764,10 @@ class HupuReply {
   final int? quoteFloor;
   final String? quoteAuthor;
   final String? quoteContentHtml;
+  /// 解析阶段预计算的纯文本，避免列表/过滤/脉络树重复执行 HTML 剥离。
+  final String? plainText;
+  /// 解析阶段预提取的图片 URL 列表，避免详情页每次 rebuild 解析 HTML 片段。
+  final List<String>? imageUrls;
 
   Map<String, dynamic> toJson() => {
     'pid': pid,
@@ -833,6 +839,8 @@ class HupuTopicDetail {
     this.lights = const [],
     this.replies = const [],
     this.webUrl,
+    this.plainText,
+    this.imageUrls,
   });
 
   final String tid;
@@ -851,6 +859,10 @@ class HupuTopicDetail {
   final List<HupuReply> lights;
   final List<HupuReply> replies;
   final String? webUrl;
+  /// 解析阶段预计算的主楼纯文本。
+  final String? plainText;
+  /// 解析阶段预提取的主楼图片 URL 列表。
+  final List<String>? imageUrls;
 
   String get resolvedWebUrl => webUrl ?? 'https://bbs.hupu.com/$tid.html';
 

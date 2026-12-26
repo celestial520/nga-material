@@ -1,5 +1,4 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -943,10 +942,13 @@ class _CommentSection extends StatelessWidget {
       body = Text.rich(
         TextSpan(
           children: [
-            TextSpan(
-              text: name,
-              style: nameStyle,
-              recognizer: TapGestureRecognizer()..onTap = () => _openUser(c),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.baseline,
+              baseline: TextBaseline.alphabetic,
+              child: GestureDetector(
+                onTap: () => _openUser(c),
+                child: Text(name, style: nameStyle),
+              ),
             ),
             const TextSpan(text: '  '),
             TextSpan(text: c.content.trim(), style: bodyStyle),

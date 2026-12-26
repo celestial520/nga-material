@@ -145,12 +145,17 @@ class NgaDioConfigurator {
 
     final rawContentType =
         response.headers.value(Headers.contentTypeHeader) ?? '';
-    final preferUtf8 = _shouldPreferUtf8(response);
+    final utf8Probe = _probeUtf8(response);
+    final preferUtf8 = utf8Probe.preferUtf8;
     final raw = response.data;
     response.headers.set('Content-Type', 'application/json; charset=GBK');
 
     String? decodeErr;
-    var body = _formatResponseBody(response, preferUtf8: preferUtf8);
+    var body = _formatResponseBody(
+      response,
+      preferUtf8: preferUtf8,
+      preDecodedUtf8: utf8Probe.decoded,
+    );
     var map = _tryDecodeMap(body, onFailure: (e) => decodeErr = e);
     if (map == null && raw is List<int>) {
       final altBody = _formatResponseBody(response, preferUtf8: !preferUtf8);
@@ -281,28 +286,31 @@ class NgaDioConfigurator {
     return responseBody.trimLeft().startsWith('{');
   }
 
-  bool _shouldPreferUtf8(Response response) {
+  bool _shouldPreferUtf8(Response response) => _probeUtf8(response).preferUtf8;
+
+  /// 单次 UTF-8 探测并缓存解码结果，避免 `_formatResponseBody` 重复执行 `utf8.decode`。
+  ({bool preferUtf8, String? decoded}) _probeUtf8(Response response) {
     final contentType =
         response.headers.value(Headers.contentTypeHeader)?.toLowerCase() ?? '';
     if (contentType.contains('utf-8') || contentType.contains('utf8')) {
-      return true;
+      return (preferUtf8: true, decoded: null);
     }
     if (contentType.contains('gbk') || contentType.contains('gb2312')) {
-      return false;
+      return (preferUtf8: false, decoded: null);
     }
     final raw = response.data;
-    if (raw is! List<int>) return false;
+    if (raw is! List<int>) return (preferUtf8: false, decoded: null);
     final hasNonAscii = raw.any((b) => b >= 0x80);
-    if (!hasNonAscii) return false;
+    if (!hasNonAscii) return (preferUtf8: false, decoded: null);
     try {
       final decoded = utf8.decode(raw, allowMalformed: false);
       final lower = decoded.toLowerCase();
       if (lower.contains('charset=gbk') || lower.contains('charset=gb2312')) {
-        return false;
+        return (preferUtf8: false, decoded: null);
       }
-      return true;
+      return (preferUtf8: true, decoded: decoded);
     } catch (_) {
-      return false;
+      return (preferUtf8: false, decoded: null);
     }
   }
 
@@ -410,10 +418,16 @@ class NgaDioConfigurator {
     return '（$statusPrefix: $shortSnippet）';
   }
 
-  String _formatResponseBody(Response response, {bool preferUtf8 = false}) {
+  String _formatResponseBody(
+    Response response, {
+    bool preferUtf8 = false,
+    String? preDecodedUtf8,
+  }) {
     final raw = response.data;
     var body = raw is List<int>
-        ? (preferUtf8 ? utf8.decode(raw, allowMalformed: true) : _gbk.decode(raw))
+        ? (preferUtf8
+              ? (preDecodedUtf8 ?? utf8.decode(raw, allowMalformed: true))
+              : _gbk.decode(raw))
         : raw?.toString() ?? '';
     if (body.startsWith('\uFEFF')) {
       body = body.substring(1);

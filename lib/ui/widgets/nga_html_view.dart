@@ -27,6 +27,7 @@ class NgaHtmlContentView extends ConsumerWidget {
     this.isComment = false,
     this.expandQuotes = false,
     this.isShareCard = false,
+    this.wrapSelectionArea = true,
     this.onTapLink,
     this.onTapQuote,
   });
@@ -40,6 +41,7 @@ class NgaHtmlContentView extends ConsumerWidget {
   final bool isComment;
   final bool expandQuotes;
   final bool isShareCard;
+  final bool wrapSelectionArea;
   final NgaLinkHandler? onTapLink;
   final void Function(String? pid, String? tid)? onTapQuote;
 
@@ -92,6 +94,7 @@ class NgaHtmlContentView extends ConsumerWidget {
       ),
       expandQuotes: expandQuotes,
       isShareCard: isShareCard,
+      wrapSelectionArea: wrapSelectionArea,
       onTapLink: onTapLink,
       onTapQuote: onTapQuote,
     );
@@ -105,6 +108,7 @@ class NgaHtml extends StatelessWidget {
     this.textStyle,
     this.expandQuotes = false,
     this.isShareCard = false,
+    this.wrapSelectionArea = true,
     this.onTapLink,
     this.onTapQuote,
   });
@@ -113,6 +117,7 @@ class NgaHtml extends StatelessWidget {
   final TextStyle? textStyle;
   final bool expandQuotes;
   final bool isShareCard;
+  final bool wrapSelectionArea;
   final NgaLinkHandler? onTapLink;
   final void Function(String? pid, String? tid)? onTapQuote;
 
@@ -123,6 +128,13 @@ class NgaHtml extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') && !html.contains('&')) {
+      final plain = Text(html, style: textStyle);
+      if (isShareCard || !wrapSelectionArea) return plain;
+      return SelectionArea(child: plain);
+    }
+
     final scheme = Theme.of(context).colorScheme;
     final primaryCss = _cssColor(scheme.primary);
     final borderCss = '1px solid ${_cssColor(scheme.outlineVariant)}';
@@ -211,7 +223,7 @@ class NgaHtml extends StatelessWidget {
         return true;
       },
     );
-    if (isShareCard) return widget;
+    if (isShareCard || !wrapSelectionArea) return widget;
     return SelectionArea(child: widget);
   }
 }
@@ -224,6 +236,7 @@ Widget? _buildInlineCustomWidget(dom.Element element) {
   }
   final height = double.tryParse(element.attributes['height'] ?? '');
   final descent = double.tryParse(element.attributes['descent'] ?? '') ?? 0;
+  final cacheHeight = ((height ?? 28) * 3).round().clamp(32, 240);
   return InlineCustomWidget(
     child: _EmoticonBaseline(
       descent: descent,
@@ -232,6 +245,7 @@ Widget? _buildInlineCustomWidget(dom.Element element) {
         child: CachedNetworkImage(
           imageUrl: src,
           height: height,
+          memCacheHeight: cacheHeight,
           fadeInDuration: Duration.zero,
           fadeOutDuration: Duration.zero,
           placeholder: (_, _) => SizedBox.square(dimension: height ?? 20),
@@ -485,6 +499,8 @@ class _QuoteCard extends StatefulWidget {
 class _QuoteCardState extends State<_QuoteCard> {
   static const int _collapsedMaxLines = 3;
   bool _expanded = false;
+  (String, TextStyle, double, TextScaler)? _measureKey;
+  bool _cachedExceeds = false;
 
   bool _exceedsCollapsedLines(
     String text,
@@ -493,17 +509,30 @@ class _QuoteCardState extends State<_QuoteCard> {
     TextScaler textScaler,
   ) {
     if (text.isEmpty || maxWidth <= 0) return false;
+    final key = (text, style, maxWidth, textScaler);
+    if (_measureKey == key) return _cachedExceeds;
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
       maxLines: _collapsedMaxLines,
       textDirection: TextDirection.ltr,
       textScaler: textScaler,
     )..layout(maxWidth: maxWidth);
-    return painter.didExceedMaxLines;
+    final exceeds = painter.didExceedMaxLines;
+    painter.dispose();
+    _measureKey = key;
+    _cachedExceeds = exceeds;
+    return exceeds;
   }
 
   @override
   Widget build(BuildContext context) {
+    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') && !html.contains('&')) {
+      final plain = Text(html, style: textStyle);
+      if (isShareCard || !wrapSelectionArea) return plain;
+      return SelectionArea(child: plain);
+    }
+
     final scheme = Theme.of(context).colorScheme;
     final rawAuthor = (widget.attributes['author'] ?? '').trim();
     final author = rawAuthor.startsWith('#anony_')
@@ -653,6 +682,13 @@ class _CollapseCardState extends State<_CollapseCard> {
 
   @override
   Widget build(BuildContext context) {
+    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') && !html.contains('&')) {
+      final plain = Text(html, style: textStyle);
+      if (isShareCard || !wrapSelectionArea) return plain;
+      return SelectionArea(child: plain);
+    }
+
     final scheme = Theme.of(context).colorScheme;
     final title = widget.title?.trim() ?? '';
     return Container(
@@ -694,16 +730,16 @@ class _CollapseCardState extends State<_CollapseCard> {
               ),
             ),
           ),
-          AnimatedCrossFade(
-            firstChild: const SizedBox.shrink(),
-            secondChild: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: widget.child,
-            ),
-            crossFadeState: _expanded
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
+          AnimatedSize(
             duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: widget.child,
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
       ),
@@ -718,6 +754,13 @@ class _AlbumCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') && !html.contains('&')) {
+      final plain = Text(html, style: textStyle);
+      if (isShareCard || !wrapSelectionArea) return plain;
+      return SelectionArea(child: plain);
+    }
+
     final scheme = Theme.of(context).colorScheme;
     final text = (title ?? '').trim();
     return Container(
@@ -755,6 +798,13 @@ class _HeadlineCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') && !html.contains('&')) {
+      final plain = Text(html, style: textStyle);
+      if (isShareCard || !wrapSelectionArea) return plain;
+      return SelectionArea(child: plain);
+    }
+
     final scheme = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
@@ -827,6 +877,13 @@ class _CryptCardState extends State<_CryptCard> {
 
   @override
   Widget build(BuildContext context) {
+    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') && !html.contains('&')) {
+      final plain = Text(html, style: textStyle);
+      if (isShareCard || !wrapSelectionArea) return plain;
+      return SelectionArea(child: plain);
+    }
+
     final scheme = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),

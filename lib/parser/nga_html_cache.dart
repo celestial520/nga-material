@@ -38,14 +38,21 @@ class NgaHtmlCache {
   void clear() => _store.clear();
 
   /// 引用块内容的确定性摘要。不能用 `hashCode`：
-  /// Map 的哈希不稳定且会碰撞，改成「pid:长度」排序拼接。
+  /// 单条保留 `pid:长度` 精确格式；多条采用与插入顺序无关的零分配混合摘要。
   static String quoteKey(Map<int, String>? quoteBodyByPid) {
     if (quoteBodyByPid == null || quoteBodyByPid.isEmpty) return '';
-    final parts = quoteBodyByPid.entries
-        .map((e) => '${e.key}:${e.value.length}')
-        .toList()
-      ..sort();
-    return parts.join(',');
+    if (quoteBodyByPid.length == 1) {
+      final e = quoteBodyByPid.entries.first;
+      return '${e.key}:${e.value.length}';
+    }
+    var sum = 0;
+    var xor = 0;
+    for (final e in quoteBodyByPid.entries) {
+      final mix = ((e.key * 0x9e3779b1) ^ (e.value.length * 0x85ebca6b)) & 0x7fffffff;
+      sum = (sum + mix) & 0x7fffffff;
+      xor ^= mix;
+    }
+    return 'h:${quoteBodyByPid.length}:$sum:$xor';
   }
 
   /// 组装缓存键：渲染结果只由这些字段决定。

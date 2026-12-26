@@ -334,8 +334,18 @@ class TopicRepository {
     required int page,
   }) async {
     Object? firstError;
+    Object? lastError;
     StackTrace? firstStack;
     final truncatedBodies = <String>[];
+
+    bool shouldCloseConnection(Object? err) {
+      if (err is DioException) {
+        return err.error is IOException ||
+            err.type == DioExceptionType.connectionError ||
+            err.type == DioExceptionType.receiveTimeout;
+      }
+      return err is IOException;
+    }
 
     for (var i = 0; i < _TopicFetchStrategy.values.length; i++) {
       final strategy = _TopicFetchStrategy.values[i];
@@ -354,7 +364,7 @@ class TopicRepository {
             'read.php?$baseQuery',
             options: Options(
               headers: {
-                'Connection': 'close',
+                if (shouldCloseConnection(lastError)) 'Connection': 'close',
                 'User-Agent': UserAgentPreset.desktop.userAgent,
               },
               extra: const {NgaDioConfigurator.textResponseKey: true},
@@ -381,7 +391,9 @@ class TopicRepository {
           _ => 'read.php?$baseQuery',
         };
         final headers = <String, dynamic>{};
-        if (i > 0) headers['Connection'] = 'close';
+        if (i > 0 && shouldCloseConnection(lastError)) {
+          headers['Connection'] = 'close';
+        }
         if (strategy == _TopicFetchStrategy.verboseJson) {
           headers['User-Agent'] = UserAgentPreset.windowsPhone.userAgent;
         }
@@ -417,6 +429,7 @@ class TopicRepository {
           truncatedBodies.add(err.partialRawBody!);
         }
         firstError ??= err;
+        lastError = err;
         firstStack ??= st;
         AppLogger.instance.warn(
           'TopicRepo',
@@ -500,6 +513,8 @@ class TopicRepository {
       options: Options(
         headers: NgaAppSigner.buildSignedHeaders(),
         contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        sendTimeout: primaryChannelTimeout,
+        receiveTimeout: primaryChannelTimeout,
         validateStatus: (s) => s != null && s < 500,
         extra: const {NgaDioConfigurator.rawResponseKey: true},
       ),
@@ -725,6 +740,8 @@ class TopicRepository {
       options: Options(
         headers: NgaAppSigner.buildSignedHeaders(),
         contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
+        sendTimeout: primaryChannelTimeout,
+        receiveTimeout: primaryChannelTimeout,
         validateStatus: (s) => s != null && s < 500,
         extra: const {NgaDioConfigurator.rawResponseKey: true},
       ),

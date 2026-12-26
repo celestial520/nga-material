@@ -69,6 +69,7 @@ List<HupuThreadedNode> buildHupuThreadedTree(
   final byPid = <String, HupuReply>{};
   final byFloor = <int, HupuReply>{};
   final normTextByPid = <String, String>{};
+  final trimmedAuthorByPid = <String, String>{};
 
   for (var i = 0; i < filtered.length; i++) {
     final r = filtered[i];
@@ -76,7 +77,16 @@ List<HupuThreadedNode> buildHupuThreadedTree(
     if (r.floor != null && r.floor! > 0) {
       byFloor.putIfAbsent(r.floor!, () => r);
     }
-    normTextByPid[r.pid] = _normalizeTreeMatchText(r.contentHtml);
+    final plain = r.plainText;
+    normTextByPid[r.pid] = plain != null
+        ? (plain.isEmpty
+              ? ''
+              : plain
+                    .toLowerCase()
+                    .replaceAll(RegExp(r'[\s\u200B-\u200D\uFEFF]+'), '')
+                    .trim())
+        : _normalizeTreeMatchText(r.contentHtml);
+    trimmedAuthorByPid[r.pid] = r.author.trim();
   }
 
   final parentPidOf = <String, String>{};
@@ -143,18 +153,25 @@ List<HupuThreadedNode> buildHupuThreadedTree(
     // 3. 引用正文内容匹配（无需 quoteAuthor，也能在亮评非时间序场景下精准挂靠）
     if (quoteNorm.length >= 4) {
       String? bestNonAuthorMatch;
-      // 先向前回溯，再向后查找（兼容亮评按亮数排序导致父回复在后的情况）
-      final indices = <int>[
-        for (var i = currentIndex - 1; i >= 0; i--) i,
-        for (var i = currentIndex + 1; i < filtered.length; i++) i,
-      ];
-      for (final i in indices) {
+      // 先向前回溯，再向后查找（零额外列表分配）
+      for (var i = currentIndex - 1; i >= 0; i--) {
         final candidate = filtered[i];
         if (candidate.pid == reply.pid) continue;
-        if (createsCycle(reply.pid, candidate.pid)) continue;
         final candidateNorm = normTextByPid[candidate.pid] ?? '';
         if (!isTextMatch(candidateNorm, quoteNorm)) continue;
-        if (hasConcreteAuthor && candidate.author.trim() == qAuthor) {
+        if (createsCycle(reply.pid, candidate.pid)) continue;
+        if (hasConcreteAuthor && trimmedAuthorByPid[candidate.pid] == qAuthor) {
+          return candidate.pid;
+        }
+        bestNonAuthorMatch ??= candidate.pid;
+      }
+      for (var i = currentIndex + 1; i < filtered.length; i++) {
+        final candidate = filtered[i];
+        if (candidate.pid == reply.pid) continue;
+        final candidateNorm = normTextByPid[candidate.pid] ?? '';
+        if (!isTextMatch(candidateNorm, quoteNorm)) continue;
+        if (createsCycle(reply.pid, candidate.pid)) continue;
+        if (hasConcreteAuthor && trimmedAuthorByPid[candidate.pid] == qAuthor) {
           return candidate.pid;
         }
         bestNonAuthorMatch ??= candidate.pid;
@@ -167,7 +184,7 @@ List<HupuThreadedNode> buildHupuThreadedTree(
     for (var i = currentIndex - 1; i >= 0; i--) {
       final candidate = filtered[i];
       if (candidate.pid == reply.pid) continue;
-      if (candidate.author.trim() != qAuthor) continue;
+      if (trimmedAuthorByPid[candidate.pid] != qAuthor) continue;
       if (createsCycle(reply.pid, candidate.pid)) continue;
       return candidate.pid;
     }

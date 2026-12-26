@@ -92,16 +92,28 @@ class _PressScaleState extends State<PressScale>
     with SingleTickerProviderStateMixin {
   static const double _moveCancelSlop = 8.0;
 
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: AppMotion.pressDownDuration,
-    reverseDuration: AppMotion.pressUpDuration,
-  );
+  /// 仅在首次按压时懒加载 Ticker/Controller，避免长列表中几十个静止卡片浪费资源。
+  AnimationController? _ctrl;
 
   int? _activePointer;
   Offset? _downPosition;
   bool _pressed = false;
   bool _disposed = false;
+
+  AnimationController _ensureController() {
+    final existing = _ctrl;
+    if (existing != null) return existing;
+    final created = AnimationController(
+      vsync: this,
+      duration: AppMotion.pressDownDuration,
+      reverseDuration: AppMotion.pressUpDuration,
+    );
+    _ctrl = created;
+    if (mounted) {
+      setState(() {});
+    }
+    return created;
+  }
 
   @override
   void didUpdateWidget(covariant PressScale oldWidget) {
@@ -114,7 +126,7 @@ class _PressScaleState extends State<PressScale>
   @override
   void dispose() {
     _disposed = true;
-    _ctrl.dispose();
+    _ctrl?.dispose();
     super.dispose();
   }
 
@@ -125,7 +137,7 @@ class _PressScaleState extends State<PressScale>
     _activePointer = event.pointer;
     _downPosition = event.position;
     _pressed = true;
-    _ctrl.animateTo(
+    _ensureController().animateTo(
       1.0,
       duration: AppMotion.pressDownDuration,
       curve: AppMotion.pressDownCurve,
@@ -148,7 +160,7 @@ class _PressScaleState extends State<PressScale>
     _downPosition = null;
     if (!_pressed) return;
     _pressed = false;
-    _ctrl.animateBack(
+    _ctrl?.animateBack(
       0.0,
       duration: AppMotion.pressUpDuration,
       curve: AppMotion.pressUpCurve,
@@ -160,24 +172,32 @@ class _PressScaleState extends State<PressScale>
     if (!widget.enabled || widget.style.scale >= 1.0) {
       return widget.child;
     }
+    final ctrl = _ctrl;
+    final Widget scaled = ctrl == null
+        ? Transform.scale(
+            scale: 1.0,
+            alignment: Alignment.center,
+            child: widget.child,
+          )
+        : AnimatedBuilder(
+            animation: ctrl,
+            child: widget.child,
+            builder: (context, child) {
+              final scale = 1.0 - (1.0 - widget.style.scale) * ctrl.value;
+              return Transform.scale(
+                scale: scale,
+                alignment: Alignment.center,
+                child: child,
+              );
+            },
+          );
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: _press,
       onPointerMove: _onMove,
       onPointerUp: (e) => _release(e.pointer),
       onPointerCancel: (e) => _release(e.pointer),
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        child: widget.child,
-        builder: (context, child) {
-          final scale = 1.0 - (1.0 - widget.style.scale) * _ctrl.value;
-          return Transform.scale(
-            scale: scale,
-            alignment: Alignment.center,
-            child: child,
-          );
-        },
-      ),
+      child: scaled,
     );
   }
 }

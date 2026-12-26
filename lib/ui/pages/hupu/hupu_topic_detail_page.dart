@@ -59,6 +59,8 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
 
   HupuTopicDetail? _detail;
   List<HupuReply> _replies = const [];
+  int _repliesVersion = 0;
+  Animation<double>? _routeAnimation;
   bool _loading = true;
   bool _loadingMore = false;
   Object? _error;
@@ -67,6 +69,14 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   int _loadedStartPage = 1;
   int _maxPage = 1;
   int _loadGeneration = 0;
+
+  // 派生视图缓存，避免 build() 每次重建都重复执行过滤、建树与全贴图片统计
+  Object? _derivedCacheKey;
+  List<HupuReply> _cachedUnblockedLights = const [];
+  List<HupuReply> _cachedFilteredReplies = const [];
+  List<HupuThreadedNode> _cachedLightTreeNodes = const [];
+  List<HupuThreadedNode> _cachedTreeNodes = const [];
+  int _cachedImagesCount = 0;
 
   bool _treeMode = false;
   bool _onlyOp = false;
@@ -111,6 +121,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       _replies = <HupuReply>[
         for (final pg in _offlinePages) ...pg.replies,
       ];
+      _repliesVersion++;
       _loadedStartPage = _offlinePages.first.page;
       _page = _offlinePages.last.page;
       _maxPage = _offlinePages.last.maxPage < _offlinePages.length
@@ -132,6 +143,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       _detail = cached;
       _loadedPagesCache[startPage] = cached;
       _replies = List<HupuReply>.of(cached.replies);
+      _repliesVersion++;
       _loadedStartPage = startPage;
       _page = startPage;
       _maxPage = cached.maxPage < startPage ? startPage : cached.maxPage;
@@ -142,6 +154,12 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     } else {
       _load(page: startPage, reset: true);
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeAnimation = ModalRoute.of(context)?.animation;
   }
 
   @override
@@ -193,6 +211,12 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
             page: page,
             forceRefresh: forceRefresh,
           );
+      if (reset) {
+        await waitForRouteTransition(
+          _routeAnimation,
+          maxWait: const Duration(milliseconds: 220),
+        );
+      }
       if (!mounted || gen != _loadGeneration) return;
       setState(() {
         _isOfflineMode = false;
@@ -212,6 +236,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
               if (seen.add(r.pid)) r,
           ];
         }
+        _repliesVersion++;
         _page = page;
         _maxPage = data.maxPage < page ? page : data.maxPage;
         _loading = false;
@@ -356,8 +381,15 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final items = <HupuImageItem>[];
     final seen = <String>{};
 
-    void addFrom(String html, String author, String floorLabel, String? pid) {
-      for (final url in HupuParser.extractImageUrls(html)) {
+    void addFrom(
+      String html,
+      List<String>? precomputedUrls,
+      String author,
+      String floorLabel,
+      String? pid,
+    ) {
+      final urls = precomputedUrls ?? HupuParser.extractImageUrls(html);
+      for (final url in urls) {
         if (seen.add(url)) {
           items.add(
             HupuImageItem(
@@ -371,10 +403,11 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       }
     }
 
-    addFrom(detail.contentHtml, detail.author, '主贴', null);
+    addFrom(detail.contentHtml, detail.imageUrls, detail.author, '主贴', null);
     for (final r in detail.lights) {
       addFrom(
         r.contentHtml,
+        r.imageUrls,
         r.author,
         r.floor != null ? '#${r.floor} 亮评' : '亮评',
         r.pid,
@@ -383,6 +416,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     for (final r in _replies) {
       addFrom(
         r.contentHtml,
+        r.imageUrls,
         r.author,
         r.floor != null ? '#${r.floor}' : '回复',
         r.pid,
@@ -1135,42 +1169,59 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final title = _detail?.title ?? widget.initialTitle ?? '虎扑帖子';
     final boardName = _detail?.boardName ?? widget.boardName;
 
-    bool isReplyAllowed(HupuReply r) {
-      if (!blockMatcher.isEmpty) {
-        if (blockMatcher.matchesUser(username: r.author)) {
-          return false;
+    final derivedKey = (
+      _detail,
+      _repliesVersion,
+      _onlyOp,
+      _onlyAuthorName,
+      _treeMode,
+      blockMatcher,
+    );
+    if (_derivedCacheKey != derivedKey) {
+      bool isReplyAllowed(HupuReply r) {
+        if (!blockMatcher.isEmpty) {
+          if (blockMatcher.matchesUser(username: r.author)) {
+            return false;
+          }
+          if (blockMatcher.matchesText(
+            r.plainText ?? HupuParser.extractPlainText(r.contentHtml),
+          )) {
+            return false;
+          }
         }
-        if (blockMatcher.matchesText(
-          HupuParser.extractPlainText(r.contentHtml),
-        )) {
-          return false;
-        }
+        return true;
       }
-      return true;
+
+      _cachedUnblockedLights = _detail == null
+          ? const <HupuReply>[]
+          : _detail!.lights.where(isReplyAllowed).toList(growable: false);
+      final unblockedReplies = _replies
+          .where(isReplyAllowed)
+          .toList(growable: false);
+
+      _cachedFilteredReplies = _onlyOp
+          ? unblockedReplies.where((r) => r.isOp).toList(growable: false)
+          : (_onlyAuthorName != null && _onlyAuthorName!.isNotEmpty)
+          ? unblockedReplies
+                .where((r) => r.author.trim() == _onlyAuthorName)
+                .toList(growable: false)
+          : unblockedReplies;
+
+      _cachedLightTreeNodes = _treeMode && !_hasAuthorFilter
+          ? buildHupuThreadedTree(_cachedUnblockedLights)
+          : const <HupuThreadedNode>[];
+      _cachedTreeNodes = _treeMode
+          ? buildHupuThreadedTree(_cachedFilteredReplies)
+          : const <HupuThreadedNode>[];
+      _cachedImagesCount = _detail == null ? 0 : _collectAllImages().length;
+      _derivedCacheKey = derivedKey;
     }
 
-    final unblockedLights = _detail == null
-        ? const <HupuReply>[]
-        : _detail!.lights.where(isReplyAllowed).toList(growable: false);
-    final unblockedReplies = _replies
-        .where(isReplyAllowed)
-        .toList(growable: false);
-
-    final filteredReplies = _onlyOp
-        ? unblockedReplies.where((r) => r.isOp).toList(growable: false)
-        : (_onlyAuthorName != null && _onlyAuthorName!.isNotEmpty)
-        ? unblockedReplies
-              .where((r) => r.author.trim() == _onlyAuthorName)
-              .toList(growable: false)
-        : unblockedReplies;
-
-    final lightTreeNodes = _treeMode && !_hasAuthorFilter
-        ? buildHupuThreadedTree(unblockedLights)
-        : const <HupuThreadedNode>[];
-    final treeNodes = _treeMode
-        ? buildHupuThreadedTree(filteredReplies)
-        : const <HupuThreadedNode>[];
-    final imagesCount = _detail == null ? 0 : _collectAllImages().length;
+    final unblockedLights = _cachedUnblockedLights;
+    final filteredReplies = _cachedFilteredReplies;
+    final lightTreeNodes = _cachedLightTreeNodes;
+    final treeNodes = _cachedTreeNodes;
+    final imagesCount = _cachedImagesCount;
     final isFavourited = ref.watch(
       hupuFavouriteTopicsProvider.select(
         (list) => list.any((t) => t.tid == widget.tid),
@@ -1305,10 +1356,12 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                 edgeOffset: topBarHeight,
                 onRefresh: () =>
                     _load(page: 1, reset: true, forceRefresh: true),
-                child: CustomScrollView(
-                  controller: _scrollCtrl,
-                  physics: kAppBouncingScrollPhysics,
-                  slivers: [
+                child: SelectionArea(
+                  child: CustomScrollView(
+                    controller: _scrollCtrl,
+                    physics: kAppBouncingScrollPhysics,
+                    scrollCacheExtent: ScrollCacheExtent.pixels(1200),
+                    slivers: [
                     SliverToBoxAdapter(
                       child: SizedBox(height: topBarHeight),
                     ),
@@ -1419,19 +1472,21 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                           itemCount: lightTreeNodes.length,
                           itemBuilder: (context, index) {
                             final node = lightTreeNodes[index];
-                            return HupuThreadedTreeTile(
-                              node: node,
-                              child: _buildReplyCard(
-                                context,
-                                node.reply,
-                                isLightSection: true,
-                                fontScale: fontScale,
-                                lineHeight: lineHeight,
-                                showIp: showIp,
-                                hideRedundantQuote: node.depth > 0,
-                                treeGutterAttached: true,
-                                compactTreeChild: node.depth > 0,
-                                showDivider: false,
+                            return RepaintBoundary(
+                              child: HupuThreadedTreeTile(
+                                node: node,
+                                child: _buildReplyCard(
+                                  context,
+                                  node.reply,
+                                  isLightSection: true,
+                                  fontScale: fontScale,
+                                  lineHeight: lineHeight,
+                                  showIp: showIp,
+                                  hideRedundantQuote: node.depth > 0,
+                                  treeGutterAttached: true,
+                                  compactTreeChild: node.depth > 0,
+                                  showDivider: false,
+                                ),
                               ),
                             );
                           },
@@ -1439,13 +1494,15 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                       else
                         SliverList.builder(
                           itemCount: unblockedLights.length,
-                          itemBuilder: (context, index) => _buildReplyCard(
-                            context,
-                            unblockedLights[index],
-                            isLightSection: true,
-                            fontScale: fontScale,
-                            lineHeight: lineHeight,
-                            showIp: showIp,
+                          itemBuilder: (context, index) => RepaintBoundary(
+                            child: _buildReplyCard(
+                              context,
+                              unblockedLights[index],
+                              isLightSection: true,
+                              fontScale: fontScale,
+                              lineHeight: lineHeight,
+                              showIp: showIp,
+                            ),
                           ),
                         ),
                     ],
@@ -1513,19 +1570,21 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                           itemCount: treeNodes.length,
                           itemBuilder: (context, index) {
                             final node = treeNodes[index];
-                            return HupuThreadedTreeTile(
-                              node: node,
-                              child: _buildReplyCard(
-                                context,
-                                node.reply,
-                                isLightSection: false,
-                                fontScale: fontScale,
-                                lineHeight: lineHeight,
-                                showIp: showIp,
-                                hideRedundantQuote: node.depth > 0,
-                                treeGutterAttached: true,
-                                compactTreeChild: node.depth > 0,
-                                showDivider: false,
+                            return RepaintBoundary(
+                              child: HupuThreadedTreeTile(
+                                node: node,
+                                child: _buildReplyCard(
+                                  context,
+                                  node.reply,
+                                  isLightSection: false,
+                                  fontScale: fontScale,
+                                  lineHeight: lineHeight,
+                                  showIp: showIp,
+                                  hideRedundantQuote: node.depth > 0,
+                                  treeGutterAttached: true,
+                                  compactTreeChild: node.depth > 0,
+                                  showDivider: false,
+                                ),
                               ),
                             );
                           },
@@ -1549,13 +1608,15 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     else
                       SliverList.builder(
                         itemCount: filteredReplies.length,
-                        itemBuilder: (context, index) => _buildReplyCard(
-                          context,
-                          filteredReplies[index],
-                          isLightSection: false,
-                          fontScale: fontScale,
-                          lineHeight: lineHeight,
-                          showIp: showIp,
+                        itemBuilder: (context, index) => RepaintBoundary(
+                          child: _buildReplyCard(
+                            context,
+                            filteredReplies[index],
+                            isLightSection: false,
+                            fontScale: fontScale,
+                            lineHeight: lineHeight,
+                            showIp: showIp,
+                          ),
                         ),
                       ),
 
@@ -1563,6 +1624,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     SliverToBoxAdapter(child: _buildFooter(scheme)),
                     const SliverPadding(padding: EdgeInsets.only(bottom: 100)),
                   ],
+                ),
                 ),
               ),
             ),
@@ -1809,9 +1871,13 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final trimmed = author.trim();
     if (trimmed.isEmpty || trimmed == '虎扑JRs') return const [];
     final key = _hupuUserKey(trimmed);
-    final settings = ref.watch(settingsProvider);
-    final note = (settings.userNotes[key] ?? '').trim();
-    final isFollowed = settings.followedUsers.containsKey(key);
+    final userMeta = ref.watch(
+      settingsProvider.select(
+        (s) => ((s.userNotes[key] ?? '').trim(), s.followedUsers.containsKey(key)),
+      ),
+    );
+    final note = userMeta.$1;
+    final isFollowed = userMeta.$2;
     return [
       if (isFollowed)
         Container(
@@ -2087,6 +2153,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                 if (detail.contentHtml.isNotEmpty)
                   NgaHtml(
                     detail.contentHtml,
+                    wrapSelectionArea: false,
                     textStyle: textTheme.bodyMedium?.copyWith(
                       fontSize:
                           (textTheme.bodyMedium?.fontSize ?? 14.5) * fontScale,
@@ -2440,6 +2507,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                 SizedBox(height: compactTreeChild ? 6 : 10),
                 NgaHtml(
                   reply.contentHtml,
+                  wrapSelectionArea: false,
                   textStyle: textTheme.bodyMedium?.copyWith(
                     fontSize:
                         (textTheme.bodyMedium?.fontSize ?? 14.5) * fontScale,
@@ -2500,6 +2568,8 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
             ? CachedNetworkImage(
                 imageUrl: avatarUrl,
                 fit: BoxFit.cover,
+                memCacheWidth: 120,
+                memCacheHeight: 120,
                 placeholder: (_, _) => fallback,
                 errorWidget: (_, _, _) => fallback,
               )

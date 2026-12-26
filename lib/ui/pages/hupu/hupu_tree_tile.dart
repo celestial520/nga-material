@@ -541,58 +541,55 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
   }
 
   Widget _buildGroupedByFloor(List<HupuImageItem> items, ColorScheme scheme) {
-    final groups = <String, List<HupuImageItem>>{};
-    for (final item in items) {
+    final groups = <String, List<({HupuImageItem item, int flatIndex})>>{};
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
       final key = '${item.floorLabel} · ${item.author}';
-      groups.putIfAbsent(key, () => []).add(item);
+      groups.putIfAbsent(key, () => []).add((item: item, flatIndex: i));
     }
     final entries = groups.entries.toList(growable: false);
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-      itemCount: entries.length,
-      itemBuilder: (context, groupIndex) {
-        final entry = entries[groupIndex];
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
-                  '${entry.key} (${entry.value.length})',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+    return CustomScrollView(
+      slivers: [
+        for (final entry in entries) ...[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                '${entry.key} (${entry.value.length})',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 160,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 0.92,
-                ),
-                itemCount: entry.value.length,
-                itemBuilder: (_, idx) {
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 160,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 0.92,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (_, idx) {
                   final target = entry.value[idx];
-                  final flatIdx = items.indexOf(target);
                   return _buildThumb(
-                    target,
+                    target.item,
                     scheme,
                     showBadge: false,
-                    onTap: () => _openPreview(items, flatIdx < 0 ? 0 : flatIdx),
+                    onTap: () => _openPreview(items, target.flatIndex),
                   );
                 },
+                childCount: entry.value.length,
               ),
-            ],
+            ),
           ),
-        );
-      },
+        ],
+        const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+      ],
     );
   }
 
@@ -613,6 +610,7 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
             CachedNetworkImage(
               imageUrl: item.url,
               fit: BoxFit.cover,
+              memCacheWidth: 480,
               placeholder: (_, _) => Container(
                 color: scheme.surfaceContainerHighest,
                 alignment: Alignment.center,
@@ -698,12 +696,13 @@ class _HupuFullScreenImagePageState extends State<HupuFullScreenImagePage> {
     if (_saving) return;
     final url = widget.images[_currentIndex].url;
     setState(() => _saving = true);
+    final dio = Dio();
     try {
       if (!await Gal.hasPermission()) {
         final granted = await Gal.requestPermission();
         if (!granted) throw Exception('未获得相册写入权限');
       }
-      final resp = await Dio().get<List<int>>(
+      final resp = await dio.get<List<int>>(
         url,
         options: Options(responseType: ResponseType.bytes),
       );
@@ -727,6 +726,7 @@ class _HupuFullScreenImagePageState extends State<HupuFullScreenImagePage> {
         );
       }
     } finally {
+      dio.close();
       if (mounted) setState(() => _saving = false);
     }
   }

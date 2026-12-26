@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 
 import '../../core/app_logger.dart';
+import '../core/topic_parse_worker.dart';
 import '../sources/forum_source.dart';
 import 'hupu_models.dart';
 import 'hupu_parser.dart';
@@ -74,9 +75,8 @@ class HupuRepository {
 
   static String _detailCacheKey(String tid, int page) => '${tid.trim()}:$page';
 
-  /// 同步读取未过期的第 1 页内存缓存（供详情页 0ms 秒开）。
+  /// 同步读取未过期的内存缓存（支持任意页码，供详情页 0ms 秒开）。
   HupuTopicDetail? getCachedTopicDetail(String tid, {int page = 1}) {
-    if (page != 1) return null;
     final key = _detailCacheKey(tid, page);
     final entry = _detailCache[key];
     if (entry == null) return null;
@@ -91,7 +91,6 @@ class HupuRepository {
   }
 
   void _storeDetailCache(String tid, int page, HupuTopicDetail data) {
-    if (page != 1) return;
     final key = _detailCacheKey(tid, page);
     _detailCache.remove(key);
     _detailCache[key] = _CachedHupuDetail(data, DateTime.now());
@@ -100,24 +99,25 @@ class HupuRepository {
     }
   }
 
-  /// 清理某篇帖子或全部详情缓存。
+  /// 清理某篇帖子全部已缓存页码或清空全部详情缓存。
   void invalidateTopicDetailCache([String? tid]) {
     if (tid == null) {
       _detailCache.clear();
       return;
     }
-    _detailCache.remove(_detailCacheKey(tid, 1));
+    final prefix = '${tid.trim()}:';
+    _detailCache.removeWhere((k, _) => k.startsWith(prefix));
   }
 
-  /// 列表点击帖子时静默预取第 1 页，与进入详情页后的请求自动合并。
-  void prefetchTopicDetail(String tid) {
+  /// 列表点击帖子时静默预取指定页码（默认第 1 页），与进入详情页后的请求自动合并。
+  void prefetchTopicDetail(String tid, {int page = 1}) {
     final cleanTid = tid.trim();
     if (cleanTid.isEmpty) return;
-    if (getCachedTopicDetail(cleanTid, page: 1) != null) return;
-    final key = _detailCacheKey(cleanTid, 1);
+    if (getCachedTopicDetail(cleanTid, page: page) != null) return;
+    final key = _detailCacheKey(cleanTid, page);
     if (_inFlightDetails.containsKey(key)) return;
     unawaited(
-      fetchTopicDetail(cleanTid, page: 1).then<void>((_) {}, onError: (_) {}),
+      fetchTopicDetail(cleanTid, page: page).then<void>((_) {}, onError: (_) {}),
     );
   }
 
@@ -219,12 +219,12 @@ class HupuRepository {
     Object? lastError;
     for (final attempt in attempts) {
       try {
-        final html = await _getString(
+        final bytes = await _getBytes(
           attempt.url,
           userAgent: attempt.userAgent,
         );
-        final parsed = HupuParser.parseBoardTopics(
-          html,
+        final parsed = await TopicParseWorker.instance.parseHupuBoardHtmlBytes(
+          bytes,
           boardSlug: resolvedSlug,
           boardName: boardName,
           page: page,
@@ -297,13 +297,13 @@ class HupuRepository {
       return d.contentHtml.isNotEmpty && d.repliesCount <= 0;
     }
 
-    // 1. 优先尝试公开 v2 JSON API
+    // 1. 优先尝试公开 v2 JSON API（字节流直接转入常驻后台 Isolate 解析）
     try {
-      final res = await _dio.get<dynamic>(
+      final res = await _dio.get<List<int>>(
         'https://bbs.hupu.com/api/v2/threads',
         queryParameters: {'tid': cleanTid, 'page': page},
         options: Options(
-          responseType: ResponseType.plain,
+          responseType: ResponseType.bytes,
           receiveTimeout: const Duration(seconds: 7),
           headers: const {
             'Accept': 'application/json, text/plain, */*',
@@ -311,20 +311,15 @@ class HupuRepository {
           },
         ),
       );
-      final raw = res.data?.toString() ?? '';
-      if (raw.trim().startsWith('{')) {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          final parsed = HupuParser.parseThreadApiJson(
-            decoded,
-            tid: cleanTid,
-            page: page,
-          );
-          if (parsed != null) {
-            if (isCompleteDetail(parsed)) return parsed;
-            partialFallback ??= parsed;
-          }
-        }
+      final bytes = res.data ?? const <int>[];
+      final parsed = await TopicParseWorker.instance.parseHupuThreadApiBytes(
+        bytes,
+        tid: cleanTid,
+        page: page,
+      );
+      if (parsed != null) {
+        if (isCompleteDetail(parsed)) return parsed;
+        partialFallback ??= parsed;
       }
     } catch (e, st) {
       lastError = e;
@@ -350,12 +345,12 @@ class HupuRepository {
     ];
     for (final attempt in fallbackAttempts) {
       try {
-        final html = await _getString(
+        final bytes = await _getBytes(
           attempt.url,
           userAgent: attempt.userAgent,
         );
-        final parsed = HupuParser.parseThreadHtml(
-          html,
+        final parsed = await TopicParseWorker.instance.parseHupuThreadHtmlBytes(
+          bytes,
           tid: cleanTid,
           page: page,
         );
@@ -410,8 +405,11 @@ class HupuRepository {
     Object? lastError;
     for (final url in urls) {
       try {
-        final html = await _getString(url);
-        final parsed = HupuParser.parseSearchHtml(html, page: page);
+        final bytes = await _getBytes(url);
+        final parsed = await TopicParseWorker.instance.parseHupuSearchHtmlBytes(
+          bytes,
+          page: page,
+        );
         if (parsed.topics.isNotEmpty) {
           return parsed;
         }
@@ -607,5 +605,16 @@ class HupuRepository {
       ),
     );
     return res.data ?? '';
+  }
+
+  Future<List<int>> _getBytes(String url, {String? userAgent}) async {
+    final res = await _dio.get<List<int>>(
+      url,
+      options: Options(
+        responseType: ResponseType.bytes,
+        headers: userAgent != null ? {'User-Agent': userAgent} : null,
+      ),
+    );
+    return res.data ?? const <int>[];
   }
 }
