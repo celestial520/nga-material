@@ -149,7 +149,10 @@ commonui.postArg.proc('_201','','','','','','','','','',201,1,0,103,1700000003,'
       final db = await databaseFactoryMemory.openDatabase('test_v2039_topic');
       final dio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
       final adapter = _CapturingAdapter(
-        (_) => ResponseBody.fromString('发帖完毕', 200),
+        (_) => ResponseBody.fromString(
+          '<!--msgcodestart-->0<!--msgcodeend--><!--msginfostart-->发帖完毕<!--msginfoend-->',
+          200,
+        ),
       );
       dio.httpClientAdapter = adapter;
       final repo = TopicRepository(db, dio);

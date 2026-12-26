@@ -28,11 +28,11 @@ class HupuParser {
   );
   static final RegExp _imgTagRe = RegExp(r'<img\b[^>]*>', caseSensitive: false);
   static final RegExp _lazyAttrRe = RegExp(
-    r'''\b(?:data-original|data-origin|data-src)\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+    r'''(?<![\w-])(?:data-original|data-origin|data-src)\s*=\s*(?:"([^"]+)"|'([^']+)')''',
     caseSensitive: false,
   );
   static final RegExp _srcAttrRe = RegExp(
-    r'''\bsrc\s*=\s*(?:"[^"]*"|'[^']*')''',
+    r'''(?<![\w-])src\s*=\s*(?:"[^"]*"|'[^']*')''',
     caseSensitive: false,
   );
   static final RegExp _protoRelSrcRe = RegExp(
