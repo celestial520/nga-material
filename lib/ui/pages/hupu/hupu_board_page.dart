@@ -584,7 +584,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                     ),
               ),
         floatingActionButton: ValueListenableBuilder<bool>(
-          valueListenable: _scrollVis.bottomVisible,
+          valueListenable: _scrollVis.controlsVisible,
           builder: (context, visible, child) => AnimatedSlide(
             duration: AppMotion.panelRevealDuration,
             curve: Curves.fastOutSlowIn,
