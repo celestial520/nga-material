@@ -105,7 +105,7 @@ void main() {
           },
         ),
       );
-      final repo = HupuRepository(dio, cookieProvider: () => 'u=1; us=2');
+      final repo = HupuRepository(dio);
       final res = await repo.lightReply(tid: '1', pid: '2');
       expect(res.success, isFalse);
       expect(res.message, '未登录');

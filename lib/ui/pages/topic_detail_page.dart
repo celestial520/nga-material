@@ -16,6 +16,7 @@ import '../../core/ui_motion.dart';
 import '../../data/models/topic.dart';
 import '../../data/models/topic_detail.dart';
 import '../../data/models/user.dart';
+import '../../data/repositories/topic_repository.dart';
 import '../../parser/content_parser.dart';
 import '../../parser/thread_tree_builder.dart';
 import '../../providers/app_providers.dart';
