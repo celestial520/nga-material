@@ -54,6 +54,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
   // 全站聚合搜索数据
   List<UnifiedTopic> _unifiedTopics = [];
   Map<ForumSource, String> _sourceErrors = const {};
+  Map<ForumSource, bool> _hasMoreBySource = const {};
 
   // 版块搜索数据（同时包含 NGA 远程搜索与虎扑本地预设匹配）
   List<Forum> _ngaForums = [];
@@ -72,6 +73,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
   bool _activeSearchContent = false;
   int _searchGeneration = 0;
 
+  final Set<String> _expandedBlockedKeys = {};
   final Set<int> _expandedBlocked = {};
 
   bool get _isBoardScoped => widget.initialFid != null;
@@ -193,6 +195,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
         _boardTopics = [];
         _unifiedTopics = [];
         _hasMore = true;
+        _hasMoreBySource = const {};
         _activeKeyword = keyword;
         _activeSearchContent = _searchContent;
       }
@@ -202,7 +205,10 @@ class _SearchPageState extends ConsumerState<SearchPage>
       if (_searchForumMode) {
         final hupuMatches = _sourceFilter == ForumSource.nga
             ? const <HupuBoard>[]
-            : searchHupuBoards(keyword);
+            : searchHupuBoards(
+                keyword,
+                source: ref.read(hupuBoardDirectoryProvider),
+              );
         List<Forum> ngaMatches = const [];
         Object? ngaErr;
         if (_sourceFilter != ForumSource.hupu) {
@@ -257,6 +263,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
         setState(() {
           _unifiedTopics = result.items;
           _sourceErrors = result.errorsBySource;
+          _hasMoreBySource = Map<ForumSource, bool>.of(result.hasMoreBySource);
           _page = 1;
           _loading = false;
           _hasMore = result.hasMore;
@@ -312,12 +319,23 @@ class _SearchPageState extends ConsumerState<SearchPage>
           _loadingMore = false;
         });
       } else {
+        final sourcesToQuery = <ForumSource>{
+          for (final s in _activeSources)
+            if (_hasMoreBySource[s] ?? true) s,
+        };
+        if (sourcesToQuery.isEmpty) {
+          setState(() {
+            _hasMore = false;
+            _loadingMore = false;
+          });
+          return;
+        }
         final existingKeys = {for (final t in _unifiedTopics) t.uniqueKey};
         final result = await ref
             .read(federatedSearchServiceProvider)
             .search(
               keyword: keyword,
-              sources: _activeSources,
+              sources: sourcesToQuery,
               page: nextPage,
               includeContent: _activeSearchContent,
               sort: _sortMode,
@@ -328,10 +346,17 @@ class _SearchPageState extends ConsumerState<SearchPage>
         if (_sortMode != FederatedSortMode.relevance) {
           FederatedSearchService.sortItems(nextItems, _sortMode);
         }
+        final nextHasMoreBySource = <ForumSource, bool>{
+          ..._hasMoreBySource,
+          for (final s in sourcesToQuery) s: result.hasMoreBySource[s] ?? false,
+        };
         setState(() {
           _unifiedTopics = nextItems;
           _page = nextPage;
-          _hasMore = result.hasMore && result.items.isNotEmpty;
+          _hasMoreBySource = nextHasMoreBySource;
+          _hasMore =
+              _activeSources.any((s) => nextHasMoreBySource[s] ?? false) &&
+              result.items.isNotEmpty;
           _loadingMore = false;
           if (result.errorsBySource.isNotEmpty) {
             _sourceErrors = {..._sourceErrors, ...result.errorsBySource};
@@ -364,15 +389,23 @@ class _SearchPageState extends ConsumerState<SearchPage>
     if (_sortMode == next) return;
     setState(() {
       _sortMode = next;
-      if (_unifiedTopics.isNotEmpty && next != FederatedSortMode.relevance) {
-        final sorted = List<UnifiedTopic>.of(_unifiedTopics);
-        FederatedSearchService.sortItems(sorted, next);
-        _unifiedTopics = sorted;
-      }
     });
-    if (_ctrl.text.trim().isNotEmpty && next == FederatedSortMode.relevance) {
+    if (_ctrl.text.trim().isNotEmpty) {
       _submit();
     }
+  }
+
+  void _onSelectSearchForumMode(bool forumMode) {
+    if (_searchForumMode == forumMode) return;
+    setState(() {
+      _searchGeneration++;
+      _searchForumMode = forumMode;
+      _loading = false;
+      _loadingMore = false;
+      _error = null;
+      _loadMoreError = null;
+      _sourceErrors = const {};
+    });
   }
 
   @override
@@ -457,8 +490,10 @@ class _SearchPageState extends ConsumerState<SearchPage>
     final scheme = Theme.of(context).colorScheme;
     final blockMatcher = ref.watch(blockMatcherProvider);
     final blockedRules = ref.watch(blockedTopicRulesProvider);
+    final hupuBlockedRules = ref.watch(hupuBlockedTopicRulesProvider);
     final visitedIds =
         ref.watch(historyTopicIdsProvider).value ?? const <int>{};
+    final hupuVisitedIds = ref.watch(hupuVisitedTopicIdsProvider);
 
     // 过滤版内搜索结果
     final boardRows = <({Topic topic, BlockedTopicRule? rule})>[];
@@ -470,7 +505,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
       boardRows.add((topic: topic, rule: rule));
     }
 
-    // 过滤全站聚合搜索结果（NGA 结果继续尊重屏蔽规则，虎扑结果尊重关键词屏蔽）
+    // 过滤全站聚合搜索结果（NGA 与虎扑各自隔离按来源匹配屏蔽规则）
     final unifiedRows = <({UnifiedTopic item, BlockedTopicRule? rule})>[];
     for (final item in _unifiedTopics) {
       if (item.ngaTopic != null) {
@@ -485,7 +520,10 @@ class _SearchPageState extends ConsumerState<SearchPage>
         )) {
           continue;
         }
-        unifiedRows.add((item: item, rule: null));
+        final numTid = int.tryParse(item.id);
+        final rule = numTid == null ? null : hupuBlockedRules[numTid];
+        if (rule != null && rule.mode == BlockedTopicMode.hide) continue;
+        unifiedRows.add((item: item, rule: rule));
       }
     }
 
@@ -529,14 +567,12 @@ class _SearchPageState extends ConsumerState<SearchPage>
                       ChoiceChip(
                         label: const Text('搜帖子'),
                         selected: !_searchForumMode,
-                        onSelected: (_) =>
-                            setState(() => _searchForumMode = false),
+                        onSelected: (_) => _onSelectSearchForumMode(false),
                       ),
                       ChoiceChip(
                         label: const Text('搜版块'),
                         selected: _searchForumMode,
-                        onSelected: (_) =>
-                            setState(() => _searchForumMode = true),
+                        onSelected: (_) => _onSelectSearchForumMode(true),
                       ),
                       const SizedBox(width: 2),
                       ChoiceChip(
@@ -620,6 +656,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
                       scheme,
                       unifiedRows,
                       visitedIds,
+                      hupuVisitedIds,
                       isTwoPane,
                     ),
             ),
@@ -765,7 +802,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
             onRemove: () async {
               await ref
                   .read(settingsProvider.notifier)
-                  .removeBlockedTopic(rule.tid);
+                  .removeBlockedTopic(rule.tid, source: ForumSource.nga);
               if (!mounted) return;
               setState(() => _expandedBlocked.remove(rule.tid));
             },
@@ -793,6 +830,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
     ColorScheme scheme,
     List<({UnifiedTopic item, BlockedTopicRule? rule})> rows,
     Set<int> visitedIds,
+    Set<String> hupuVisitedIds,
     bool isTwoPane,
   ) {
     if (_unifiedTopics.isEmpty) {
@@ -808,16 +846,17 @@ class _SearchPageState extends ConsumerState<SearchPage>
         final row = rows[index];
         final item = row.item;
         final rule = row.rule;
-        if (rule != null && !_expandedBlocked.contains(rule.tid)) {
+        final blockKey = '${item.source.id}:${item.id}';
+        if (rule != null && !_expandedBlockedKeys.contains(blockKey)) {
           return BlockedTopicTile(
             rule: rule,
-            onExpand: () => setState(() => _expandedBlocked.add(rule.tid)),
+            onExpand: () => setState(() => _expandedBlockedKeys.add(blockKey)),
             onRemove: () async {
               await ref
                   .read(settingsProvider.notifier)
-                  .removeBlockedTopic(rule.tid);
+                  .removeBlockedTopic(rule.tid, source: item.source);
               if (!mounted) return;
-              setState(() => _expandedBlocked.remove(rule.tid));
+              setState(() => _expandedBlockedKeys.remove(blockKey));
             },
           );
         }
@@ -827,9 +866,9 @@ class _SearchPageState extends ConsumerState<SearchPage>
                     _selectedNgaTopic?.tid == int.tryParse(item.id)) ||
                 (item.source == ForumSource.hupu &&
                     _selectedHupuTopic?.id == item.id));
-        final isVisited =
-            item.source == ForumSource.nga &&
-            visitedIds.contains(int.tryParse(item.id) ?? -1);
+        final isVisited = item.source == ForumSource.nga
+            ? visitedIds.contains(int.tryParse(item.id) ?? -1)
+            : hupuVisitedIds.contains(item.id);
 
         return UnifiedTopicTile(
           item: item,

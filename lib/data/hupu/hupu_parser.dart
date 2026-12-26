@@ -26,8 +26,13 @@ class HupuParser {
     r'<(script|style)\b[^>]*>[\s\S]*?</\1>',
     caseSensitive: false,
   );
-  static final RegExp _lazyImgRe = RegExp(
-    r'(<img\b[^>]*?)\s(?:data-original|data-src)=("([^"]+)"|\x27([^\x27]+)\x27)',
+  static final RegExp _imgTagRe = RegExp(r'<img\b[^>]*>', caseSensitive: false);
+  static final RegExp _lazyAttrRe = RegExp(
+    r'''\b(?:data-original|data-origin|data-src)\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+    caseSensitive: false,
+  );
+  static final RegExp _srcAttrRe = RegExp(
+    r'''\bsrc\s*=\s*(?:"[^"]*"|'[^']*')''',
     caseSensitive: false,
   );
   static final RegExp _protoRelSrcRe = RegExp(
@@ -283,8 +288,18 @@ class HupuParser {
         _asList(threadMap['replies']) ??
         const [];
 
-    final lights = _mapReplies(lightsRaw, opUid: opUid, opName: author);
-    final replies = _mapReplies(repliesRaw, opUid: opUid, opName: author);
+    final lights = _mapReplies(
+      lightsRaw,
+      opUid: opUid,
+      opName: author,
+      page: page,
+    );
+    final replies = _mapReplies(
+      repliesRaw,
+      opUid: opUid,
+      opName: author,
+      page: page,
+    );
 
     final repliesCount = _readInt(
       threadMap,
@@ -375,17 +390,21 @@ class HupuParser {
   static String normalizeHupuHtml(String rawHtml) {
     if (rawHtml.trim().isEmpty) return '';
     var out = rawHtml.replaceAll(_scriptStyleRe, '');
-    // 把懒加载的 data-original / data-src 补为 src
-    out = out.replaceAllMapped(_lazyImgRe, (m) {
-      final prefix = m.group(1) ?? '<img';
-      final url = m.group(3) ?? m.group(4) ?? '';
-      if (prefix.toLowerCase().contains('src=')) {
-        return prefix.replaceFirst(
-          RegExp(r'''src=["'][^"']*["']''', caseSensitive: false),
-          'src="${_normalizeUrl(url)}"',
-        );
+    // 把懒加载的 data-original / data-origin / data-src 补为 src（避免误伤 data-thumb-src 等属性）
+    out = out.replaceAllMapped(_imgTagRe, (m) {
+      final tag = m.group(0) ?? '';
+      final lazyMatch = _lazyAttrRe.firstMatch(tag);
+      if (lazyMatch == null) return tag;
+      final url = (lazyMatch.group(1) ?? lazyMatch.group(2) ?? '').trim();
+      if (url.isEmpty) return tag;
+      final normalized = 'src="${_normalizeUrl(url)}"';
+      if (_srcAttrRe.hasMatch(tag)) {
+        return tag.replaceFirst(_srcAttrRe, normalized);
       }
-      return '$prefix src="${_normalizeUrl(url)}"';
+      if (tag.endsWith('/>')) {
+        return '${tag.substring(0, tag.length - 2)} $normalized />';
+      }
+      return '${tag.substring(0, tag.length - 1)} $normalized>';
     });
     out = out.replaceAllMapped(_protoRelSrcRe, (m) {
       final attr = m.group(1) ?? 'src';
@@ -623,6 +642,7 @@ class HupuParser {
     List<dynamic> rawList, {
     required String opUid,
     required String opName,
+    int page = 1,
   }) {
     final list = <HupuReply>[];
     for (var i = 0; i < rawList.length; i++) {
@@ -631,7 +651,7 @@ class HupuParser {
       final pid = _readString(
         map,
         const ['pid', 'id', 'replyId', 'reply_id', 'post_id'],
-      ).ifEmpty(() => 'r_$i');
+      ).ifEmpty(() => 'r_${page}_$i');
       final authorObj =
           _asMap(map['author']) ??
           _asMap(map['user']) ??
@@ -720,7 +740,7 @@ class HupuParser {
         quoteMap,
         const ['floor', 'lou', 'quoteFloor', 'quote_floor'],
       );
-      final quoteAuthor = _readString(
+      final quoteAuthorRaw = _readString(
         quoteMap,
         const [
           'puname',
@@ -731,14 +751,24 @@ class HupuParser {
           'user_name',
           'nickname',
           'nickName',
-          'header',
         ],
       ).ifEmpty(
         () => _readString(
           quoteUserObj,
           const ['puname', 'username', 'userName', 'nickname', 'nickName', 'name'],
         ),
-      ).nullIfEmpty;
+      );
+      final quoteAuthorCandidate = quoteAuthorRaw.ifEmpty(() {
+        final hdr = _readString(quoteMap, const ['header']);
+        final lower = hdr.toLowerCase();
+        if (lower.startsWith('http://') ||
+            lower.startsWith('https://') ||
+            lower.startsWith('//')) {
+          return '';
+        }
+        return hdr;
+      });
+      final quoteAuthor = quoteAuthorCandidate.nullIfEmpty;
       final quoteContent = normalizeHupuHtml(
         _readString(quoteMap, const ['content', 'body', 'html', 'text']),
       ).nullIfEmpty;

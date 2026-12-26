@@ -75,6 +75,17 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.39
+- **修复虎扑图库批量保存并发与崩溃风险（`hupu_tree_tile.dart`）**：批量下载改由 `started` / `dialogClosed` 双标志保护，防止 `StatefulBuilder` 重绘触发多份重复下载循环与多次 `Navigator.pop()` 崩溃，并在 `finally` 中释放 `Dio`。
+- **修复虎扑 WebView 登录竞态双退栈（`hupu_login_page.dart`）**：`_tryCaptureHupuCookies` 增加 `_capturingCookies` 在途锁并二次检查 `_handledLogin`，避免 `onLoadStop` 与 `onUpdateVisitedHistory` 并发导致连续 `pop` 两层路由；同时修复导入 Cookie 弹窗 `TextEditingController` 泄漏与 `catch` 中缺失 `mounted` 判断。
+- **修复虎扑 `u` Cookie 解码崩溃（`hupu_models.dart`）**：`_extractUidFromU` 捕获非法百分号编码引发的 `ArgumentError` 并回退原始值。
+- **修复 NGA 发帖/回帖附件参数未编码与回复缓存未失效（`topic_repository.dart`）**：`createTopic` / `createReply` 对 `attachments` 与 `attachments_check` 使用 `Uri.encodeQueryComponent` 编码，防止 `\t`、`+`、`&` 被表单解码破坏；`createReply` 成功后自动失效该帖详情缓存，并新增 `clearTopicDetailCache()` 在切号/退出登录时清理双方 90s 缓存。
+- **修复 NGA HTML 贴条串楼、嵌套标签截断与附件错位（`nga_html_topic_parser.dart`）**：优先基于 `document.getElementById('comment_for_$parentPid')` 与 `postcomment_$cpid` DOM 提取贴条（兜底边界收紧至最近 `postsign` / `comment_for_` / `postcontent`），并将真实 DOM 索引 `domIdx` 传递给附件解析与贴条解析。
+- **修复虎扑解析器多页去重丢楼与引用作者错取头像 URL（`hupu_parser.dart`）**：合成回复 ID 加入页码（`r_${page}_$i`）避免第 2 页起被 `seen.add` 误过滤；`quoteAuthor` 优先读取嵌套 `quoteUserObj` 昵称并过滤 URL 形态的 `header`；`normalizeHupuHtml` 补全 `data-origin` 并使用 `\bsrc=` 避免误改 `data-thumb-src`。
+- **修复虎扑/NGA 接口响应误判（`hupu_repository.dart`、`forum_repository.dart`）**：`_parseActionResponse` 先判定显式错误码（`result == 0/false` 或 `code` 非 `0/200`）再判定成功；`syncFavouriteList` 支持远端返回 `List`（含空列表 `[]`）以正确同步清空状态。
+- **修复异步竞态、离线翻页与详情缓存一致性（`hupu_board_page.dart`、`hupu_topic_detail_page.dart`、`topic_detail_page.dart`、`favourites_history_page.dart`、`app_providers.dart`）**：虎扑版块页/详情页与 NGA 收藏页增加请求代次号防旧响应覆写；虎扑离线模式禁用联网翻页并保留「打开原帖」入口；`_jumpToTop` 基于 `_loadedStartPage` 不再误丢已加载楼层；刷新时清理 `_lightedPids` 避免点亮数 `+2`；NGA 缓存命中进帖补记浏览历史、收藏弹窗取消不再误置已收藏、刷新/回帖强制拉取最新数据、`_editUserNote` 释放控制器、`_autoLoadTreePages` 仅连续推进 `_loadedEndPage`；平板收藏页切换在线帖时同步清空离线态。
+- **修复跨平台屏蔽规则 `tid` 冲突与联合搜索缺陷（`block.dart`、`block_topic_sheet.dart`、`search_page.dart`）**：`BlockedTopicRule` 新增可选 `source` 字段隔离 NGA 与虎扑同号帖子（兼容旧版无 `source` 规则）；联合搜索按 `hasMoreBySource` 仅请求未耗尽站点、切排序重新查询保证跨页一致、切模式清错防竞态、搜虎扑版块接入动态目录并补齐已读与屏蔽过滤。
+
 ### v2.0.38
 - **虎扑点赞/赞同交互与 NGA 全面统一**：将虎扑楼层点亮按钮从右上角灯泡图标迁移至与 NGA `ReplyCard` 完全一致的**正文左下角圆角灰色赞同胶囊**（`Icons.thumb_up_outlined` / 点亮后 `primaryContainer` 高亮 `Icons.thumb_up` + 票数），并在楼层右上角 `更多` 菜单首项同步提供 `赞同 (N)`；主楼推荐数同步采用底部赞同胶囊，帖子列表与亮评区图标同步切换为 `Icons.thumb_up_outlined`。
 - **虎扑帖子详情页楼层视觉全面对标 NGA `ReplyCard`**：移除主楼与每条回复外层独立圆角灰卡，统一为 NGA 全宽通栏扁平楼层 + `0.6px` 细分割线；头像升级为 NGA 圆角方形（`38×38` / 脉络树子节点 `24×24`，`borderRadius: 10/6`）；头部信息统一为左侧双行（作者 + 描边 `楼主` / `热评` / `已关注` / 备注标签 + IP 属地）+ 右侧时间 / `#楼层` / 回复 / 更多菜单；脉络树 `HupuThreadedTreeTile` 同步补齐 `isLastInTree` 树尾全宽分割线。

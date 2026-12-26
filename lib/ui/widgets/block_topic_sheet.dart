@@ -4,6 +4,7 @@ import '../../core/code_utils.dart' as code_utils;
 import '../../core/name_utils.dart';
 import '../../data/models/block.dart';
 import '../../data/models/topic.dart';
+import '../../data/sources/forum_source.dart';
 
 /// 屏蔽时长预设。
 class _BlockDuration {
@@ -26,20 +27,22 @@ const _durations = <_BlockDuration>[
 /// 弹出「屏蔽主题」配置面板，确认后返回规则；取消返回 `null`。
 Future<BlockedTopicRule?> showBlockTopicSheet(
   BuildContext context,
-  Topic topic,
-) {
+  Topic topic, {
+  ForumSource source = ForumSource.nga,
+}) {
   return showModalBottomSheet<BlockedTopicRule>(
     context: context,
     showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surface,
-    builder: (_) => _BlockTopicSheet(topic: topic),
+    builder: (_) => _BlockTopicSheet(topic: topic, source: source),
   );
 }
 
 class _BlockTopicSheet extends StatefulWidget {
-  const _BlockTopicSheet({required this.topic});
+  const _BlockTopicSheet({required this.topic, required this.source});
 
   final Topic topic;
+  final ForumSource source;
 
   @override
   State<_BlockTopicSheet> createState() => _BlockTopicSheetState();
@@ -79,6 +82,7 @@ class _BlockTopicSheetState extends State<_BlockTopicSheet> {
         mode: _mode,
         expireAtMs: _expireAtMs(),
         createdAtMs: DateTime.now().millisecondsSinceEpoch,
+        source: widget.source,
       ),
     );
   }

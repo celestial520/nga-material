@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../core/code_utils.dart' as code_utils;
+import '../sources/forum_source.dart';
 import 'topic.dart';
 import 'topic_detail.dart';
 
@@ -102,6 +103,7 @@ class BlockedTopicRule {
     required this.mode,
     required this.createdAtMs,
     this.expireAtMs,
+    this.source,
   });
 
   final int tid;
@@ -112,15 +114,22 @@ class BlockedTopicRule {
   final int? expireAtMs;
   final int createdAtMs;
 
+  /// 来源站点；`null` 表示旧版遗留规则（同时匹配 NGA 与虎扑，保持向后兼容）。
+  final ForumSource? source;
+
   bool get isPermanent => expireAtMs == null;
 
   /// 到期时间严格大于当前时间才算生效。
   bool isActiveAt(int nowMs) => expireAtMs == null || expireAtMs! > nowMs;
 
+  /// 是否作用于指定论坛来源。
+  bool matchesSource(ForumSource target) => source == null || source == target;
+
   BlockedTopicRule copyWith({
     BlockedTopicMode? mode,
     int? expireAtMs,
     bool permanent = false,
+    ForumSource? source,
   }) {
     return BlockedTopicRule(
       tid: tid,
@@ -128,6 +137,7 @@ class BlockedTopicRule {
       mode: mode ?? this.mode,
       createdAtMs: createdAtMs,
       expireAtMs: permanent ? null : (expireAtMs ?? this.expireAtMs),
+      source: source ?? this.source,
     );
   }
 
@@ -137,15 +147,25 @@ class BlockedTopicRule {
         'mode': mode.name,
         'createdAtMs': createdAtMs,
         if (expireAtMs != null) 'expireAtMs': expireAtMs,
+        if (source != null) 'source': source!.name,
       };
 
-  factory BlockedTopicRule.fromJson(Map map) => BlockedTopicRule(
-        tid: (map['tid'] as num?)?.toInt() ?? 0,
-        subject: map['subject']?.toString() ?? '',
-        mode: BlockedTopicMode.fromName(map['mode']),
-        createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
-        expireAtMs: (map['expireAtMs'] as num?)?.toInt(),
-      );
+  factory BlockedTopicRule.fromJson(Map map) {
+    final rawSource = map['source']?.toString();
+    final ForumSource? parsedSource = switch (rawSource) {
+      'nga' => ForumSource.nga,
+      'hupu' => ForumSource.hupu,
+      _ => null,
+    };
+    return BlockedTopicRule(
+      tid: (map['tid'] as num?)?.toInt() ?? 0,
+      subject: map['subject']?.toString() ?? '',
+      mode: BlockedTopicMode.fromName(map['mode']),
+      createdAtMs: (map['createdAtMs'] as num?)?.toInt() ?? 0,
+      expireAtMs: (map['expireAtMs'] as num?)?.toInt(),
+      source: parsedSource,
+    );
+  }
 }
 
 /// 解析 [raw]（SharedPreferences 中的 JSON 数组字符串）为规则列表，

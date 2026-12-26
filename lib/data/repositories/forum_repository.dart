@@ -178,9 +178,12 @@ class ForumRepository {
     final response = await _postFavourite(user, {'action': 'get'});
     final data = response.data;
     final rawForums = data is Map ? data['0'] : null;
-    if (rawForums is! Map) return getFavouriteList();
+    final Iterable<dynamic>? rawValues = rawForums is Map
+        ? rawForums.values
+        : (rawForums is List ? rawForums : null);
+    if (rawValues == null) return getFavouriteList();
     final remoteForums = <Forum>[];
-    for (final v in rawForums.values) {
+    for (final v in rawValues) {
       if (v is Map) {
         try {
           remoteForums.add(Forum.fromJson(v));

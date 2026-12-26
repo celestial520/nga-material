@@ -361,6 +361,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
             }
           });
         }
+        _recordHistory(repo, cached);
         if (_treeMode && _maxPage > 1) {
           unawaited(_autoLoadTreePages(gen));
         }
@@ -422,16 +423,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           _scrollCtrl.jumpTo(scrollToOffset.clamp(0.0, maxExtent));
         }
       });
-      if (data.topic.tid != null && data.topic.tid! > 0) {
-        final history = data.topic.createHistory();
-        // 错开进场转场收尾与首帧楼层渲染，避免底层版块列表立即监听刷新抢占 UI 帧。
-        Future<void>.delayed(const Duration(milliseconds: 180), () async {
-          await repo.insertTopicHistory(history);
-          if (mounted) {
-            ref.invalidate(historyTopicIdsProvider);
-          }
-        });
-      }
+      _recordHistory(repo, data);
       if (_treeMode && _maxPage > 1) {
         unawaited(_autoLoadTreePages(gen));
       }
@@ -442,6 +434,18 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _loading = false;
       });
     }
+  }
+
+  void _recordHistory(TopicRepository repo, TopicDetailData data) {
+    if (data.topic.tid == null || data.topic.tid! <= 0) return;
+    final history = data.topic.createHistory();
+    // 错开进场转场收尾与首帧楼层渲染，避免底层版块列表立即监听刷新抢占 UI 帧。
+    Future<void>.delayed(const Duration(milliseconds: 180), () async {
+      await repo.insertTopicHistory(history);
+      if (mounted) {
+        ref.invalidate(historyTopicIdsProvider);
+      }
+    });
   }
 
   Future<void> _loadNextPage() async {
@@ -689,12 +693,12 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         }
       } else {
         // 收藏夹选择器自己会给出成功/失败提示。
-        await showFavoriteFolderPicker(
+        final added = await showFavoriteFolderPicker(
           context: context,
           ref: ref,
           tid: widget.tid,
         );
-        if (mounted) setState(() => _isFavourited = true);
+        if (mounted && added) setState(() => _isFavourited = true);
       }
     } catch (e) {
       if (mounted) {
@@ -741,6 +745,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         ],
       ),
     );
+    ctrl.dispose();
     if (result != null && mounted) {
       await ref.read(settingsProvider.notifier).setUserNote(uid, result);
     }
@@ -776,7 +781,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
       quote: quote,
     );
     if (sent == true && mounted) {
-      await _loadPage(_maxPage);
+      await _loadPage(_maxPage, forceRefresh: true);
     }
   }
 
@@ -1335,9 +1340,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           if (d == null) continue;
           _pagesData[item.page] = d;
           if (item.page < _loadedStartPage) _loadedStartPage = item.page;
-          if (item.page > _loadedEndPage) _loadedEndPage = item.page;
           if (d.maxPage > _maxPage) _maxPage = d.maxPage;
           changed = true;
+        }
+        while (_pagesData.containsKey(_loadedEndPage + 1)) {
+          _loadedEndPage++;
         }
         if (changed) {
           _rebuildMergedCaches();
@@ -2027,6 +2034,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                 : () => _loadPage(
                                     _currentPage,
                                     scrollToOffset: _currentScrollOffset,
+                                    forceRefresh: true,
                                   ),
                             icon: _loading
                                 ? const SizedBox(

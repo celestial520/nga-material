@@ -103,7 +103,12 @@ class HupuAccount {
 
   static String? _extractUidFromU(String? uVal) {
     if (uVal == null || uVal.isEmpty) return null;
-    final decoded = Uri.decodeComponent(uVal);
+    String decoded;
+    try {
+      decoded = Uri.decodeComponent(uVal);
+    } on ArgumentError {
+      decoded = uVal;
+    }
     final match = RegExp(r'^(\d{4,12})').firstMatch(decoded);
     return match?.group(1);
   }

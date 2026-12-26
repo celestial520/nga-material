@@ -323,6 +323,8 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
 
     var done = 0;
     var okCount = 0;
+    var started = false;
+    var dialogClosed = false;
     final total = items.length;
 
     if (!mounted) return;
@@ -331,30 +333,41 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
       barrierDismissible: false,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) {
-          Future.microtask(() async {
-            if (done > 0 || _cancelBatch) return;
-            final dio = Dio();
-            for (var i = 0; i < total; i++) {
-              if (_cancelBatch) break;
+          if (!started) {
+            started = true;
+            Future.microtask(() async {
+              final dio = Dio();
               try {
-                final resp = await dio.get<List<int>>(
-                  items[i].url,
-                  options: Options(responseType: ResponseType.bytes),
-                );
-                final bytes = resp.data;
-                if (bytes != null && bytes.isNotEmpty) {
-                  await Gal.putImageBytes(
-                    Uint8List.fromList(bytes),
-                    name: 'hupu_${widget.tid ?? 'img'}_$i',
-                  );
-                  okCount++;
+                for (var i = 0; i < total; i++) {
+                  if (_cancelBatch) break;
+                  try {
+                    final resp = await dio.get<List<int>>(
+                      items[i].url,
+                      options: Options(responseType: ResponseType.bytes),
+                    );
+                    final bytes = resp.data;
+                    if (bytes != null && bytes.isNotEmpty) {
+                      await Gal.putImageBytes(
+                        Uint8List.fromList(bytes),
+                        name: 'hupu_${widget.tid ?? 'img'}_$i',
+                      );
+                      okCount++;
+                    }
+                  } catch (_) {}
+                  done = i + 1;
+                  if (!dialogClosed && dialogCtx.mounted) {
+                    setDialogState(() {});
+                  }
                 }
-              } catch (_) {}
-              done = i + 1;
-              if (dialogCtx.mounted) setDialogState(() {});
-            }
-            if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
-          });
+              } finally {
+                dio.close();
+              }
+              if (!dialogClosed && dialogCtx.mounted) {
+                dialogClosed = true;
+                Navigator.of(dialogCtx).pop();
+              }
+            });
+          }
 
           return AlertDialog(
             title: const Text('批量保存图片'),
@@ -371,7 +384,10 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
               TextButton(
                 onPressed: () {
                   _cancelBatch = true;
-                  Navigator.of(dialogCtx).pop();
+                  if (!dialogClosed && dialogCtx.mounted) {
+                    dialogClosed = true;
+                    Navigator.of(dialogCtx).pop();
+                  }
                 },
                 child: const Text('取消'),
               ),

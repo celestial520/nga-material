@@ -9,6 +9,7 @@ import '../../data/core/topic_parse_worker.dart';
 import '../../data/models/block.dart';
 import '../../data/models/forum.dart';
 import '../../data/models/topic.dart';
+import '../../data/sources/forum_source.dart';
 import '../../providers/app_providers.dart';
 import '../widgets/blocked_topic_tile.dart';
 import '../widgets/error_retry_view.dart';
@@ -319,7 +320,10 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
                               onRemove: () async {
                                 await ref
                                     .read(settingsProvider.notifier)
-                                    .removeBlockedTopic(rule.tid);
+                                    .removeBlockedTopic(
+                                      rule.tid,
+                                      source: ForumSource.nga,
+                                    );
                                 if (!mounted) return;
                                 setState(() => _expandedBlocked.remove(rule.tid));
                               },

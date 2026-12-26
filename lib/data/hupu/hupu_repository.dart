@@ -558,13 +558,24 @@ class HupuRepository {
           final msg = (decoded['msg'] ?? decoded['message'] ?? '')
               .toString()
               .trim();
+          final hasExplicitFailure =
+              result == 0 ||
+              result == false ||
+              (code != null &&
+                  code != 0 &&
+                  code != 200 &&
+                  code != '0' &&
+                  code != '200');
           final isOk =
-              status == 200 ||
-              status == '200' ||
-              code == 0 ||
-              code == 200 ||
-              result == 1 ||
-              result == true;
+              !hasExplicitFailure &&
+              (status == 200 ||
+                  status == '200' ||
+                  code == 0 ||
+                  code == 200 ||
+                  code == '0' ||
+                  code == '200' ||
+                  result == 1 ||
+                  result == true);
           if (isOk) {
             return HupuActionResult(
               success: true,

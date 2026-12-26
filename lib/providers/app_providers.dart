@@ -373,15 +373,24 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     final now = DateTime.now().millisecondsSinceEpoch;
     final next = [
       for (final r in state.blockedTopics)
-        if (r.tid != rule.tid && r.isActiveAt(now)) r,
+        if (!(r.tid == rule.tid &&
+                (r.source == rule.source ||
+                    r.source == null ||
+                    rule.source == null)) &&
+            r.isActiveAt(now))
+          r,
       rule,
     ];
     state = state.copyWith(blockedTopics: next);
     await _persistBlockedTopics(next);
   }
 
-  Future<void> removeBlockedTopic(int tid) async {
-    final next = state.blockedTopics.where((r) => r.tid != tid).toList();
+  Future<void> removeBlockedTopic(int tid, {ForumSource? source}) async {
+    final next = state.blockedTopics.where((r) {
+      if (r.tid != tid) return true;
+      if (source == null) return false;
+      return r.source != null && r.source != source;
+    }).toList();
     state = state.copyWith(blockedTopics: next);
     await _persistBlockedTopics(next);
   }
@@ -640,13 +649,27 @@ final settingsProvider =
       AppSettingsNotifier.new,
     );
 
-/// 生效中的主题屏蔽规则，按 tid 索引。
+/// 生效中的 NGA 主题屏蔽规则，按 tid 索引。
 final blockedTopicRulesProvider = Provider<Map<int, BlockedTopicRule>>((ref) {
   final rules = ref.watch(settingsProvider.select((s) => s.blockedTopics));
   final now = DateTime.now().millisecondsSinceEpoch;
   return {
     for (final rule in rules)
-      if (rule.isActiveAt(now)) rule.tid: rule,
+      if (rule.isActiveAt(now) && rule.matchesSource(ForumSource.nga))
+        rule.tid: rule,
+  };
+});
+
+/// 生效中的虎扑主题屏蔽规则，按数字 tid 索引。
+final hupuBlockedTopicRulesProvider = Provider<Map<int, BlockedTopicRule>>((
+  ref,
+) {
+  final rules = ref.watch(settingsProvider.select((s) => s.blockedTopics));
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return {
+    for (final rule in rules)
+      if (rule.isActiveAt(now) && rule.matchesSource(ForumSource.hupu))
+        rule.tid: rule,
   };
 });
 
@@ -751,6 +774,7 @@ class AccountNotifier extends AsyncNotifier<AccountState> {
   Future<void> saveCookies(String cookies) async {
     final repo = ref.read(userRepositoryProvider);
     await repo.saveLoginCookies(cookies);
+    ref.read(topicRepositoryProvider).clearTopicDetailCache();
     await refresh();
     ref.invalidate(favouriteForumsProvider);
   }
@@ -758,24 +782,28 @@ class AccountNotifier extends AsyncNotifier<AccountState> {
   Future<void> saveLogin(String uid, String cid, String username) async {
     final repo = ref.read(userRepositoryProvider);
     await repo.saveLogin(uid, cid, username);
+    ref.read(topicRepositoryProvider).clearTopicDetailCache();
     await refresh();
     ref.invalidate(favouriteForumsProvider);
   }
 
   Future<void> switchAccount(CacheUser user) async {
     await ref.read(userRepositoryProvider).setDefault(user);
+    ref.read(topicRepositoryProvider).clearTopicDetailCache();
     await refresh();
     ref.invalidate(favouriteForumsProvider);
   }
 
   Future<void> deleteAccount(CacheUser user) async {
     await ref.read(userRepositoryProvider).deleteCacheUser(user);
+    ref.read(topicRepositoryProvider).clearTopicDetailCache();
     await refresh();
     ref.invalidate(favouriteForumsProvider);
   }
 
   Future<void> logoutAll() async {
     await ref.read(userRepositoryProvider).quitAllLoginUsers();
+    ref.read(topicRepositoryProvider).clearTopicDetailCache();
     await refresh();
     ref.invalidate(favouriteForumsProvider);
   }
@@ -1032,6 +1060,7 @@ class HupuFavouriteBoardsNotifier extends Notifier<List<HupuBoard>> {
     final account = ref.read(hupuAccountProvider);
     if (account == null || !account.isValid) return 0;
     final remote = await ref.read(hupuRepositoryProvider).fetchFollowedBoards();
+    if (!ref.mounted) return 0;
     if (remote.isEmpty) return 0;
     final merged = dedupeHupuBoards([...remote, ...state]);
     await _persist(merged);
@@ -1187,6 +1216,7 @@ class HupuAccountNotifier extends Notifier<HupuAccount?> {
       throw ArgumentError('虎扑 Cookie 不能为空');
     }
     state = account;
+    ref.read(hupuRepositoryProvider).invalidateTopicDetailCache();
     await ref
         .read(appStorageProvider)
         .prefs
@@ -1210,6 +1240,7 @@ class HupuAccountNotifier extends Notifier<HupuAccount?> {
 
   Future<void> logout() async {
     state = null;
+    ref.read(hupuRepositoryProvider).invalidateTopicDetailCache();
     await ref.read(appStorageProvider).prefs.remove(_kPrefKey);
   }
 }

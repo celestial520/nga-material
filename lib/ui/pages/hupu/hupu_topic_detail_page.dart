@@ -64,7 +64,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   Object? _error;
   Object? _loadMoreError;
   int _page = 1;
+  int _loadedStartPage = 1;
   int _maxPage = 1;
+  int _loadGeneration = 0;
 
   bool _treeMode = false;
   bool _onlyOp = false;
@@ -109,6 +111,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       _replies = <HupuReply>[
         for (final pg in _offlinePages) ...pg.replies,
       ];
+      _loadedStartPage = _offlinePages.first.page;
       _page = _offlinePages.last.page;
       _maxPage = _offlinePages.last.maxPage < _offlinePages.length
           ? _offlinePages.length
@@ -129,6 +132,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       _detail = cached;
       _loadedPagesCache[startPage] = cached;
       _replies = List<HupuReply>.of(cached.replies);
+      _loadedStartPage = startPage;
       _page = startPage;
       _maxPage = cached.maxPage < startPage ? startPage : cached.maxPage;
       _loading = false;
@@ -162,10 +166,14 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     required int page,
     required bool reset,
     bool forceRefresh = false,
+    bool allowLeaveOffline = false,
   }) async {
+    if (_isOfflineMode && !allowLeaveOffline) return;
+    final gen = reset ? ++_loadGeneration : _loadGeneration;
     if (reset) {
       setState(() {
         _loading = true;
+        _loadingMore = false;
         _error = null;
         _loadMoreError = null;
         _jumpBackOffset = null;
@@ -185,13 +193,17 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
             page: page,
             forceRefresh: forceRefresh,
           );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       setState(() {
         _isOfflineMode = false;
         _loadedPagesCache[page] = data;
+        if (reset && forceRefresh) {
+          _lightedPids.clear();
+        }
         if (reset || _detail == null) {
           _detail = data;
           _replies = List<HupuReply>.of(data.replies);
+          _loadedStartPage = page;
         } else {
           final seen = {for (final r in _replies) r.pid};
           _replies = [
@@ -207,7 +219,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       });
       _recordHistoryIfNeeded(_detail ?? data, page: page);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       setState(() {
         if (reset) {
           _error = e;
@@ -325,7 +337,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   }
 
   void _jumpToTop() {
-    if (_page != 1) {
+    if (!_isOfflineMode && _loadedStartPage > 1) {
       _load(page: 1, reset: true);
       return;
     }
@@ -1084,7 +1096,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       case 'save_offline':
         _saveOfflineTopic();
       case 'open_online':
-        _load(page: 1, reset: true, forceRefresh: true);
+        _load(page: 1, reset: true, forceRefresh: true, allowLeaveOffline: true);
       case 'copy_op':
         if (_detail != null) {
           final plain = HupuParser.extractPlainText(_detail!.contentHtml);
@@ -1249,7 +1261,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
               icon: Icons.vertical_align_top,
               label: '回到第 1 页主楼',
             ),
-            if (_maxPage > 1)
+            if (_maxPage > 1 && !_isOfflineMode)
               const SpringPopupMenuItem(
                 value: 'jump_page',
                 icon: Icons.find_in_page_outlined,
@@ -1462,7 +1474,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                               ),
                             ),
                             const Spacer(),
-                            if (_maxPage > 1)
+                            if (_maxPage > 1 && !_isOfflineMode)
                               TextButton.icon(
                                 onPressed: _showPageJumpSheet,
                                 style: TextButton.styleFrom(
@@ -1635,14 +1647,17 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                               IconButton(
                                 tooltip: '上一页',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: _page > 1 && !_loading
+                                onPressed:
+                                    !_isOfflineMode && _page > 1 && !_loading
                                     ? () => _load(page: _page - 1, reset: true)
                                     : null,
                                 icon: const Icon(Icons.chevron_left, size: 20),
                               ),
                               InkWell(
                                 borderRadius: BorderRadius.circular(14),
-                                onTap: _maxPage > 1 ? _showPageJumpSheet : null,
+                                onTap: !_isOfflineMode && _maxPage > 1
+                                    ? _showPageJumpSheet
+                                    : null,
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
@@ -1659,7 +1674,10 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                               IconButton(
                                 tooltip: '下一页',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: _page < _maxPage && !_loading
+                                onPressed:
+                                    !_isOfflineMode &&
+                                        _page < _maxPage &&
+                                        !_loading
                                     ? () => _load(page: _page + 1, reset: true)
                                     : null,
                                 icon: const Icon(Icons.chevron_right, size: 20),
@@ -1667,7 +1685,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                               IconButton(
                                 tooltip: '刷新当前页',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: _loading
+                                onPressed: _isOfflineMode || _loading
                                     ? null
                                     : () => _load(
                                         page: _page,
@@ -2517,7 +2535,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         ),
       );
     }
-    if (_page < _maxPage) {
+    if (_page < _maxPage && !_isOfflineMode) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Center(

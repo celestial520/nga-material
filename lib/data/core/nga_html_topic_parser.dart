@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:html_unescape/html_unescape.dart';
 
@@ -125,6 +126,7 @@ class NgaHtmlTopicParser {
 
     final allPostArgs = _extractPostArgCalls(html);
     final replyMap = <String, Reply>{};
+    final domIdxByLou = <int, int>{};
 
     for (final args in allPostArgs) {
       if (args.length < 16) continue;
@@ -135,7 +137,9 @@ class NgaHtmlTopicParser {
       final contentRef = args[3];
       final idxMatch = _domIdIndexRegex.firstMatch(contentRef);
       final idx = idxMatch != null ? int.tryParse(idxMatch.group(1)!) : lou;
-      final content = (idx != null ? contentByIdx[idx] : null) ?? '';
+      final domIdx = idx ?? lou;
+      domIdxByLou[lou] = domIdx;
+      final content = contentByIdx[domIdx] ?? '';
       final pid = int.tryParse(_stripQuotes(args[10])) ?? (lou == 0 ? 0 : null);
       final type = int.tryParse(_stripQuotes(args[11]));
       final authorId = int.tryParse(_stripQuotes(args[13]));
@@ -149,7 +153,7 @@ class NgaHtmlTopicParser {
       final score2 =
           scoreParts.length > 2 ? int.tryParse(scoreParts[2]) : null;
       final alterInfo = args.length > 18 ? _stripQuotes(args[18]) : null;
-      final replySubject = idx != null ? (subjectByIdx[idx] ?? '') : '';
+      final replySubject = subjectByIdx[domIdx] ?? '';
 
       final reply = Reply(
         content: content,
@@ -166,7 +170,7 @@ class NgaHtmlTopicParser {
         lou: lou,
         postDateTimestamp: timestamp,
         commentList: const [],
-        attachmentList: _parseAttachments(html, lou),
+        attachmentList: _parseAttachments(html, domIdx),
       );
       replyMap['$lou'] = reply;
     }
@@ -183,11 +187,14 @@ class NgaHtmlTopicParser {
     for (final reply in replyMap.values) {
       final parentPid = reply.pid;
       if (parentPid == null) continue;
+      final replyLou = reply.lou ?? 0;
       final comments = _parseComments(
         html,
         allPostArgs,
+        document: document,
         parentPid: parentPid,
-        lou: reply.lou ?? 0,
+        lou: replyLou,
+        domIdx: domIdxByLou[replyLou] ?? replyLou,
         tid: parsedTid,
         fid: fid,
       );
@@ -363,19 +370,37 @@ class NgaHtmlTopicParser {
   static List<Reply> _parseComments(
     String html,
     List<List<String>> allPostArgs, {
+    required html_dom.Document document,
     required int parentPid,
     required int lou,
+    required int domIdx,
     int? tid,
     int? fid,
   }) {
-    final startIdx = html.indexOf('comment_for_$parentPid');
-    if (startIdx < 0) return const [];
-    // 容器边界优先取楼层签名锚点，避免正文里的普通文本被误当作结束位置。
-    var endIdx = html.length;
-    var signIdx = html.indexOf("id='postsign$lou'", startIdx);
-    if (signIdx < 0) signIdx = html.indexOf('id="postsign$lou"', startIdx);
-    if (signIdx >= 0) endIdx = signIdx;
-    final segment = html.substring(startIdx, endIdx);
+    final domContainer = document.getElementById('comment_for_$parentPid');
+    final String segment;
+    if (domContainer != null) {
+      segment = domContainer.innerHtml;
+    } else {
+      final startIdx = html.indexOf('comment_for_$parentPid');
+      if (startIdx < 0) return const [];
+      // 兜底边界：取最近的 postsign / 下一个 comment_for_ / 下一个 postcontent，避免跨楼串入贴条。
+      var endIdx = html.length;
+      for (final marker in [
+        "id='postsign$domIdx'",
+        'id="postsign$domIdx"',
+        "id='postsign$lou'",
+        'id="postsign$lou"',
+        'comment_for_',
+        'id=\'postcontent',
+        'id="postcontent',
+      ]) {
+        final searchFrom = marker == 'comment_for_' ? startIdx + 12 : startIdx;
+        final pos = html.indexOf(marker, searchFrom);
+        if (pos >= 0 && pos < endIdx) endIdx = pos;
+      }
+      segment = html.substring(startIdx, endIdx);
+    }
 
     final cpids = <int>[];
     for (final m in _commentPosterRegex.allMatches(segment)) {
@@ -386,7 +411,10 @@ class NgaHtmlTopicParser {
 
     final result = <Reply>[];
     for (final cpid in cpids) {
-      final content = _extractCommentContent(segment, cpid);
+      final domComment = document.getElementById('postcomment_$cpid');
+      final content = domComment != null
+          ? _unescape.convert(domComment.innerHtml).trim()
+          : _extractCommentContent(segment, cpid);
       if (content.isEmpty) continue;
       final replyTime = _extractCommentTime(segment, cpid);
 

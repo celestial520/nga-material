@@ -115,9 +115,11 @@ Future<bool?> showImportHupuCookiesDialog(
                   Navigator.of(ctx).pop(true);
                 }
               } catch (e) {
-                setState(() {
-                  errorText = e is FormatException ? e.message : '导入失败：$e';
-                });
+                if (ctx.mounted) {
+                  setState(() {
+                    errorText = e is FormatException ? e.message : '导入失败：$e';
+                  });
+                }
               }
             },
             child: const Text('保存并启用'),
@@ -125,7 +127,10 @@ Future<bool?> showImportHupuCookiesDialog(
         ],
       ),
     ),
-  );
+  ).whenComplete(() {
+    cookieCtrl.dispose();
+    nameCtrl.dispose();
+  });
 }
 
 /// 虎扑网页登录页：
@@ -153,6 +158,7 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
   bool _preparing = true;
   bool _loading = true;
   bool _handledLogin = false;
+  bool _capturingCookies = false;
 
   Uri get _currentLoginUri =>
       _mode == HupuLoginMode.desktop ? _desktopLoginUri : _mobileLoginUri;
@@ -214,7 +220,10 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
   }
 
   Future<void> _tryCaptureHupuCookies(WebUri? url) async {
-    if (_handledLogin || url == null || !isHupuHost(url.host)) return;
+    if (_handledLogin || _capturingCookies || url == null || !isHupuHost(url.host)) {
+      return;
+    }
+    _capturingCookies = true;
     try {
       final cookieManager = CookieManager.instance();
       final collected = <String, String>{};
@@ -241,6 +250,7 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
           .join('; ');
       final account = HupuAccount.parseFromCookieString(header);
       if (account == null) return;
+      if (_handledLogin || !mounted) return;
 
       _handledLogin = true;
       await ref.read(hupuAccountProvider.notifier).saveAccount(account);
@@ -251,7 +261,10 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
         );
         Navigator.of(context).pop(true);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _capturingCookies = false;
+    }
   }
 
   @override

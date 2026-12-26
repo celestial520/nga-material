@@ -95,6 +95,7 @@ class _FavouritesHistoryPageState extends ConsumerState<FavouritesHistoryPage> {
     if (isTwoPane) {
       setState(() {
         _selected = (tid: tid, fid: fid, subject: subject, authorId: null);
+        _selectedOffline = null;
       });
     } else {
       Navigator.of(context).push(
@@ -320,6 +321,9 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
   String? _folderId;
   List<FavoriteFolder> _folders = const [];
   int _page = 1;
+  int _loadGen = 0;
+  String? _lastUid;
+  final Map<int, int> _topicPageMap = {};
   List<Topic> _topics = const [];
   bool _loadingMore = false;
   bool _hasMore = false;
@@ -329,6 +333,7 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    _lastUid = ref.read(accountProvider).value?.activeUser?.uid;
     _loadFolders();
     _reload();
   }
@@ -368,8 +373,12 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
   }
 
   void _reload() {
+    _loadGen++;
     _page = 1;
     _topics = const [];
+    _topicPageMap.clear();
+    _loadingMore = false;
+    _hasMore = false;
     _future = ref
         .read(topicRepositoryProvider)
         .getFavouriteTopicList(1, folderId: _folderId);
@@ -377,27 +386,31 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
+    final gen = _loadGen;
     final nextPage = _page + 1;
     setState(() => _loadingMore = true);
     try {
       final data = await ref
           .read(topicRepositoryProvider)
           .getFavouriteTopicList(nextPage, folderId: _folderId);
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       final existing = _topics.map((t) => t.tid).toSet();
       final merged = <Topic>[..._topics];
       for (final t in data.topics) {
         if (t.tid != null && existing.contains(t.tid)) continue;
+        if (t.tid != null) _topicPageMap[t.tid!] = nextPage;
         merged.add(t);
       }
       setState(() {
         _topics = List.unmodifiable(merged);
         _page = nextPage;
-        _hasMore = data.topics.isNotEmpty && nextPage < data.maxPage;
+        _hasMore =
+            data.topics.isNotEmpty &&
+            (data.maxPage == 0 || nextPage < data.maxPage);
         _loadingMore = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && gen == _loadGen) setState(() => _loadingMore = false);
     }
   }
 
@@ -405,9 +418,12 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
     final tid = topic.tid;
     if (tid == null) return;
     final folderId = _folderId;
+    final itemPage = _topicPageMap[tid] ?? 1;
     try {
       if (folderId == null || folderId.isEmpty) {
-        await ref.read(topicRepositoryProvider).deleteFavouriteTopic(tid, _page);
+        await ref
+            .read(topicRepositoryProvider)
+            .deleteFavouriteTopic(tid, itemPage);
       } else {
         await ref
             .read(topicRepositoryProvider)
@@ -429,6 +445,17 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(accountProvider).value?.activeUser;
+    final currentUid = user?.uid;
+    if (currentUid != _lastUid) {
+      _lastUid = currentUid;
+      if (currentUid != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _loadFolders();
+          setState(_reload);
+        });
+      }
+    }
     if (user == null) {
       return const Center(child: Text('请先登录后查看云端收藏帖子'));
     }
@@ -450,6 +477,9 @@ class _FavouriteTopicsTabState extends ConsumerState<_FavouriteTopicsTab>
         }
         if (snap.hasData && _page == 1) {
           _topics = snap.data!.topics;
+          for (final t in _topics) {
+            if (t.tid != null) _topicPageMap[t.tid!] = 1;
+          }
           _hasMore = snap.data!.topics.isNotEmpty &&
               (snap.data!.maxPage == 0 || 1 < snap.data!.maxPage);
         }

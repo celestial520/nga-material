@@ -1,4 +1,4 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_icon_service.dart';
@@ -439,7 +439,10 @@ class BlocklistSettingsPage extends ConsumerWidget {
                   ),
                   trailing: IconButton(
                     tooltip: '解除屏蔽',
-                    onPressed: () => notifier.removeBlockedTopic(rule.tid),
+                    onPressed: () => notifier.removeBlockedTopic(
+                      rule.tid,
+                      source: rule.source,
+                    ),
                     icon: const Icon(Icons.delete_outline, size: 20),
                   ),
                 ),

@@ -93,6 +93,11 @@ class TopicRepository {
     _detailCache.removeWhere((k, _) => k.startsWith(prefix));
   }
 
+  /// 清空全部帖子详情内存缓存（切换账号或退出登录时调用）。
+  void clearTopicDetailCache() {
+    _detailCache.clear();
+  }
+
   /// 点击帖子瞬间触发预取，与 [getTopicDetail] 自动合并为同一次请求，绝不重复发包。
   void prefetchTopicDetail(int tid, {int page = 1, int? authorId}) {
     if (getCachedTopicDetail(tid, page, authorId: authorId) != null) return;
@@ -608,8 +613,8 @@ class TopicRepository {
         '&action=new'
         '&post_subject=${code_utils.urlEncodeGbk(subject)}'
         '&fid=$fid${isAnonymous ? '&anony=1' : ''}'
-        '${attachments.isNotEmpty ? '&attachments=$attachments' : ''}'
-        '${attachmentsCheck.isNotEmpty ? '&attachments_check=$attachmentsCheck' : ''}';
+        '${attachments.isNotEmpty ? '&attachments=${Uri.encodeQueryComponent(attachments)}' : ''}'
+        '${attachmentsCheck.isNotEmpty ? '&attachments_check=${Uri.encodeQueryComponent(attachmentsCheck)}' : ''}';
     return _submitPostForm(postData);
   }
 
@@ -621,7 +626,7 @@ class TopicRepository {
     bool isAnonymous = false,
     String attachments = '',
     String attachmentsCheck = '',
-  }) {
+  }) async {
     final postData =
         'step=2'
         '&post_content=${code_utils.urlEncodeGbk(content)}'
@@ -629,9 +634,11 @@ class TopicRepository {
         '&action=reply'
         '&post_subject=${code_utils.urlEncodeGbk(subject)}'
         '&fid=$fid${isAnonymous ? '&anony=1' : ''}'
-        '${attachments.isNotEmpty ? '&attachments=$attachments' : ''}'
-        '${attachmentsCheck.isNotEmpty ? '&attachments_check=$attachmentsCheck' : ''}';
-    return _submitPostForm(postData);
+        '${attachments.isNotEmpty ? '&attachments=${Uri.encodeQueryComponent(attachments)}' : ''}'
+        '${attachmentsCheck.isNotEmpty ? '&attachments_check=${Uri.encodeQueryComponent(attachmentsCheck)}' : ''}';
+    final result = await _submitPostForm(postData);
+    invalidateTopicDetailCache(tid);
+    return result;
   }
 
   Future<String> _submitPostForm(String postData) async {

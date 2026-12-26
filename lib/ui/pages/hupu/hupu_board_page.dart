@@ -45,6 +45,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   bool _loadingMore = false;
   bool _hasMore = true;
   bool _sortByHot = false;
+  int _loadGeneration = 0;
   int _page = 1;
   Object? _error;
   Object? _loadMoreError;
@@ -77,9 +78,11 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   }
 
   Future<void> _load({required int page, required bool reset}) async {
+    final gen = reset ? ++_loadGeneration : _loadGeneration;
     if (reset) {
       setState(() {
         _loading = true;
+        _loadingMore = false;
         _error = null;
         _loadMoreError = null;
       });
@@ -99,7 +102,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
             boardName: widget.title,
             sortByHot: _sortByHot,
           );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
       setState(() {
         if (reset) {
           _topics = result.topics;
@@ -117,7 +120,14 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
         _loadingMore = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGeneration) return;
+      if (reset && _topics.isNotEmpty) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('刷新失败：$e')),
+        );
+        return;
+      }
       setState(() {
         if (reset) {
           _error = e;
@@ -136,14 +146,17 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   }
 
   Future<void> _toggleBoardFavourite() async {
-    final preset = kHupuDefaultBoards.where((b) => b.slug == widget.slug);
+    final normalizedSlug = normalizeHupuBoardSlug(widget.slug);
+    final preset = kHupuDefaultBoards.where(
+      (b) => normalizeHupuBoardSlug(b.slug) == normalizedSlug,
+    );
     final board = preset.isNotEmpty
         ? preset.first
         : HupuBoard(
-            slug: widget.slug,
+            slug: normalizedSlug,
             name: widget.title,
             category: '自定义',
-            description: 'bbs.hupu.com/${widget.slug}',
+            description: 'bbs.hupu.com/$normalizedSlug',
           );
     final added = await ref
         .read(hupuFavouriteBoardsProvider.notifier)
@@ -257,7 +270,11 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                   postDate: topic.postTimestamp,
                   lastPost: topic.postTimestamp,
                 );
-                final rule = await showBlockTopicSheet(context, adapter);
+                final rule = await showBlockTopicSheet(
+                  context,
+                  adapter,
+                  source: ForumSource.hupu,
+                );
                 if (rule == null || !mounted) return;
                 await ref
                     .read(settingsProvider.notifier)
@@ -394,10 +411,13 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final favBoards = ref.watch(hupuFavouriteBoardsProvider);
-    final isFav = favBoards.any((b) => b.slug == widget.slug);
+    final normalizedSlug = normalizeHupuBoardSlug(widget.slug);
+    final isFav = favBoards.any(
+      (b) => normalizeHupuBoardSlug(b.slug) == normalizedSlug,
+    );
     final visitedIds = ref.watch(hupuVisitedTopicIdsProvider);
     final blockMatcher = ref.watch(blockMatcherProvider);
-    final blockedTopicMap = ref.watch(blockedTopicRulesProvider);
+    final blockedTopicMap = ref.watch(hupuBlockedTopicRulesProvider);
 
     final visibleTopics = _topics.where((t) {
       final numTid = int.tryParse(t.tid);
@@ -515,7 +535,10 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                               ),
                               onRemove: () => ref
                                   .read(settingsProvider.notifier)
-                                  .removeBlockedTopic(topicRule.tid),
+                                  .removeBlockedTopic(
+                                    topicRule.tid,
+                                    source: ForumSource.hupu,
+                                  ),
                             );
                           }
 
