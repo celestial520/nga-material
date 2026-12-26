@@ -167,6 +167,10 @@ void main() {
       expect(find.text('数码区'), findsOneWidget);
       expect(find.text('虎扑 · 数码区'), findsNothing);
       expect(find.byTooltip('刷新'), findsNothing);
+      // 'digital' 默认已收藏，渲染实心心形图标，点击可取消收藏切换为空心心形
+      expect(find.byIcon(Icons.favorite), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.favorite));
+      await tester.pumpAndSettle();
       expect(find.byIcon(Icons.favorite_border), findsOneWidget);
       expect(
         find.ancestor(
