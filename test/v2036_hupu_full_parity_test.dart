@@ -137,7 +137,7 @@ void main() {
         await tester.tap(find.byTooltip('切换为热门帖子'));
         await tester.pumpAndSettle();
         expect(repo.lastSortByHot, isTrue);
-        expect(find.text('虎扑 · 数码区（热门）'), findsOneWidget);
+        expect(find.text('数码区（热门）'), findsOneWidget);
 
         // 长按帖子弹出快捷操作并屏蔽作者
         await tester.longPress(find.text('包含屏蔽广告词的帖子'));

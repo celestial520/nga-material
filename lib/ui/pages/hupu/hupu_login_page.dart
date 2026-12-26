@@ -49,88 +49,123 @@ Future<bool?> showImportHupuCookiesDialog(
   BuildContext context,
   WidgetRef ref,
 ) {
-  final cookieCtrl = TextEditingController();
-  final nameCtrl = TextEditingController();
-  String? errorText;
-
   return showDialog<bool>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => AlertDialog(
-        title: const Text('导入虎扑 Cookies'),
-        content: SingleChildScrollView(
+    builder: (_) => const _ImportHupuCookiesDialog(),
+  );
+}
+
+class _ImportHupuCookiesDialog extends ConsumerStatefulWidget {
+  const _ImportHupuCookiesDialog();
+
+  @override
+  ConsumerState<_ImportHupuCookiesDialog> createState() =>
+      _ImportHupuCookiesDialogState();
+}
+
+class _ImportHupuCookiesDialogState
+    extends ConsumerState<_ImportHupuCookiesDialog> {
+  final TextEditingController _cookieCtrl = TextEditingController();
+  final TextEditingController _nameCtrl = TextEditingController();
+  String? _errorText;
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _cookieCtrl.dispose();
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+    try {
+      await ref
+          .read(hupuAccountProvider.notifier)
+          .saveCookieString(
+            _cookieCtrl.text,
+            username: _nameCtrl.text.trim(),
+          );
+      unawaited(ref.read(hupuFavouriteBoardsProvider.notifier).syncRemote());
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorText = e is FormatException ? e.message : '导入失败：$e';
+          _submitting = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('导入虎扑 Cookies'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 '在系统浏览器登录 m.hupu.com 或 bbs.hupu.com 后，复制请求头中的 Cookie 字符串粘贴到下方。虎扑凭证与 NGA 严格隔离，不会上传或导出到配置备份。',
-                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
-                controller: nameCtrl,
+                controller: _nameCtrl,
+                enabled: !_submitting,
                 decoration: const InputDecoration(
                   labelText: '昵称备注（可选）',
                   hintText: '例如：虎扑主号',
-                  border: OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
-                controller: cookieCtrl,
+                controller: _cookieCtrl,
+                enabled: !_submitting,
                 maxLines: 4,
                 minLines: 3,
                 decoration: InputDecoration(
                   labelText: '虎扑 Cookie 字符串',
                   hintText: 'u=...; us=...; _dacevid3=...',
-                  border: const OutlineInputBorder(),
-                  errorText: errorText,
+                  errorText: _errorText,
                 ),
               ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await ref
-                    .read(hupuAccountProvider.notifier)
-                    .saveCookieString(
-                      cookieCtrl.text,
-                      username: nameCtrl.text.trim(),
-                    );
-                unawaited(
-                  ref.read(hupuFavouriteBoardsProvider.notifier).syncRemote(),
-                );
-                if (ctx.mounted) {
-                  Navigator.of(ctx).pop(true);
-                }
-              } catch (e) {
-                if (ctx.mounted) {
-                  setState(() {
-                    errorText = e is FormatException ? e.message : '导入失败：$e';
-                  });
-                }
-              }
-            },
-            child: const Text('保存并启用'),
-          ),
-        ],
       ),
-    ),
-  ).whenComplete(() {
-    cookieCtrl.dispose();
-    nameCtrl.dispose();
-  });
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: _submitting
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('导入并登录'),
+        ),
+      ],
+    );
+  }
 }
 
 /// 虎扑网页登录页：
@@ -279,9 +314,10 @@ class _HupuLoginPageState extends ConsumerState<HupuLoginPage> {
             onPressed: _openInExternalBrowser,
             icon: const Icon(Icons.open_in_new, size: 20),
           ),
-          TextButton(
+          TextButton.icon(
             onPressed: _showImportDialog,
-            child: const Text('导入Cookie'),
+            icon: const Icon(Icons.cookie_outlined, size: 18),
+            label: const Text('导入Cookie'),
           ),
         ],
       ),

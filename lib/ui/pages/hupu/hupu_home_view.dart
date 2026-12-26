@@ -28,22 +28,38 @@ List<HupuBoard> reorderHupuBoardsBySlug(
 /// 虎扑首页内容视图（与 NGA 首页结构一致）：
 /// - Tab 1：我的版块（步行街热榜默认置顶，支持长按拖拽排序与取消收藏）
 /// - Tab 2：全部版块（按分类展示 + 关键词搜索 + 星标一键收藏）
-class HupuHomeBody extends StatelessWidget {
+class HupuHomeBody extends StatefulWidget {
   const HupuHomeBody({super.key});
 
   @override
+  State<HupuHomeBody> createState() => _HupuHomeBodyState();
+}
+
+class _HupuHomeBodyState extends State<HupuHomeBody> {
+  bool _isEditingBoards = false;
+
+  @override
   Widget build(BuildContext context) {
-    return const TabBarView(
+    return TabBarView(
+      physics: _isEditingBoards ? const NeverScrollableScrollPhysics() : null,
       children: [
-        _HupuMyBoardsTab(),
-        _HupuAllBoardsTab(),
+        _HupuMyBoardsTab(
+          onEditingChanged: (editing) {
+            if (mounted && _isEditingBoards != editing) {
+              setState(() => _isEditingBoards = editing);
+            }
+          },
+        ),
+        const _HupuAllBoardsTab(),
       ],
     );
   }
 }
 
 class _HupuMyBoardsTab extends ConsumerStatefulWidget {
-  const _HupuMyBoardsTab();
+  const _HupuMyBoardsTab({this.onEditingChanged});
+
+  final ValueChanged<bool>? onEditingChanged;
 
   @override
   ConsumerState<_HupuMyBoardsTab> createState() => _HupuMyBoardsTabState();
@@ -140,6 +156,7 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
       _draggingSlug = null;
       _lastSwapAt = null;
     });
+    widget.onEditingChanged?.call(true);
   }
 
   Future<void> _finishEditMode() async {
@@ -151,6 +168,7 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
       _draggingSlug = null;
       _lastSwapAt = null;
     });
+    widget.onEditingChanged?.call(false);
     if (ordered != null) {
       await ref.read(hupuFavouriteBoardsProvider.notifier).reorder(ordered);
     }
@@ -225,39 +243,41 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
     final activeBoards = _editing ? (_draft ?? savedBoards) : savedBoards;
 
     if (activeBoards.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.star_border_rounded,
-                size: 48,
+      return RefreshIndicator(
+        onRefresh: _syncRemoteBoards,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 80),
+          children: [
+            Icon(
+              Icons.favorite_border,
+              size: 48,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '还没有收藏的虎扑版块',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '去「全部版块」点亮收藏，或点击右上角 + 添加任意版块',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
-              const SizedBox(height: 12),
-              Text(
-                '还没有收藏的虎扑版块',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '去「全部版块」点亮星标，或点击右上角 + 添加任意版块',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              if (_editing) ...[
-                const SizedBox(height: 14),
-                FilledButton.tonal(
+            ),
+            if (_editing) ...[
+              const SizedBox(height: 14),
+              Center(
+                child: FilledButton.tonal(
                   onPressed: _finishEditMode,
                   child: const Text('完成编辑'),
                 ),
-              ],
+              ),
             ],
-          ),
+          ],
         ),
       );
     }
@@ -266,17 +286,22 @@ class _HupuMyBoardsTabState extends ConsumerState<_HupuMyBoardsTab>
       children: [
         if (_editing)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: scheme.secondaryContainer.withValues(alpha: 0.45),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            color: scheme.secondaryContainer.withValues(alpha: 0.65),
             child: Row(
               children: [
-                Icon(Icons.drag_indicator, size: 18, color: scheme.primary),
+                Icon(
+                  Icons.drag_indicator,
+                  size: 18,
+                  color: scheme.onSecondaryContainer,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '按住卡片拖动调整顺序，点击角标移出',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -516,7 +541,7 @@ class _HupuAllBoardsTabState extends ConsumerState<_HupuAllBoardsTab>
         ),
         if (_keyword.trim().isEmpty) ...[
           SizedBox(
-            height: 48,
+            height: 52,
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               scrollDirection: Axis.horizontal,
@@ -772,7 +797,7 @@ class _HupuBoardIconBox extends StatelessWidget {
       height: 34,
       decoration: BoxDecoration(
         color: bgColor,
-        shape: BoxShape.circle,
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: borderColor, width: 1),
       ),
       alignment: Alignment.center,
@@ -918,81 +943,21 @@ class _HupuBoardCard extends StatelessWidget {
   }
 }
 
-/// 弹窗输入任意虎扑版块 slug（如 `bxj`、`digital`、`lol`）快速直达，可选一键收藏。
+/// 底部面板输入任意虎扑版块 slug（如 `bxj`、`digital`、`lol`）快速直达，可选一键收藏。
 Future<void> showOpenCustomHupuBoardDialog(
   BuildContext context, {
   WidgetRef? ref,
 }) async {
-  final slugCtrl = TextEditingController();
-  final nameCtrl = TextEditingController();
-  var addToFav = true;
-
-  final result = await showDialog<({String slug, String name, bool fav})>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) => AlertDialog(
-        title: const Text('添加或打开虎扑版块'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: slugCtrl,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '版块路径标识',
-                hintText: '例如 bxj、digital、lol、nba',
-                prefixText: 'bbs.hupu.com/',
-              ),
-              onSubmitted: (_) {
-                final s = slugCtrl.text.trim();
-                if (s.isNotEmpty) {
-                  Navigator.of(ctx).pop((
-                    slug: s,
-                    name: nameCtrl.text.trim(),
-                    fav: addToFav,
-                  ));
-                }
-              },
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(
-                labelText: '显示名称（可选）',
-                hintText: '留空默认使用路径标识',
-              ),
-            ),
-            if (ref != null) ...[
-              const SizedBox(height: 6),
-              CheckboxListTile(
-                value: addToFav,
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('同时收藏到我的收藏'),
-                onChanged: (v) => setDialogState(() => addToFav = v ?? true),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop((
-              slug: slugCtrl.text.trim(),
-              name: nameCtrl.text.trim(),
-              fav: addToFav,
-            )),
-            child: const Text('进入'),
-          ),
-        ],
-      ),
-    ),
-  );
-  slugCtrl.dispose();
-  nameCtrl.dispose();
+  final result =
+      await showModalBottomSheet<({String slug, String name, bool fav})>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        sheetAnimationStyle: AppMotion.sheetAnimationStyle,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        builder: (_) => _AddHupuBoardSheet(hasRef: ref != null),
+      );
   if (result == null || result.slug.isEmpty || !context.mounted) return;
   final displayName = result.name.isNotEmpty ? result.name : result.slug;
   if (result.fav && ref != null) {
@@ -1006,4 +971,101 @@ Future<void> showOpenCustomHupuBoardDialog(
       builder: (_) => HupuBoardPage(slug: result.slug, title: displayName),
     ),
   );
+}
+
+class _AddHupuBoardSheet extends StatefulWidget {
+  const _AddHupuBoardSheet({required this.hasRef});
+
+  final bool hasRef;
+
+  @override
+  State<_AddHupuBoardSheet> createState() => _AddHupuBoardSheetState();
+}
+
+class _AddHupuBoardSheetState extends State<_AddHupuBoardSheet> {
+  final TextEditingController _slugCtrl = TextEditingController();
+  final TextEditingController _nameCtrl = TextEditingController();
+  bool _addToFav = true;
+
+  @override
+  void dispose() {
+    _slugCtrl.dispose();
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final s = _slugCtrl.text.trim();
+    if (s.isEmpty) return;
+    Navigator.of(context).pop((
+      slug: s,
+      name: _nameCtrl.text.trim(),
+      fav: _addToFav,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '添加或打开虎扑版块',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _slugCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '版块路径标识',
+              hintText: '例如 bxj、digital、lol、nba',
+              prefixText: 'bbs.hupu.com/',
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(
+              labelText: '显示名称（可选）',
+              hintText: '留空默认使用路径标识',
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (widget.hasRef) ...[
+            const SizedBox(height: 6),
+            CheckboxListTile(
+              value: _addToFav,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('同时收藏到我的收藏'),
+              onChanged: (v) => setState(() => _addToFav = v ?? true),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('取消'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _submit,
+                child: const Text('进入'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

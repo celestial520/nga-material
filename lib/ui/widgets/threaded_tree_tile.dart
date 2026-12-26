@@ -102,7 +102,7 @@ class ThreadedTreeTile extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         CustomPaint(
-          painter: _ThreadedTreeGutterPainter(
+          painter: ThreadedTreeGutterPainter(
             depth: node.depth,
             hasChildren: node.hasChildren,
             isLastSibling: node.isLastSibling,
@@ -129,8 +129,8 @@ class ThreadedTreeTile extends StatelessWidget {
   }
 }
 
-class _ThreadedTreeGutterPainter extends CustomPainter {
-  const _ThreadedTreeGutterPainter({
+class ThreadedTreeGutterPainter extends CustomPainter {
+  const ThreadedTreeGutterPainter({
     required this.depth,
     required this.hasChildren,
     required this.isLastSibling,
@@ -224,7 +224,7 @@ class _ThreadedTreeGutterPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ThreadedTreeGutterPainter oldDelegate) {
+  bool shouldRepaint(covariant ThreadedTreeGutterPainter oldDelegate) {
     if (depth != oldDelegate.depth ||
         hasChildren != oldDelegate.hasChildren ||
         isLastSibling != oldDelegate.isLastSibling ||

@@ -13,6 +13,7 @@ import '../../../data/hupu/hupu_models.dart';
 import '../../../data/hupu/hupu_parser.dart';
 import '../../../data/hupu/hupu_tree_builder.dart';
 import '../../../providers/app_providers.dart';
+import '../../widgets/threaded_tree_tile.dart';
 
 /// 虎扑脉络树单行容器（视觉与 NGA `ThreadedTreeTile` 保持完全一致：连续分支竖线、圆角拐角与实心圆点）。
 class HupuThreadedTreeTile extends StatelessWidget {
@@ -48,7 +49,7 @@ class HupuThreadedTreeTile extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         CustomPaint(
-          painter: _HupuTreeGutterPainter(
+          painter: ThreadedTreeGutterPainter(
             depth: node.depth,
             hasChildren: node.hasChildren,
             isLastSibling: node.isLastSibling,
@@ -72,106 +73,6 @@ class HupuThreadedTreeTile extends StatelessWidget {
           ),
       ],
     );
-  }
-}
-
-class _HupuTreeGutterPainter extends CustomPainter {
-  const _HupuTreeGutterPainter({
-    required this.depth,
-    required this.hasChildren,
-    required this.isLastSibling,
-    required this.ancestorHasMore,
-    required this.lineColor,
-    required this.dotColor,
-    required this.leftMargin,
-    required this.gutterStep,
-    required this.dotRadius,
-  });
-
-  final int depth;
-  final bool hasChildren;
-  final bool isLastSibling;
-  final List<bool> ancestorHasMore;
-  final Color lineColor;
-  final Color dotColor;
-  final double leftMargin;
-  final double gutterStep;
-  final double dotRadius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final linePaint = Paint()
-      ..color = lineColor
-      ..strokeWidth = 1.4
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final dotPaint = Paint()
-      ..color = dotColor
-      ..style = PaintingStyle.fill;
-
-    const anchorY = 26.0;
-
-    for (var level = 0; level < ancestorHasMore.length; level++) {
-      if (!ancestorHasMore[level]) continue;
-      final x = leftMargin + level * gutterStep;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), linePaint);
-    }
-
-    if (depth == 0) {
-      final rootX = leftMargin;
-      if (hasChildren) {
-        canvas.drawCircle(Offset(rootX, anchorY), dotRadius, dotPaint);
-        canvas.drawLine(
-          Offset(rootX, anchorY + dotRadius + 1),
-          Offset(rootX, size.height),
-          linePaint,
-        );
-      }
-      return;
-    }
-
-    final parentX = leftMargin + (depth - 1) * gutterStep;
-    final myX = leftMargin + depth * gutterStep;
-    const cornerRadius = 8.0;
-
-    final path = Path()
-      ..moveTo(parentX, 0)
-      ..lineTo(parentX, anchorY - cornerRadius)
-      ..quadraticBezierTo(
-        parentX,
-        anchorY,
-        parentX + cornerRadius,
-        anchorY,
-      )
-      ..lineTo(myX - (hasChildren ? dotRadius + 2 : 2), anchorY);
-    canvas.drawPath(path, linePaint);
-
-    if (!isLastSibling) {
-      canvas.drawLine(
-        Offset(parentX, anchorY - cornerRadius),
-        Offset(parentX, size.height),
-        linePaint,
-      );
-    }
-
-    if (hasChildren) {
-      canvas.drawCircle(Offset(myX, anchorY), dotRadius, dotPaint);
-      canvas.drawLine(
-        Offset(myX, anchorY + dotRadius + 1),
-        Offset(myX, size.height),
-        linePaint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _HupuTreeGutterPainter oldDelegate) {
-    return depth != oldDelegate.depth ||
-        hasChildren != oldDelegate.hasChildren ||
-        isLastSibling != oldDelegate.isLastSibling ||
-        lineColor != oldDelegate.lineColor ||
-        dotColor != oldDelegate.dotColor ||
-        ancestorHasMore.length != oldDelegate.ancestorHasMore.length;
   }
 }
 

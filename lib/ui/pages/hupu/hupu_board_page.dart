@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/layout.dart';
 import '../../../core/page_transitions.dart';
 import '../../../core/scroll_behavior.dart';
+import '../../../core/scroll_visibility_controller.dart';
 import '../../../core/ui_motion.dart';
 import '../../../data/hupu/hupu_models.dart';
 import '../../../data/models/block.dart';
@@ -38,6 +39,8 @@ class HupuBoardPage extends ConsumerStatefulWidget {
 
 class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   final ScrollController _scrollCtrl = ScrollController();
+  final ScrollVisibilityController _scrollVis = ScrollVisibilityController();
+  Animation<double>? _routeAnimation;
 
   List<HupuTopic> _topics = const [];
   final Set<String> _expandedBlockedTids = <String>{};
@@ -64,7 +67,14 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeAnimation = ModalRoute.of(context)?.animation;
+  }
+
+  @override
   void dispose() {
+    _scrollVis.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -102,6 +112,12 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
             boardName: widget.title,
             sortByHot: _sortByHot,
           );
+      if (reset) {
+        await waitForRouteTransition(
+          _routeAnimation,
+          maxWait: const Duration(milliseconds: 220),
+        );
+      }
       if (!mounted || gen != _loadGeneration) return;
       setState(() {
         if (reset) {
@@ -166,7 +182,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
       SnackBar(
         duration: const Duration(seconds: 1),
         content: Text(
-          added ? '已收藏「${board.name}」到我的版块' : '已取消收藏「${board.name}」',
+          added ? '已收藏「${board.name}」到我的收藏' : '已取消收藏「${board.name}」',
         ),
       ),
     );
@@ -184,6 +200,8 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -452,8 +470,8 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
             },
             child: Text(
               _sortByHot
-                  ? '虎扑 · ${widget.title}（热门）'
-                  : '虎扑 · ${widget.title}',
+                  ? '${widget.title}（热门）'
+                  : widget.title,
             ),
           ),
           actions: [
@@ -481,17 +499,12 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
               icon: const Icon(Icons.search),
             ),
             IconButton(
-              tooltip: isFav ? '取消收藏版块' : '收藏到我的版块',
+              tooltip: isFav ? '取消收藏版块' : '收藏到我的收藏',
               onPressed: _toggleBoardFavourite,
               icon: Icon(
-                isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                isFav ? Icons.favorite : Icons.favorite_border,
                 color: isFav ? scheme.primary : null,
               ),
-            ),
-            IconButton(
-              tooltip: '刷新',
-              onPressed: () => _load(page: 1, reset: true),
-              icon: const Icon(Icons.refresh),
             ),
           ],
         ),
@@ -500,6 +513,7 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
             : _error != null && visibleTopics.isEmpty
             ? ErrorRetryView(
                 error: _error!,
+                contextLabel: '虎扑版块 ${widget.slug}',
                 onRetry: () => _load(page: 1, reset: true),
               )
             : RefreshIndicator(
@@ -512,11 +526,13 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                           Center(child: Text('暂无帖子，下拉重试')),
                         ],
                       )
-                    : ListView.builder(
-                        controller: _scrollCtrl,
-                        physics: kAppBouncingScrollPhysics,
-                        scrollCacheExtent: ScrollCacheExtent.pixels(800),
-                        padding: const EdgeInsets.only(top: 6, bottom: 24),
+                    : NotificationListener<ScrollNotification>(
+                        onNotification: _scrollVis.handleNotification,
+                        child: ListView.builder(
+                          controller: _scrollCtrl,
+                          physics: kAppBouncingScrollPhysics,
+                          scrollCacheExtent: ScrollCacheExtent.pixels(800),
+                          padding: const EdgeInsets.only(top: 6, bottom: 84),
                         itemCount: visibleTopics.length + 1,
                         itemBuilder: (context, index) {
                           if (index >= visibleTopics.length) {
@@ -565,18 +581,36 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
                           );
                         },
                       ),
+                    ),
               ),
-        floatingActionButton: FloatingActionButton(
-          heroTag: 'hupu-board-publish-${widget.slug}',
-          tooltip: '发布新主题',
-          onPressed: _openNewTopicPage,
-          child: const Icon(Icons.edit_outlined),
+        floatingActionButton: ValueListenableBuilder<bool>(
+          valueListenable: _scrollVis.bottomVisible,
+          builder: (context, visible, child) => AnimatedSlide(
+            duration: AppMotion.panelRevealDuration,
+            curve: Curves.fastOutSlowIn,
+            offset: visible ? Offset.zero : const Offset(0, 1.8),
+            child: AnimatedOpacity(
+              duration: AppMotion.panelRevealDuration,
+              opacity: visible ? 1.0 : 0.0,
+              child: IgnorePointer(ignoring: !visible, child: child),
+            ),
+          ),
+          child: PressScale(
+            style: AppPress.action,
+            child: FloatingActionButton(
+              heroTag: 'hupu-board-publish-${widget.slug}',
+              tooltip: '发布新主题',
+              onPressed: _openNewTopicPage,
+              child: const Icon(Icons.edit_outlined),
+            ),
+          ),
         ),
       ),
       detailBuilder: (_) => _selectedTopic == null
           ? const MasterDetailEmptyPlaceholder(
               icon: Icons.article_outlined,
               title: '选择一篇虎扑帖子阅读',
+              subtitle: '点击左侧列表中的帖子查看详情',
             )
           : HupuTopicDetailPage(
               key: ValueKey('hupu-${_selectedTopic!.tid}'),
@@ -603,15 +637,13 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
       );
     }
     if (_loadMoreError != null) {
-      return InkWell(
-        onTap: () => _load(page: _page + 1, reset: false),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Center(
-            child: Text(
-              '加载更多失败，点击重试',
-              style: TextStyle(color: scheme.error, fontSize: 12.5),
-            ),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: OutlinedButton.icon(
+            onPressed: () => _load(page: _page + 1, reset: false),
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('加载更多失败，点击重试'),
           ),
         ),
       );
@@ -622,7 +654,9 @@ class _HupuBoardPageState extends ConsumerState<HupuBoardPage> {
         child: Center(
           child: Text(
             '没有更多帖子了',
-            style: TextStyle(color: scheme.outline, fontSize: 12),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ),
       );

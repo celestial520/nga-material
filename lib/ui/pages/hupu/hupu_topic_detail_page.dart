@@ -18,6 +18,7 @@ import '../../widgets/error_retry_view.dart';
 import '../../widgets/nga_html_view.dart';
 import '../../widgets/spring_popup_menu.dart';
 import '../share_card_page.dart';
+import 'hupu_board_page.dart';
 import 'hupu_login_page.dart';
 import 'hupu_tree_tile.dart';
 
@@ -530,6 +531,8 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -591,6 +594,8 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final target = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
           child: Padding(
@@ -827,7 +832,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
             label: '去登录',
             onPressed: () {
               Navigator.of(context).push(
-                MaterialPageRoute<bool>(builder: (_) => const HupuLoginPage()),
+                SpringOptionPageRoute<bool>(
+                  builder: (_) => const HupuLoginPage(),
+                ),
               );
             },
           ),
@@ -874,7 +881,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
             label: '去登录',
             onPressed: () {
               Navigator.of(context).push(
-                MaterialPageRoute<bool>(builder: (_) => const HupuLoginPage()),
+                SpringOptionPageRoute<bool>(
+                  builder: (_) => const HupuLoginPage(),
+                ),
               );
             },
           ),
@@ -889,7 +898,10 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final result = await showModalBottomSheet<HupuActionResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
+      sheetAnimationStyle: AppMotion.sheetAnimationStyle,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
@@ -927,7 +939,6 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     minLines: 3,
                     decoration: const InputDecoration(
                       hintText: '输入回复内容…',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1029,7 +1040,6 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
           autofocus: true,
           decoration: const InputDecoration(
             hintText: '备注名称（留空则清除备注）',
-            border: OutlineInputBorder(),
           ),
           onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
         ),
@@ -1084,7 +1094,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
           SpringPopupMenuItem(
             value: 'note',
             label: hasNote ? '修改备注' : '添加备注',
-            icon: Icons.edit_note_outlined,
+            icon: Icons.sell_outlined,
           ),
           const SpringPopupMenuItem(
             value: 'block',
@@ -1368,7 +1378,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     // 顶部版块、状态标签与帖子标题（完全对齐 NGA TopicDetailPage 排版）
                     SliverToBoxAdapter(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -1381,12 +1391,25 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   if (boardName != null && boardName.isNotEmpty)
-                                    Chip(
+                                    ActionChip(
                                       label: Text(boardName),
                                       visualDensity: VisualDensity.compact,
                                       side: BorderSide.none,
                                       backgroundColor:
                                           scheme.surfaceContainerHigh,
+                                      onPressed: (_detail?.boardSlug != null &&
+                                              _detail!.boardSlug!.isNotEmpty)
+                                          ? () {
+                                              Navigator.of(context).push(
+                                                SpringOptionPageRoute<void>(
+                                                  builder: (_) => HupuBoardPage(
+                                                    slug: _detail!.boardSlug!,
+                                                    title: boardName,
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          : null,
                                     ),
                                   if (_isOfflineMode)
                                     Chip(
@@ -1530,19 +1553,6 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            const Spacer(),
-                            if (_maxPage > 1 && !_isOfflineMode)
-                              TextButton.icon(
-                                onPressed: _showPageJumpSheet,
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                icon: const Icon(
-                                  Icons.layers_outlined,
-                                  size: 15,
-                                ),
-                                label: Text('第 $_page/$_maxPage 页'),
-                              ),
                           ],
                         ),
                       ),
@@ -1946,31 +1956,34 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     final fgColor =
         lighted ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
 
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
+    return Tooltip(
+      message: lighted ? '已赞同' : '赞同',
+      child: Material(
+        color: bgColor,
         borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                lighted ? Icons.thumb_up : Icons.thumb_up_outlined,
-                size: 14,
-                color: fgColor,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                count > 0 ? '$count' : '赞同',
-                style: textTheme.labelSmall?.copyWith(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  lighted ? Icons.thumb_up : Icons.thumb_up_outlined,
+                  size: 14,
                   color: fgColor,
-                  fontWeight: FontWeight.w600,
                 ),
-              ),
-            ],
+                const SizedBox(width: 4),
+                Text(
+                  count > 0 ? '$count' : '赞同',
+                  style: textTheme.labelSmall?.copyWith(
+                    color: fgColor,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2174,6 +2187,14 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     context,
                     count: detail.lightsCount,
                     lighted: false,
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          duration: Duration(seconds: 2),
+                          content: Text('主楼推荐暂需在网页版操作'),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ],
@@ -2215,8 +2236,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         (_onlyOp && reply.isOp) || _onlyAuthorName == reply.author.trim();
     final canBlock =
         reply.author.trim().isNotEmpty && reply.author.trim() != '虎扑JRs';
-    final ipMeta = !compactTreeChild &&
-            showIp &&
+    final ipMeta = showIp &&
             reply.ipLocation != null &&
             reply.ipLocation!.isNotEmpty
         ? 'IP ${reply.ipLocation!}'
@@ -2234,7 +2254,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     return Material(
       key: isLightSection ? null : _keyForReply(reply.pid),
       color: isHighlighted
-          ? scheme.primaryContainer.withValues(alpha: 0.45)
+          ? scheme.primaryContainer.withValues(alpha: 0.25)
+          : isLightSection
+          ? scheme.tertiaryContainer.withValues(alpha: 0.14)
           : Colors.transparent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2536,7 +2558,8 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     );
   }
 
-  /// 对标 NGA `ReplyCard._Avatar`：圆角方形头像（38x38，树子节点 24x24）。
+  /// 对标 NGA `ReplyCard._Avatar`：圆角方形头像（38x38，树子节点 24x24），
+  /// 使用 `characters.first` 防止 Emoji 代理对截断崩溃，并提供 6 色哈希回退。
   Widget _buildAvatar(
     String name,
     String? avatarUrl,
@@ -2544,17 +2567,27 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     double size = 38,
     double radius = 10,
   }) {
-    final initial = name.isNotEmpty ? name.substring(0, 1) : 'J';
+    const palette = <Color>[
+      Color(0xFF90CAF9),
+      Color(0xFFA5D6A7),
+      Color(0xFFCE93D8),
+      Color(0xFFFFCC80),
+      Color(0xFF80CBC4),
+      Color(0xFFF48FB1),
+    ];
+    final trimmed = name.trim();
+    final initial = trimmed.isEmpty ? '?' : trimmed.characters.first;
+    final bgColor = palette[trimmed.hashCode.abs() % palette.length];
     final fallback = Container(
       width: size,
       height: size,
-      color: scheme.primaryContainer,
+      color: bgColor.withValues(alpha: 0.45),
       alignment: Alignment.center,
       child: Text(
         initial,
         style: TextStyle(
           fontSize: size * 0.42,
-          color: scheme.onPrimaryContainer,
+          color: Colors.black87,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -2592,15 +2625,13 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       );
     }
     if (_loadMoreError != null) {
-      return InkWell(
-        onTap: () => _load(page: _page + 1, reset: false),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Center(
-            child: Text(
-              '加载下一页失败，点击重试',
-              style: TextStyle(color: scheme.error, fontSize: 12.5),
-            ),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: OutlinedButton.icon(
+            onPressed: () => _load(page: _page + 1, reset: false),
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('加载下一页失败，点击重试'),
           ),
         ),
       );
@@ -2621,7 +2652,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       child: Center(
         child: Text(
           '已加载全部楼层',
-          style: TextStyle(color: scheme.outline, fontSize: 12),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
         ),
       ),
     );
@@ -2640,62 +2673,84 @@ class _HupuLoadingSkeleton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         const LinearProgressIndicator(minHeight: 2.5),
-        const SizedBox(height: 10),
-        Card(
-          color: scheme.surfaceContainerLow,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (boardName != null && boardName!.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      boardName!,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ),
-                Text(
-                  title,
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    height: 1.32,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _skeletonBar(scheme, widthFactor: 0.92, height: 13),
-                const SizedBox(height: 8),
-                _skeletonBar(scheme, widthFactor: 0.76, height: 13),
-                const SizedBox(height: 8),
-                _skeletonBar(scheme, widthFactor: 0.54, height: 13),
-              ],
+        const SizedBox(height: 12),
+        if (boardName != null && boardName!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              boardName!,
+              style: textTheme.labelSmall?.copyWith(color: scheme.primary),
             ),
           ),
+        Text(
+          title,
+          style: textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            height: 1.32,
+          ),
         ),
-        for (var i = 0; i < 3; i++) ...[
-          const SizedBox(height: 8),
-          Card(
-            color: scheme.surfaceContainerLow,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _skeletonBar(scheme, widthFactor: 0.36, height: 12),
-                  const SizedBox(height: 10),
-                  _skeletonBar(scheme, widthFactor: 0.88, height: 12),
+                  _skeletonBar(scheme, widthFactor: 0.38, height: 12),
                   const SizedBox(height: 6),
-                  _skeletonBar(scheme, widthFactor: 0.65, height: 12),
+                  _skeletonBar(scheme, widthFactor: 0.24, height: 10),
                 ],
               ),
             ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _skeletonBar(scheme, widthFactor: 0.92, height: 13),
+        const SizedBox(height: 8),
+        _skeletonBar(scheme, widthFactor: 0.76, height: 13),
+        const SizedBox(height: 8),
+        _skeletonBar(scheme, widthFactor: 0.54, height: 13),
+        for (var i = 0; i < 3; i++) ...[
+          const SizedBox(height: 20),
+          Divider(
+            height: 1,
+            thickness: 0.6,
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
           ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _skeletonBar(scheme, widthFactor: 0.36, height: 12),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _skeletonBar(scheme, widthFactor: 0.88, height: 12),
+          const SizedBox(height: 6),
+          _skeletonBar(scheme, widthFactor: 0.65, height: 12),
         ],
       ],
     );

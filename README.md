@@ -75,6 +75,12 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.41
+- **脉络树连线画笔共享（`threaded_tree_tile.dart`、`hupu_tree_tile.dart`）**：导出并复用 NGA `ThreadedTreeGutterPainter`，虎扑脉络树移除重复自绘实现，全面拉齐分支锚点高度（顶层 `33px` / 子层 `18px`）、线宽 `1.6px`、圆角拐角 `7px` 与逐元素 `shouldRepaint`。
+- **虎扑版块页全面对齐 NGA `ForumDetailPage`（`hupu_board_page.dart`）**：接入 `ScrollVisibilityController` 实现发帖 FAB 滚动隐现与 `PressScale` 按压反馈（列表底部留白 `84px`）；移除顶栏冗余 `虎扑 · ` 前缀与刷新按钮，收藏图标统一为心形（`Icons.favorite` / `favorite_border`）及「我的收藏」文案；接入 `waitForRouteTransition(220ms)`、错误上下文与双栏空态副标题；操作面板统一 M3 `sheetAnimationStyle` 与背景色，底栏加载失败/到底部样式统一为 `OutlinedButton.icon` 与 `bodySmall`。
+- **虎扑帖子详情页细节拉齐（`hupu_topic_detail_page.dart`）**：版块标签升级为可点击 `ActionChip` 直达 `HupuBoardPage`；头像改用 `characters.first` 修复 Emoji 昵称 UTF-16 截断风险并采用 6 色哈希回退；子楼层同步展示 IP 属地，亮评区统一 `tertiaryContainer` 淡底色、跳转高亮统一 `0.25` 透明度、赞同胶囊补齐 `Tooltip` 与主楼点击提示；头像菜单备注图标统一 `Icons.sell_outlined`；移除中段重复页码按钮；全部弹窗/底栏补齐 `AppMotion.sheetAnimationStyle` 与安全区、登录跳转统一 `SpringOptionPageRoute`、移除硬编码 `OutlineInputBorder`；骨架屏与页脚完全对齐 NGA。
+- **虎扑首页与登录弹窗交互拉齐（`hupu_home_view.dart`、`hupu_login_page.dart`）**：拖拽编辑版块时锁定 `TabBarView` 横向滑动防止误切页；编辑横幅透明度/配色/字重对齐 NGA；空收藏状态支持下拉刷新；版块图标容器由圆形统一为 `8px` 圆角方形，分类筛选条高度对齐 `52px`；自定义版块入口升级为 M3 `BottomSheet`（`_AddHupuBoardSheet`）；登录页顶栏按钮补齐 `Icons.cookie_outlined`，手动导入 Cookie 弹窗重构为独立 `StatefulWidget`（宽度 `420`、提交加载态、继承全局filled 输入框样式、按钮文案「导入并登录」）。
+
 ### v2.0.40
 - **虎扑全链路后台 Isolate 解析（`topic_parse_worker.dart`、`hupu_repository.dart`、`hupu_parser.dart`、`hupu_models.dart`）**：扩展常驻 `TopicParseWorker` 支持 `hupuThreadApi` / `hupuThreadHtml` / `hupuBoardHtml` / `hupuSearchHtml`，虎扑网络层改用 `ResponseType.bytes` + `TransferableTypedData` 将 UTF-8 解码与 JSON/HTML 解析移出主线程；解析阶段预计算 `plainText` 与 `imageUrls` 并支持应用启动时预热 `TopicParseWorker.instance.warmUp()`（`main.dart`）。
 - **虎扑多页缓存与详情页渲染减负（`hupu_repository.dart`、`hupu_topic_detail_page.dart`、`hupu_tree_builder.dart`、`hupu_board_page.dart`、`hupu_tree_tile.dart`）**：内存 LRU 缓存与 `prefetchTopicDetail` 扩展至任意页码；`HupuTopicDetailPage` 对齐 `waitForRouteTransition(maxWait: 220ms)`，缓存过滤/脉络树/图片数派生结果，收窄 `_buildUserNoteAndFollowBadges` 的 `settingsProvider.select(...)`，启用 `scrollCacheExtent: 1200`、楼层 `RepaintBoundary` 与头像 `memCacheWidth/Height: 120`；`buildHupuThreadedTree` 复用预计算纯文本并消除每楼层 `indices` 列表分配；`HupuBoardPage._openTopic` 延后 180ms 写入已读避免抢占转场首帧；全贴图集按楼层模式改为单层 `CustomScrollView` + `SliverGrid` + `memCacheWidth: 480` 并消除 O(N²) `items.indexOf`，同时修复大图页 `Dio` 未释放。
