@@ -46,7 +46,7 @@ class AppSettingsState {
     required this.followedUsers,
     required this.userNotes,
     this.blockedTopics = const [],
-    this.downloadMirror = DownloadMirror.ghProxy,
+    this.downloadMirror = DownloadMirror.ghProxyEdgeOneOrg,
     this.appIconStyle = AppIconStyle.iconN02,
     this.autoCheckIn = true,
     this.autoCheckUpdate = true,

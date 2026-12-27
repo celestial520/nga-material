@@ -181,8 +181,16 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
     final pos = _scrollCtrl.position;
     if (pos.pixels <= 24) {
+      _centerPidThrottle?.cancel();
+      _centerPidThrottle = null;
       if (_currentPage != _loadedStartPage) {
         _currentPage = _loadedStartPage;
+      }
+    } else if (pos.maxScrollExtent > 24 && pos.extentAfter <= 24) {
+      _centerPidThrottle?.cancel();
+      _centerPidThrottle = null;
+      if (_currentPage != _loadedEndPage) {
+        _currentPage = _loadedEndPage;
       }
     } else {
       _scheduleCenterPidUpdate();
@@ -205,13 +213,30 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     if (_centerPidThrottle != null) return;
     _centerPidThrottle = Timer(const Duration(milliseconds: 120), () {
       _centerPidThrottle = null;
-      if (!mounted || !_scrollCtrl.hasClients || _data == null) return;
-      final centerPid = _findCenterVisiblePid();
-      final visiblePage = centerPid != null ? _pidPageMap[centerPid] : null;
-      if (visiblePage != null && visiblePage != _currentPage) {
-        _currentPage = visiblePage;
-      }
+      _syncCurrentPageFromScroll();
     });
+  }
+
+  void _syncCurrentPageFromScroll() {
+    if (!mounted || !_scrollCtrl.hasClients || _data == null) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels <= 24) {
+      if (_currentPage != _loadedStartPage) {
+        _currentPage = _loadedStartPage;
+      }
+      return;
+    }
+    if (pos.maxScrollExtent > 24 && pos.extentAfter <= 24) {
+      if (_currentPage != _loadedEndPage) {
+        _currentPage = _loadedEndPage;
+      }
+      return;
+    }
+    final centerPid = _findCenterVisiblePid();
+    final visiblePage = centerPid != null ? _pidPageMap[centerPid] : null;
+    if (visiblePage != null && visiblePage != _currentPage) {
+      _currentPage = visiblePage;
+    }
   }
 
   void _rebuildMergedCaches() {
@@ -480,6 +505,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _loadedEndPage = nextPage;
         _maxPage = math.max(_maxPage, data.maxPage);
         _loadingMore = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _syncCurrentPageFromScroll();
       });
     } catch (e) {
       if (!mounted || gen != _loadGeneration) return;

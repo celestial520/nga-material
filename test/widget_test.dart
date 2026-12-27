@@ -340,32 +340,44 @@ void main() {
           'https://github.com/celestial520/nga-material/releases/download/v1.0.2/nga-material-v1.0.2-release.apk';
       expect(DownloadMirror.direct.resolveUrl(raw), raw);
       expect(
-        DownloadMirror.ghFast.resolveUrl(raw),
-        'https://ghfast.top/$raw',
+        DownloadMirror.ghProxyEdgeOneOrg.resolveUrl(raw),
+        'https://edgeone.gh-proxy.org/$raw',
       );
       expect(
-        DownloadMirror.ghProxy.resolveUrl(raw),
-        'https://gh-proxy.com/$raw',
+        DownloadMirror.ghProxyV6Org.resolveUrl(raw),
+        'https://v6.gh-proxy.org/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxyHkOrg.resolveUrl(raw),
+        'https://hk.gh-proxy.org/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxyCdnOrg.resolveUrl(raw),
+        'https://cdn.gh-proxy.org/$raw',
       );
       expect(
         DownloadMirror.ghProxyOrg.resolveUrl(raw),
         'https://gh-proxy.org/$raw',
       );
       expect(
-        DownloadMirror.ghProxyHk.resolveUrl(raw),
-        'https://hk.gh-proxy.com/$raw',
+        DownloadMirror.tvvTw.resolveUrl(raw),
+        'https://tvv.tw/$raw',
       );
       expect(
-        DownloadMirror.ghProxyEdgeOne.resolveUrl(raw),
-        'https://edgeone.gh-proxy.com/$raw',
+        DownloadMirror.ghProxyNet.resolveUrl(raw),
+        'https://ghproxy.net/$raw',
       );
       expect(
         DownloadMirror.wgetLa.resolveUrl(raw),
         'https://wget.la/$raw',
       );
       expect(
-        DownloadMirror.ghFileGeeker.resolveUrl(raw),
-        'https://ghfile.geekertao.top/$raw',
+        DownloadMirror.ghProxyEdgeOne.resolveUrl(raw),
+        'https://edgeone.gh-proxy.com/$raw',
+      );
+      expect(
+        DownloadMirror.ghProxy.resolveUrl(raw),
+        'https://gh-proxy.com/$raw',
       );
     });
   });
@@ -764,14 +776,14 @@ window.script_muti_get_var_store={
   });
 
   group('Update Mirror Persistence', () {
-    test('DownloadMirror.fromName defaults to ghProxy and parses saved routes', () {
-      expect(DownloadMirror.fromName(null), DownloadMirror.ghProxy);
-      expect(DownloadMirror.fromName('unknown'), DownloadMirror.ghProxy);
+    test('DownloadMirror.fromName defaults to ghProxyEdgeOneOrg and migrates deprecated routes', () {
+      expect(DownloadMirror.fromName(null), DownloadMirror.ghProxyEdgeOneOrg);
+      expect(DownloadMirror.fromName('unknown'), DownloadMirror.ghProxyEdgeOneOrg);
       expect(DownloadMirror.fromName('direct'), DownloadMirror.direct);
-      expect(DownloadMirror.fromName('ghFast'), DownloadMirror.ghFast);
+      expect(DownloadMirror.fromName('ghFast'), DownloadMirror.ghProxyEdgeOneOrg);
       expect(DownloadMirror.fromName('ghProxy'), DownloadMirror.ghProxy);
       expect(DownloadMirror.fromName('ghProxyOrg'), DownloadMirror.ghProxyOrg);
-      expect(DownloadMirror.fromName('ghProxyHk'), DownloadMirror.ghProxyHk);
+      expect(DownloadMirror.fromName('ghProxyHk'), DownloadMirror.ghProxyHkOrg);
       expect(
         DownloadMirror.fromName('ghProxyEdgeOne'),
         DownloadMirror.ghProxyEdgeOne,
@@ -779,7 +791,7 @@ window.script_muti_get_var_store={
       expect(DownloadMirror.fromName('wgetLa'), DownloadMirror.wgetLa);
       expect(
         DownloadMirror.fromName('ghFileGeeker'),
-        DownloadMirror.ghFileGeeker,
+        DownloadMirror.ghProxyCdnOrg,
       );
     });
 
@@ -817,11 +829,11 @@ window.script_muti_get_var_store={
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('镜像加速 2 (gh-proxy.com)'), findsOneWidget);
+      expect(find.text('gh-proxy 备用 (gh-proxy.com)'), findsOneWidget);
 
       await tester.tap(find.byType(DropdownButtonFormField<DownloadMirror>));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('镜像加速 3 (gh-proxy.org)').last);
+      await tester.tap(find.text('gh-proxy 主站 (gh-proxy.org)').last);
       await tester.pumpAndSettle();
 
       expect(
@@ -844,7 +856,7 @@ window.script_muti_get_var_store={
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('镜像加速 3 (gh-proxy.org)'), findsOneWidget);
+      expect(find.text('gh-proxy 主站 (gh-proxy.org)'), findsOneWidget);
     });
   });
 

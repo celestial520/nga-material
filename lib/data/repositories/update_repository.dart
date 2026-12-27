@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -11,28 +12,51 @@ const String kGithubRepoUrl =
     'https://github.com/$kGithubRepoOwner/$kGithubRepoName';
 const String kGithubLatestReleaseApi =
     'https://api.github.com/repos/$kGithubRepoOwner/$kGithubRepoName/releases/latest';
+const String kGithubProbeRawUrl =
+    'https://github.com/$kGithubRepoOwner/$kGithubRepoName/raw/main/pubspec.yaml';
 
 enum DownloadMirror {
   direct('GitHub 官方直连', ''),
-  ghFast('镜像加速 1 (ghfast.top)', 'https://ghfast.top/'),
-  ghProxy('镜像加速 2 (gh-proxy.com)', 'https://gh-proxy.com/'),
-  ghProxyOrg('镜像加速 3 (gh-proxy.org)', 'https://gh-proxy.org/'),
-  ghProxyHk('镜像加速 4 (hk.gh-proxy.com)', 'https://hk.gh-proxy.com/'),
-  ghProxyEdgeOne('镜像加速 5 (edgeone.gh-proxy.com)', 'https://edgeone.gh-proxy.com/'),
-  wgetLa('镜像加速 6 (wget.la)', 'https://wget.la/'),
-  ghFileGeeker('镜像加速 7 (ghfile.geekertao.top)', 'https://ghfile.geekertao.top/');
+  ghProxyEdgeOneOrg(
+    'EdgeOne 全球加速 (edgeone.gh-proxy.org)',
+    'https://edgeone.gh-proxy.org/',
+  ),
+  ghProxyV6Org('IPv6 极速 (v6.gh-proxy.org)', 'https://v6.gh-proxy.org/'),
+  ghProxyHkOrg('香港高速 (hk.gh-proxy.org)', 'https://hk.gh-proxy.org/'),
+  ghProxyCdnOrg('CDN 加速 (cdn.gh-proxy.org)', 'https://cdn.gh-proxy.org/'),
+  ghProxyOrg('gh-proxy 主站 (gh-proxy.org)', 'https://gh-proxy.org/'),
+  tvvTw('台湾高速 (tvv.tw)', 'https://tvv.tw/'),
+  ghProxyNet('公益加速 1 (ghproxy.net)', 'https://ghproxy.net/'),
+  wgetLa('公益加速 2 (wget.la)', 'https://wget.la/'),
+  ghProxyEdgeOne(
+    'EdgeOne 备用 (edgeone.gh-proxy.com)',
+    'https://edgeone.gh-proxy.com/',
+  ),
+  ghProxy('gh-proxy 备用 (gh-proxy.com)', 'https://gh-proxy.com/');
 
   const DownloadMirror(this.label, this.prefix);
 
   final String label;
   final String prefix;
 
-  /// Parse a persisted [DownloadMirror] name, defaulting to [ghProxy].
+  /// Parse a persisted [DownloadMirror] name, migrating deprecated routes
+  /// smoothly and defaulting to [ghProxyEdgeOneOrg].
   static DownloadMirror fromName(String? name) {
+    if (name == null || name.isEmpty) {
+      return DownloadMirror.ghProxyEdgeOneOrg;
+    }
+    switch (name) {
+      case 'ghFast':
+        return DownloadMirror.ghProxyEdgeOneOrg;
+      case 'ghFileGeeker':
+        return DownloadMirror.ghProxyCdnOrg;
+      case 'ghProxyHk':
+        return DownloadMirror.ghProxyHkOrg;
+    }
     for (final value in values) {
       if (value.name == name) return value;
     }
-    return DownloadMirror.ghProxy;
+    return DownloadMirror.ghProxyEdgeOneOrg;
   }
 
   String resolveUrl(String rawUrl) {
@@ -41,6 +65,21 @@ enum DownloadMirror {
     }
     return '$prefix$rawUrl';
   }
+}
+
+/// Result of probing a single [DownloadMirror] route against a real GitHub file.
+class MirrorProbeResult {
+  const MirrorProbeResult({
+    required this.mirror,
+    required this.available,
+    this.latencyMs,
+    this.error,
+  });
+
+  final DownloadMirror mirror;
+  final bool available;
+  final int? latencyMs;
+  final String? error;
 }
 
 enum ApkInstallStatus { started, permissionRequired }
@@ -196,6 +235,137 @@ class UpdateRepository {
       currentVersion: currentVersion,
       latestRelease: release,
     );
+  }
+
+  /// Probe a single [mirror] by downloading a tiny real GitHub payload
+  /// (first 64 bytes of [probeApkUrl] if available, otherwise repo pubspec.yaml)
+  /// and verifying content signature to rule out HTML error/interstitial pages.
+  Future<MirrorProbeResult> probeMirror(
+    DownloadMirror mirror, {
+    String? probeApkUrl,
+    Duration timeout = const Duration(seconds: 6),
+    CancelToken? cancelToken,
+  }) async {
+    final useApk =
+        probeApkUrl != null && probeApkUrl.startsWith('https://github.com/');
+    final targetRaw = useApk ? probeApkUrl : kGithubProbeRawUrl;
+    final url = mirror.resolveUrl(targetRaw);
+    final sw = Stopwatch()..start();
+
+    try {
+      final response = await _dio.get<List<int>>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.bytes,
+          sendTimeout: timeout,
+          receiveTimeout: timeout,
+          followRedirects: true,
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Accept': '*/*',
+            if (useApk) 'Range': 'bytes=0-63',
+          },
+        ),
+      );
+      sw.stop();
+
+      final status = response.statusCode ?? 0;
+      final bytes = response.data ?? const <int>[];
+      if (status != 200 && status != 206) {
+        return MirrorProbeResult(
+          mirror: mirror,
+          available: false,
+          error: 'HTTP $status',
+        );
+      }
+
+      final validPayload = useApk
+          ? _looksLikeZipHeader(bytes)
+          : _looksLikePubspec(bytes);
+      if (!validPayload) {
+        return MirrorProbeResult(
+          mirror: mirror,
+          available: false,
+          error: '返回异常内容',
+        );
+      }
+
+      return MirrorProbeResult(
+        mirror: mirror,
+        available: true,
+        latencyMs: sw.elapsedMilliseconds <= 0 ? 1 : sw.elapsedMilliseconds,
+      );
+    } on DioException catch (e) {
+      sw.stop();
+      final msg = e.type == DioExceptionType.connectionTimeout ||
+              e.type == DioExceptionType.receiveTimeout ||
+              e.type == DioExceptionType.sendTimeout
+          ? '超时'
+          : (CancelToken.isCancel(e) ? '已取消' : '连接失败');
+      return MirrorProbeResult(
+        mirror: mirror,
+        available: false,
+        error: msg,
+      );
+    } catch (_) {
+      sw.stop();
+      return MirrorProbeResult(
+        mirror: mirror,
+        available: false,
+        error: '检测失败',
+      );
+    }
+  }
+
+  /// Concurrently probe all [DownloadMirror.values] and report each result as
+  /// soon as it completes via [onSingleResult].
+  Future<Map<DownloadMirror, MirrorProbeResult>> probeAllMirrors({
+    String? probeApkUrl,
+    Duration timeout = const Duration(seconds: 6),
+    CancelToken? cancelToken,
+    void Function(MirrorProbeResult result)? onSingleResult,
+  }) async {
+    final results = <DownloadMirror, MirrorProbeResult>{};
+    await Future.wait(
+      DownloadMirror.values.map((mirror) async {
+        final result = await probeMirror(
+          mirror,
+          probeApkUrl: probeApkUrl,
+          timeout: timeout,
+          cancelToken: cancelToken,
+        );
+        results[mirror] = result;
+        onSingleResult?.call(result);
+      }),
+    );
+    return results;
+  }
+
+  /// Return the available mirror with the lowest latency, or `null` if none.
+  static DownloadMirror? pickFastestMirror(
+    Map<DownloadMirror, MirrorProbeResult> results,
+  ) {
+    MirrorProbeResult? best;
+    for (final result in results.values) {
+      if (!result.available || result.latencyMs == null) continue;
+      if (best == null || result.latencyMs! < best.latencyMs!) {
+        best = result;
+      }
+    }
+    return best?.mirror;
+  }
+
+  static bool _looksLikeZipHeader(List<int> bytes) {
+    // APK files are ZIP archives starting with 'PK' (0x50, 0x4B).
+    return bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B;
+  }
+
+  static bool _looksLikePubspec(List<int> bytes) {
+    if (bytes.isEmpty) return false;
+    final sample = bytes.length > 512 ? bytes.sublist(0, 512) : bytes;
+    final text = utf8.decode(sample, allowMalformed: true);
+    return text.contains('name:') && text.contains('nga_material');
   }
 
   Future<String> downloadApk({

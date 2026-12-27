@@ -9,23 +9,39 @@ import '../../data/repositories/update_repository.dart';
 import '../../providers/app_providers.dart';
 
 class AboutPage extends ConsumerStatefulWidget {
-  const AboutPage({super.key});
+  const AboutPage({super.key, this.updateRepository});
+
+  final UpdateRepository? updateRepository;
 
   @override
   ConsumerState<AboutPage> createState() => _AboutPageState();
 }
 
 class _AboutPageState extends ConsumerState<AboutPage> {
+  late final UpdateRepository _repo =
+      widget.updateRepository ?? UpdateRepository();
+
   String _version = '1.0.0';
   String _buildNumber = '1';
   bool _checking = false;
   UpdateCheckResult? _lastCheck;
   String? _checkError;
 
+  bool _probing = false;
+  CancelToken? _probeCancelToken;
+  Map<DownloadMirror, MirrorProbeResult> _probeResults = const {};
+  String? _probeSummary;
+
   @override
   void initState() {
     super.initState();
     _loadPackageInfo();
+  }
+
+  @override
+  void dispose() {
+    _probeCancelToken?.cancel('page disposed');
+    super.dispose();
   }
 
   Future<void> _loadPackageInfo() async {
@@ -46,7 +62,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
       _checkError = null;
     });
     try {
-      final res = await UpdateRepository().checkForUpdate(_version);
+      final res = await _repo.checkForUpdate(_version);
       if (!mounted) return;
       setState(() {
         _lastCheck = res;
@@ -71,6 +87,61 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     }
   }
 
+  Future<void> _probeAllMirrors() async {
+    if (_probing) return;
+    _probeCancelToken?.cancel();
+    final token = CancelToken();
+    setState(() {
+      _probing = true;
+      _probeCancelToken = token;
+      _probeResults = <DownloadMirror, MirrorProbeResult>{};
+      _probeSummary = null;
+    });
+
+    final results = await _repo.probeAllMirrors(
+      probeApkUrl: _lastCheck?.latestRelease.apkDownloadUrl,
+      cancelToken: token,
+      onSingleResult: (result) {
+        if (!mounted || token.isCancelled) return;
+        setState(() {
+          _probeResults = {
+            ..._probeResults,
+            result.mirror: result,
+          };
+        });
+      },
+    );
+    if (!mounted || token.isCancelled) return;
+
+    final availableCount = results.values.where((r) => r.available).length;
+    final fastest = UpdateRepository.pickFastestMirror(results);
+    if (fastest != null) {
+      await ref.read(settingsProvider.notifier).setDownloadMirror(fastest);
+      if (!mounted) return;
+      final ms = results[fastest]?.latencyMs;
+      final summary =
+          '已测 ${DownloadMirror.values.length} 条线路，$availableCount 条可用，已自动切换至最快线路（${ms ?? '-'}ms）';
+      setState(() {
+        _probing = false;
+        _probeSummary = summary;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text('已自动切换至最快线路：${fastest.label} (${ms ?? '-'}ms)'),
+        ),
+      );
+    } else {
+      setState(() {
+        _probing = false;
+        _probeSummary = '所有线路均暂不可用，请检查网络连接后重试';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('所有线路均暂不可用，请检查网络连接')),
+      );
+    }
+  }
+
   void _showUpdateDialog(AppReleaseInfo release) {
     showDialog<void>(
       context: context,
@@ -78,6 +149,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
       builder: (_) => InAppUpdateDialog(
         currentVersion: _version,
         release: release,
+        updateRepository: widget.updateRepository,
       ),
     );
   }
@@ -86,6 +158,9 @@ class _AboutPageState extends ConsumerState<AboutPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final currentMirror = ref.watch(
+      settingsProvider.select((s) => s.downloadMirror),
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('关于与检查更新')),
@@ -194,13 +269,34 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                                 Text('更新下载线路', style: textTheme.bodyLarge),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '直连慢时可切换国内镜像加速',
+                                  '直连慢时可一键测速并自动优选最快镜像',
                                   style: textTheme.bodySmall?.copyWith(
                                     color: scheme.onSurfaceVariant,
                                   ),
                                 ),
                               ],
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonalIcon(
+                            onPressed: _probing ? null : _probeAllMirrors,
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                            ),
+                            icon: _probing
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.speed_outlined, size: 16),
+                            label: Text(_probing ? '测速中' : '一键测速'),
                           ),
                         ],
                       ),
@@ -215,9 +311,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<DownloadMirror>(
-                            value: ref.watch(
-                              settingsProvider.select((s) => s.downloadMirror),
-                            ),
+                            value: currentMirror,
                             isExpanded: true,
                             isDense: true,
                             onChanged: (mirror) {
@@ -231,15 +325,27 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                               for (final m in DownloadMirror.values)
                                 DropdownMenuItem(
                                   value: m,
-                                  child: Text(
-                                    m.label,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: _MirrorOptionRow(
+                                    mirror: m,
+                                    result: _probeResults[m],
+                                    probing: _probing,
                                   ),
                                 ),
                             ],
                           ),
                         ),
                       ),
+                      if (_probeSummary != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _probeSummary!,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: _probeResults.values.any((r) => r.available)
+                                ? scheme.primary
+                                : scheme.error,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -295,28 +401,122 @@ class _AboutPageState extends ConsumerState<AboutPage> {
   }
 }
 
+class _MirrorOptionRow extends StatelessWidget {
+  const _MirrorOptionRow({
+    required this.mirror,
+    required this.result,
+    required this.probing,
+  });
+
+  final DownloadMirror mirror;
+  final MirrorProbeResult? result;
+  final bool probing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            mirror.label,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (result != null || probing) ...[
+          const SizedBox(width: 8),
+          _MirrorLatencyBadge(result: result, probing: probing),
+        ],
+      ],
+    );
+  }
+}
+
+class _MirrorLatencyBadge extends StatelessWidget {
+  const _MirrorLatencyBadge({
+    required this.result,
+    required this.probing,
+  });
+
+  final MirrorProbeResult? result;
+  final bool probing;
+
+  @override
+  Widget build(BuildContext context) {
+    final res = result;
+    if (res == null) {
+      if (!probing) return const SizedBox.shrink();
+      return const SizedBox(
+        width: 12,
+        height: 12,
+        child: CircularProgressIndicator(strokeWidth: 1.8),
+      );
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color fg;
+    final String label;
+    if (!res.available) {
+      fg = scheme.error;
+      label = res.error == '超时' ? '超时' : '不可用';
+    } else {
+      final ms = res.latencyMs ?? 0;
+      label = '${ms}ms';
+      if (ms < 800) {
+        fg = isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+      } else if (ms < 2000) {
+        fg = isDark ? const Color(0xFFFFB74D) : const Color(0xFFEF6C00);
+      } else {
+        fg = scheme.error;
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: fg.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: fg,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
 enum _UpdatePhase { ready, downloading, permissionNeeded, readyToInstall, failed }
 
-/// Update prompt dialog with remembered mirror selection and in-app APK downloader.
+/// Update prompt dialog with remembered mirror selection, latency probe, and in-app APK downloader.
 class InAppUpdateDialog extends ConsumerStatefulWidget {
   const InAppUpdateDialog({
     super.key,
     required this.currentVersion,
     required this.release,
+    this.updateRepository,
   });
 
   final String currentVersion;
   final AppReleaseInfo release;
+  final UpdateRepository? updateRepository;
 
   @override
   ConsumerState<InAppUpdateDialog> createState() => _InAppUpdateDialogState();
 }
 
 class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
-  final _repo = UpdateRepository();
+  late final UpdateRepository _repo =
+      widget.updateRepository ?? UpdateRepository();
   late DownloadMirror _mirror;
   _UpdatePhase _phase = _UpdatePhase.ready;
   CancelToken? _cancelToken;
+  CancelToken? _probeCancelToken;
+  bool _probing = false;
+  Map<DownloadMirror, MirrorProbeResult> _probeResults = const {};
+  String? _probeHint;
   int _received = 0;
   int _total = 0;
   String? _downloadedPath;
@@ -332,7 +532,52 @@ class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
   @override
   void dispose() {
     _cancelToken?.cancel('dialog closed');
+    _probeCancelToken?.cancel('dialog closed');
     super.dispose();
+  }
+
+  Future<void> _probeMirrors() async {
+    if (_probing) return;
+    _probeCancelToken?.cancel();
+    final token = CancelToken();
+    setState(() {
+      _probing = true;
+      _probeCancelToken = token;
+      _probeResults = <DownloadMirror, MirrorProbeResult>{};
+      _probeHint = null;
+    });
+
+    final results = await _repo.probeAllMirrors(
+      probeApkUrl: widget.release.apkDownloadUrl,
+      cancelToken: token,
+      onSingleResult: (result) {
+        if (!mounted || token.isCancelled) return;
+        setState(() {
+          _probeResults = {
+            ..._probeResults,
+            result.mirror: result,
+          };
+        });
+      },
+    );
+    if (!mounted || token.isCancelled) return;
+
+    final fastest = UpdateRepository.pickFastestMirror(results);
+    if (fastest != null) {
+      await ref.read(settingsProvider.notifier).setDownloadMirror(fastest);
+      if (!mounted) return;
+      final ms = results[fastest]?.latencyMs;
+      setState(() {
+        _mirror = fastest;
+        _probing = false;
+        _probeHint = '已优选最快线路（${ms ?? '-'}ms）';
+      });
+    } else {
+      setState(() {
+        _probing = false;
+        _probeHint = '所有线路均暂不可用，请检查网络';
+      });
+    }
   }
 
   Future<void> _startDownload() async {
@@ -475,30 +720,65 @@ class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (_phase == _UpdatePhase.ready || _phase == _UpdatePhase.failed)
-                DropdownButtonFormField<DownloadMirror>(
-                  initialValue: _mirror,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '下载线路（直连慢可切换镜像加速）',
-                    isDense: true,
-                  ),
-                  items: [
-                    for (final m in DownloadMirror.values)
-                      DropdownMenuItem(
-                        value: m,
-                        child: Text(
-                          m.label,
-                          overflow: TextOverflow.ellipsis,
+              if (_phase == _UpdatePhase.ready || _phase == _UpdatePhase.failed) ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<DownloadMirror>(
+                        key: ValueKey(_mirror),
+                        initialValue: _mirror,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: '下载线路（可点击右侧测速）',
+                          isDense: true,
                         ),
+                        items: [
+                          for (final m in DownloadMirror.values)
+                            DropdownMenuItem(
+                              value: m,
+                              child: _MirrorOptionRow(
+                                mirror: m,
+                                result: _probeResults[m],
+                                probing: _probing,
+                              ),
+                            ),
+                        ],
+                        onChanged: (m) {
+                          if (m == null) return;
+                          setState(() => _mirror = m);
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setDownloadMirror(m);
+                        },
                       ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.filledTonal(
+                      tooltip: '一键测速所有线路',
+                      onPressed: _probing ? null : _probeMirrors,
+                      icon: _probing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.speed_outlined, size: 20),
+                    ),
                   ],
-                  onChanged: (m) {
-                    if (m == null) return;
-                    setState(() => _mirror = m);
-                    ref.read(settingsProvider.notifier).setDownloadMirror(m);
-                  },
                 ),
+                if (_probeHint != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _probeHint!,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: _probeResults.values.any((r) => r.available)
+                          ? scheme.primary
+                          : scheme.error,
+                    ),
+                  ),
+                ],
+              ],
               if (_phase == _UpdatePhase.downloading) ...[
                 const SizedBox(height: 4),
                 LinearProgressIndicator(value: progress),
@@ -536,7 +816,7 @@ class _InAppUpdateDialogState extends ConsumerState<InAppUpdateDialog> {
               if (_phase == _UpdatePhase.failed && _errorMsg != null) ...[
                 const SizedBox(height: 10),
                 Text(
-                  '$_errorMsg\n提示：可尝试切换上方「下载线路」为镜像加速后重试。',
+                  '$_errorMsg\n提示：可点击线路右侧测速按钮自动切换最快可用镜像后重试。',
                   style: textTheme.bodySmall?.copyWith(color: scheme.error),
                 ),
               ],

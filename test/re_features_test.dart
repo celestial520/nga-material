@@ -291,11 +291,11 @@ void main() {
   });
 
   group('DownloadMirror & lightweight ReplyComposerSheet', () {
-    test('DownloadMirror includes all 8 routes and defaults to ghProxy', () {
-      expect(DownloadMirror.values.length, 8);
-      expect(DownloadMirror.fromName(null), DownloadMirror.ghProxy);
-      expect(DownloadMirror.fromName('invalid'), DownloadMirror.ghProxy);
-      expect(DownloadMirror.fromName('ghFast'), DownloadMirror.ghFast);
+    test('DownloadMirror includes all 11 verified routes and defaults to ghProxyEdgeOneOrg', () {
+      expect(DownloadMirror.values.length, 11);
+      expect(DownloadMirror.fromName(null), DownloadMirror.ghProxyEdgeOneOrg);
+      expect(DownloadMirror.fromName('invalid'), DownloadMirror.ghProxyEdgeOneOrg);
+      expect(DownloadMirror.fromName('ghFast'), DownloadMirror.ghProxyEdgeOneOrg);
 
       const apk =
           'https://github.com/celestial520/nga-material/releases/download/v2.0.8/app.apk';
