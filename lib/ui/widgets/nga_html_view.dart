@@ -128,8 +128,13 @@ class NgaHtml extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 纯文本快路径：不含任何标签或 HTML 实体时跳过 HtmlWidget / DOM 构建。
-    if (!html.contains('<') && !html.contains('&')) {
+    // 纯文本快路径：不含标签、实体、原始换行/制表符或连续空格时跳过 HtmlWidget / DOM 构建。
+    if (!html.contains('<') &&
+        !html.contains('&') &&
+        !html.contains('\n') &&
+        !html.contains('\r') &&
+        !html.contains('\t') &&
+        !html.contains('  ')) {
       final plain = Text(html, style: textStyle);
       if (isShareCard || !wrapSelectionArea) return plain;
       return SelectionArea(child: plain);

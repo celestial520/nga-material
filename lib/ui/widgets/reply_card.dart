@@ -670,17 +670,22 @@ class _AvatarInitialBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = color.withValues(alpha: isDark ? 0.28 : 0.45);
+    final fgColor = isDark
+        ? Color.lerp(color, Colors.white, 0.55)!
+        : Colors.black87;
     return Container(
       width: size,
       height: size,
-      color: color.withValues(alpha: 0.45),
+      color: bgColor,
       alignment: Alignment.center,
       child: Text(
         letter,
         style: TextStyle(
           fontWeight: FontWeight.w700,
           fontSize: size <= 26 ? 12 : 16,
-          color: Colors.black87,
+          color: fgColor,
         ),
       ),
     );
@@ -757,16 +762,21 @@ class _CommentAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = color.withValues(alpha: isDark ? 0.28 : 0.45);
+    final fgColor = isDark
+        ? Color.lerp(color, Colors.white, 0.55)!
+        : Colors.black87;
     final letter = name.isEmpty ? '?' : name.characters.first;
     final fallback = Container(
-      color: color.withValues(alpha: 0.45),
+      color: bgColor,
       alignment: Alignment.center,
       child: Text(
         letter,
         style: TextStyle(
           fontWeight: FontWeight.w700,
           fontSize: size * 0.44,
-          color: Colors.black87,
+          color: fgColor,
         ),
       ),
     );

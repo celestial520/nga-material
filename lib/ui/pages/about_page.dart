@@ -97,17 +97,15 @@ class _AboutPageState extends ConsumerState<AboutPage> {
               padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
               child: Column(
                 children: [
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      color: scheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: Icon(
-                      Icons.forum_rounded,
-                      size: 38,
-                      color: scheme.onPrimaryContainer,
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Image.asset(
+                      ref
+                          .watch(settingsProvider.select((s) => s.appIconStyle))
+                          .assetPath,
+                      width: 72,
+                      height: 72,
+                      fit: BoxFit.cover,
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -177,36 +175,72 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                       ref.read(settingsProvider.notifier).setAutoCheckUpdate(value),
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.route_outlined),
-                  title: const Text('更新下载线路'),
-                  subtitle: const Text('直连慢时可切换国内镜像加速'),
-                  trailing: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 196),
-                    child: DropdownButton<DownloadMirror>(
-                      value: ref.watch(
-                        settingsProvider.select((s) => s.downloadMirror),
-                      ),
-                      isExpanded: true,
-                      underline: const SizedBox.shrink(),
-                      onChanged: (mirror) {
-                        if (mirror != null) {
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setDownloadMirror(mirror);
-                        }
-                      },
-                      items: [
-                        for (final m in DownloadMirror.values)
-                          DropdownMenuItem(
-                            value: m,
-                            child: Text(
-                              m.label,
-                              overflow: TextOverflow.ellipsis,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.route_outlined,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('更新下载线路', style: textTheme.bodyLarge),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '直连慢时可切换国内镜像加速',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                      ],
-                    ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      InputDecorator(
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<DownloadMirror>(
+                            value: ref.watch(
+                              settingsProvider.select((s) => s.downloadMirror),
+                            ),
+                            isExpanded: true,
+                            isDense: true,
+                            onChanged: (mirror) {
+                              if (mirror != null) {
+                                ref
+                                    .read(settingsProvider.notifier)
+                                    .setDownloadMirror(mirror);
+                              }
+                            },
+                            items: [
+                              for (final m in DownloadMirror.values)
+                                DropdownMenuItem(
+                                  value: m,
+                                  child: Text(
+                                    m.label,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const Divider(height: 1),

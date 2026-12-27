@@ -120,16 +120,22 @@ class _TopicActionSheet extends StatelessWidget {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.45),
+                    color: color.withValues(
+                      alpha: Theme.of(context).brightness == Brightness.dark
+                          ? 0.28
+                          : 0.45,
+                    ),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   alignment: Alignment.center,
                   child: Text(
                     letter,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 17,
-                      color: Colors.black87,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Color.lerp(color, Colors.white, 0.55)!
+                          : Colors.black87,
                     ),
                   ),
                 ),

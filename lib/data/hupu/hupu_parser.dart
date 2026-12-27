@@ -226,7 +226,8 @@ class HupuParser {
       threadMap,
       const ['content', 'body', 'html', 'contentHtml'],
     );
-    if (title.isEmpty && contentRaw.isEmpty) return null;
+    final videos = _extractVideos(data, threadMap, contentRaw);
+    if (title.isEmpty && contentRaw.isEmpty && videos.isEmpty) return null;
 
     final authorObj =
         _asMap(threadMap['author']) ??
@@ -356,6 +357,7 @@ class HupuParser {
       maxPage: computedMaxPage,
       lights: lights,
       replies: replies,
+      videos: videos,
     );
   }
 
@@ -400,7 +402,8 @@ class HupuParser {
       if (lazyMatch == null) return tag;
       final url = (lazyMatch.group(1) ?? lazyMatch.group(2) ?? '').trim();
       if (url.isEmpty) return tag;
-      final normalized = 'src="${_normalizeUrl(url)}"';
+      final safeUrl = _normalizeUrl(url).replaceAll('"', '%22');
+      final normalized = 'src="$safeUrl"';
       if (_srcAttrRe.hasMatch(tag)) {
         return tag.replaceFirst(_srcAttrRe, normalized);
       }
@@ -1119,6 +1122,154 @@ class HupuParser {
     }
 
     return dedupeHupuBoards(result, normalizeCategory: true);
+  }
+
+  /// 从虎扑接口 JSON 与正文 `<video>` / `<source>` 标签提取去重后的视频信息。
+  static List<HupuVideoInfo> _extractVideos(
+    Map<String, dynamic> data,
+    Map<String, dynamic> threadMap,
+    String rawHtml,
+  ) {
+    final videos = <HupuVideoInfo>[];
+    final seen = <String>{};
+
+    bool isValidHttp(String url) =>
+        url.startsWith('http://') || url.startsWith('https://');
+
+    int? parseDuration(dynamic raw) {
+      if (raw is num) {
+        final secs = raw.round();
+        return secs > 0 ? secs : null;
+      }
+      final text = raw?.toString().trim() ?? '';
+      if (text.isEmpty) return null;
+      final direct = int.tryParse(text);
+      if (direct != null) return direct > 0 ? direct : null;
+      final parts = text.split(':');
+      if (parts.length == 2 || parts.length == 3) {
+        var total = 0;
+        for (final p in parts) {
+          final v = int.tryParse(p.trim());
+          if (v == null || v < 0) return null;
+          total = total * 60 + v;
+        }
+        return total > 0 ? total : null;
+      }
+      return null;
+    }
+
+    void addVideo({
+      required String rawUrl,
+      String? rawCover,
+      String? title,
+      int? durationSeconds,
+    }) {
+      final url = _normalizeUrl(rawUrl);
+      if (!isValidHttp(url) || !seen.add(url)) return;
+      final cover = rawCover != null ? _normalizeUrl(rawCover) : '';
+      final cleanTitle = title?.trim() ?? '';
+      videos.add(
+        HupuVideoInfo(
+          url: url,
+          coverUrl: isValidHttp(cover) ? cover : null,
+          title: cleanTitle.isNotEmpty ? cleanTitle : null,
+          durationSeconds: durationSeconds,
+        ),
+      );
+    }
+
+    void inspect(dynamic node) {
+      if (node == null) return;
+      if (node is String) {
+        addVideo(rawUrl: node);
+        return;
+      }
+      if (node is List) {
+        for (final item in node) {
+          inspect(item);
+        }
+        return;
+      }
+      final map = _asMap(node);
+      if (map == null) return;
+      final url = _readString(map, const [
+        'url',
+        'playUrl',
+        'play_url',
+        'videoUrl',
+        'video_url',
+        'src',
+        'mp4',
+        'hdUrl',
+        'sdUrl',
+        'streamUrl',
+        'link',
+      ]);
+      final cover = _readString(map, const [
+        'cover',
+        'coverUrl',
+        'cover_url',
+        'img',
+        'image',
+        'poster',
+        'pic',
+        'thumb',
+        'thumbnail',
+      ]);
+      final title = _readString(map, const ['title', 'name', 'desc']);
+      final duration = parseDuration(
+        map['duration'] ??
+            map['videoDuration'] ??
+            map['timeLength'] ??
+            map['length'],
+      );
+      if (url.isNotEmpty) {
+        addVideo(
+          rawUrl: url,
+          rawCover: cover.isNotEmpty ? cover : null,
+          title: title.isNotEmpty ? title : null,
+          durationSeconds: duration,
+        );
+      }
+      // 兼容嵌套数组（例如 video.list / video.playList）
+      inspect(map['list']);
+      inspect(map['playList']);
+    }
+
+    const keys = [
+      'video',
+      'videoInfo',
+      'video_info',
+      'videoData',
+      'videos',
+    ];
+    for (final k in keys) {
+      inspect(threadMap[k]);
+      inspect(data[k]);
+    }
+
+    if (rawHtml.toLowerCase().contains('<video')) {
+      final doc = html_parser.parseFragment(rawHtml);
+      for (final videoEl in doc.querySelectorAll('video')) {
+        final poster = videoEl.attributes['poster'];
+        final directSrc =
+            videoEl.attributes['src'] ?? videoEl.attributes['data-src'] ?? '';
+        if (directSrc.isNotEmpty) {
+          addVideo(rawUrl: directSrc, rawCover: poster);
+        }
+        for (final sourceEl in videoEl.querySelectorAll('source')) {
+          final src =
+              sourceEl.attributes['src'] ??
+              sourceEl.attributes['data-src'] ??
+              '';
+          if (src.isNotEmpty) {
+            addVideo(rawUrl: src, rawCover: poster);
+          }
+        }
+      }
+    }
+
+    return videos;
   }
 
   /// 从虎扑 HTML 正文中提取去重后的图片链接列表（供全贴图集与大图预览使用）。

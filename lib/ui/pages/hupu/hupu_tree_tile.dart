@@ -11,9 +11,33 @@ import 'package:photo_view/photo_view_gallery.dart';
 import '../../../core/page_transitions.dart';
 import '../../../data/hupu/hupu_models.dart';
 import '../../../data/hupu/hupu_parser.dart';
+import '../../../data/hupu/hupu_repository.dart';
 import '../../../data/hupu/hupu_tree_builder.dart';
 import '../../../providers/app_providers.dart';
 import '../../widgets/threaded_tree_tile.dart';
+
+bool _isValidHttpImageUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return false;
+  return uri.scheme == 'http' || uri.scheme == 'https';
+}
+
+/// 虎扑图片下载专用 Dio：配置超时、移动端 UA 与 Referer，不附带登录 Cookie 防泄漏。
+Dio _createImageDownloadDio() {
+  return Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 20),
+      sendTimeout: const Duration(seconds: 10),
+      headers: const {
+        'User-Agent': HupuRepository.mobileUserAgent,
+        'Referer': 'https://bbs.hupu.com/',
+      },
+      followRedirects: true,
+      maxRedirects: 5,
+    ),
+  );
+}
 
 /// 虎扑脉络树单行容器（视觉与 NGA `ThreadedTreeTile` 保持完全一致：连续分支竖线、圆角拐角与实心圆点）。
 class HupuThreadedTreeTile extends StatelessWidget {
@@ -226,6 +250,7 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
     var okCount = 0;
     var started = false;
     var dialogClosed = false;
+    final cancelToken = CancelToken();
     final total = items.length;
 
     if (!mounted) return;
@@ -237,24 +262,32 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
           if (!started) {
             started = true;
             Future.microtask(() async {
-              final dio = Dio();
+              final dio = _createImageDownloadDio();
               try {
                 for (var i = 0; i < total; i++) {
-                  if (_cancelBatch) break;
-                  try {
-                    final resp = await dio.get<List<int>>(
-                      items[i].url,
-                      options: Options(responseType: ResponseType.bytes),
-                    );
-                    final bytes = resp.data;
-                    if (bytes != null && bytes.isNotEmpty) {
-                      await Gal.putImageBytes(
-                        Uint8List.fromList(bytes),
-                        name: 'hupu_${widget.tid ?? 'img'}_$i',
+                  if (_cancelBatch || cancelToken.isCancelled) break;
+                  final targetUrl = items[i].url.trim();
+                  if (_isValidHttpImageUrl(targetUrl)) {
+                    try {
+                      final resp = await dio.get<List<int>>(
+                        targetUrl,
+                        cancelToken: cancelToken,
+                        options: Options(responseType: ResponseType.bytes),
                       );
-                      okCount++;
-                    }
-                  } catch (_) {}
+                      final bytes = resp.data;
+                      if (!_cancelBatch &&
+                          !cancelToken.isCancelled &&
+                          bytes != null &&
+                          bytes.isNotEmpty) {
+                        await Gal.putImageBytes(
+                          Uint8List.fromList(bytes),
+                          name: 'hupu_${widget.tid ?? 'img'}_$i',
+                        );
+                        okCount++;
+                      }
+                    } catch (_) {}
+                  }
+                  if (_cancelBatch || cancelToken.isCancelled) break;
                   done = i + 1;
                   if (!dialogClosed && dialogCtx.mounted) {
                     setDialogState(() {});
@@ -285,6 +318,9 @@ class _HupuImageGalleryPageState extends ConsumerState<HupuImageGalleryPage> {
               TextButton(
                 onPressed: () {
                   _cancelBatch = true;
+                  if (!cancelToken.isCancelled) {
+                    cancelToken.cancel('user cancelled');
+                  }
                   if (!dialogClosed && dialogCtx.mounted) {
                     dialogClosed = true;
                     Navigator.of(dialogCtx).pop();
@@ -595,9 +631,17 @@ class _HupuFullScreenImagePageState extends State<HupuFullScreenImagePage> {
 
   Future<void> _saveCurrentImage() async {
     if (_saving) return;
-    final url = widget.images[_currentIndex].url;
+    final url = widget.images[_currentIndex].url.trim();
+    if (!_isValidHttpImageUrl(url)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('保存失败：图片链接无效')),
+        );
+      }
+      return;
+    }
     setState(() => _saving = true);
-    final dio = Dio();
+    final dio = _createImageDownloadDio();
     try {
       if (!await Gal.hasPermission()) {
         final granted = await Gal.requestPermission();

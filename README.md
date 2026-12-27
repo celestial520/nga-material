@@ -75,6 +75,16 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.42
+- **修复跨平台同 `tid` 屏蔽规则写时误删（`app_providers.dart`）**：`addBlockedTopic` 与 `removeBlockedTopic` 对旧版无 `source` 的通用规则改为写时拆分——在单站新增或解除同 `tid` 规则时，自动将旧规则收窄为另一站点保留，不再误伤另一侧屏蔽状态。
+- **收紧纯文本快路径条件（`nga_html_view.dart`）**：快路径排除 `\n`、`\r`、`\t` 与连续双空格，避免原始换行/多余空格与 HTML 空白折叠渲染行为不一致。
+- **修复暗色模式默认文字头像对比度（`hupu_topic_detail_page.dart`、`reply_card.dart`、`topic_action_sheet.dart`）**：虎扑详情页头像、NGA `ReplyCard` / 评论区头像与帖子操作面板在暗色模式下改用 `alpha: 0.28` 背景与浅色文字（`Color.lerp(color, Colors.white, 0.55)`），不再黑底黑字看不清。
+- **修复虎扑离线看帖下拉刷新无效转圈（`hupu_topic_detail_page.dart`）**：为 `RefreshIndicator` 增加 `notificationPredicate: (_) => !_isOfflineMode`，离线模式下直接禁用下拉刷新，切回在线仍走右上角菜单「打开原帖」。
+- **加固虎扑图片下载（`hupu_tree_tile.dart`）**：图集批量保存与全屏单图保存共用 `_createImageDownloadDio()`（10s 连接 / 20s 接收超时、移动端 UA + `Referer: https://bbs.hupu.com/`，不携带登录 Cookie）；下载前校验 `http/https` 链接；批量保存接入 `CancelToken` 真正中断在途请求，并在落盘相册前二次判断取消状态。
+- **代码整洁度与缓存一致性优化（`hupu_parser.dart`、`topic_parse_worker.dart`、`nga_html_cache.dart`）**：`normalizeHupuHtml` 对拼入 `src="..."` 的 URL 转义双引号；`TopicParseWorker` 抽取 `_dispatchHupuBytes` 统一 4 个虎扑后台解析方法并补充回退警告日志；`NgaHtmlCache.buildKey` 增加与插入顺序无关的 FNV-1a 引用内容指纹（保持 `quoteKey` 旧格式兼容），解决等长修改引用内容不刷新缓存的问题。
+- **修复关于页真实 App 图标与下载线路排版（`about_page.dart`）**：顶部图标改为展示当前选中的桌面图标资源（不再使用 `Icons.forum_rounded` 占位）；「更新下载线路」由窄 `trailing` 改为上下布局 + 全宽下拉框，避免窄屏标题竖排换行。
+- **新增虎扑视频帖解析与轻量内置播放（`hupu_models.dart`、`hupu_parser.dart`、`hupu_video_player_page.dart`、`hupu_topic_detail_page.dart`）**：新增 `HupuVideoInfo` 并接入离线 JSON 序列化，解析接口 `video`/`videoInfo`/`videos` 字段与正文 `<video>`/`<source>` 标签；详情页主楼上方渲染 16:9 视频封面卡片（封面、播放图标、时长角标），支持复用 `InAppWebView` 应用内播放（直链 mp4/m3u8 使用 HTML5 `<video>`，网页视频页携带 `Referer` 加载）及系统浏览器打开兜底。
+
 ### v2.0.41
 - **脉络树连线画笔共享（`threaded_tree_tile.dart`、`hupu_tree_tile.dart`）**：导出并复用 NGA `ThreadedTreeGutterPainter`，虎扑脉络树移除重复自绘实现，全面拉齐分支锚点高度（顶层 `33px` / 子层 `18px`）、线宽 `1.6px`、圆角拐角 `7px` 与逐元素 `shouldRepaint`。
 - **虎扑版块页全面对齐 NGA `ForumDetailPage`（`hupu_board_page.dart`）**：接入 `ScrollVisibilityController` 实现发帖 FAB 滚动隐现与 `PressScale` 按压反馈（列表底部留白 `84px`）；移除顶栏冗余 `虎扑 · ` 前缀与刷新按钮，收藏图标统一为心形（`Icons.favorite` / `favorite_border`）及「我的收藏」文案；接入 `waitForRouteTransition(220ms)`、错误上下文与双栏空态副标题；操作面板统一 M3 `sheetAnimationStyle` 与背景色，底栏加载失败/到底部样式统一为 `OutlinedButton.icon` 与 `bodySmall`。

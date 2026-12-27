@@ -55,6 +55,26 @@ class NgaHtmlCache {
     return 'h:${quoteBodyByPid.length}:$sum:$xor';
   }
 
+  /// 与插入顺序无关的确定性 FNV-1a 引用内容指纹，避免等长修改引用内容时命中旧缓存。
+  static String _quoteContentDigest(Map<int, String>? quoteBodyByPid) {
+    if (quoteBodyByPid == null || quoteBodyByPid.isEmpty) return '';
+    var sum = 0;
+    var xor = 0;
+    for (final e in quoteBodyByPid.entries) {
+      var h = 0x811c9dc5;
+      h ^= e.key & 0xffffffff;
+      h = (h * 0x01000193) & 0xffffffff;
+      final units = e.value.codeUnits;
+      for (var i = 0; i < units.length; i++) {
+        h ^= units[i];
+        h = (h * 0x01000193) & 0xffffffff;
+      }
+      sum = (sum + h) & 0xffffffff;
+      xor ^= h;
+    }
+    return '$sum:$xor';
+  }
+
   /// 组装缓存键：渲染结果只由这些字段决定。
   static String buildKey({
     required bool isComment,
@@ -74,6 +94,7 @@ class NgaHtmlCache {
       '${pid ?? ''}',
       '${postDateTimestamp ?? ''}',
       quoteKey(quoteBodyByPid),
+      _quoteContentDigest(quoteBodyByPid),
       content,
     ].join('\u0001');
   }

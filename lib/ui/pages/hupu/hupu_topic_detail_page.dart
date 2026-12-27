@@ -21,6 +21,7 @@ import '../share_card_page.dart';
 import 'hupu_board_page.dart';
 import 'hupu_login_page.dart';
 import 'hupu_tree_tile.dart';
+import 'hupu_video_player_page.dart';
 
 /// 虎扑帖子详情页（全面对标 NGA TopicDetailPage 体验：
 /// 0ms 缓存秒开 + 标题骨架 + 沉浸式滚动隐藏顶/底栏 + 悬浮翻页胶囊 + 递进脉络树 +
@@ -1364,6 +1365,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
               onNotification: _scrollVis.handleNotification,
               child: RefreshIndicator(
                 edgeOffset: topBarHeight,
+                notificationPredicate: (_) => !_isOfflineMode,
                 onRefresh: () =>
                     _load(page: 1, reset: true, forceRefresh: true),
                 child: SelectionArea(
@@ -2163,6 +2165,17 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                   ],
                 ),
                 const SizedBox(height: 10),
+                if (detail.videos.isNotEmpty) ...[
+                  for (final video in detail.videos)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _buildVideoCard(
+                        context,
+                        video,
+                        detail.resolvedWebUrl,
+                      ),
+                    ),
+                ],
                 if (detail.contentHtml.isNotEmpty)
                   NgaHtml(
                     detail.contentHtml,
@@ -2174,7 +2187,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                     ),
                     onTapLink: _openExternalUrl,
                   )
-                else
+                else if (detail.videos.isEmpty)
                   Text(
                     '（主贴正文为空）',
                     style: textTheme.bodyMedium?.copyWith(
@@ -2558,6 +2571,154 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
     );
   }
 
+  Widget _buildVideoCard(
+    BuildContext context,
+    HupuVideoInfo video,
+    String topicWebUrl,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final duration = video.formattedDuration;
+    final title = video.title?.trim();
+
+    void openPlayer() {
+      Navigator.of(context).push(
+        SpringOptionPageRoute<void>(
+          builder: (_) => HupuVideoPlayerPage(
+            video: video,
+            topicWebUrl: topicWebUrl,
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      color: scheme.surfaceContainerLow,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: openPlayer,
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (video.coverUrl != null && video.coverUrl!.isNotEmpty)
+                    CachedNetworkImage(
+                      imageUrl: video.coverUrl!,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, _, _) => Container(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFF1F2937), Color(0xFF111827)],
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF1F2937), Color(0xFF111827)],
+                        ),
+                      ),
+                    ),
+                  Container(color: Colors.black.withValues(alpha: 0.25)),
+                  Center(
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.62),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        size: 34,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  if (duration != null)
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          duration,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.play_circle_outline,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    (title != null && title.isNotEmpty) ? title : '视频附件',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: openPlayer,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: const Text('应用内播放'),
+                ),
+                TextButton(
+                  onPressed: () => _openExternalUrl(video.url),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: const Text('浏览器打开'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 对标 NGA `ReplyCard._Avatar`：圆角方形头像（38x38，树子节点 24x24），
   /// 使用 `characters.first` 防止 Emoji 代理对截断崩溃，并提供 6 色哈希回退。
   Widget _buildAvatar(
@@ -2575,19 +2736,23 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       Color(0xFF80CBC4),
       Color(0xFFF48FB1),
     ];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final trimmed = name.trim();
     final initial = trimmed.isEmpty ? '?' : trimmed.characters.first;
     final bgColor = palette[trimmed.hashCode.abs() % palette.length];
+    final fgColor = isDark
+        ? Color.lerp(bgColor, Colors.white, 0.55)!
+        : Colors.black87;
     final fallback = Container(
       width: size,
       height: size,
-      color: bgColor.withValues(alpha: 0.45),
+      color: bgColor.withValues(alpha: isDark ? 0.28 : 0.45),
       alignment: Alignment.center,
       child: Text(
         initial,
         style: TextStyle(
           fontSize: size * 0.42,
-          color: Colors.black87,
+          color: fgColor,
           fontWeight: FontWeight.w600,
         ),
       ),

@@ -371,26 +371,60 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
 
   Future<void> addBlockedTopic(BlockedTopicRule rule) async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final next = [
-      for (final r in state.blockedTopics)
-        if (!(r.tid == rule.tid &&
-                (r.source == rule.source ||
-                    r.source == null ||
-                    rule.source == null)) &&
-            r.isActiveAt(now))
-          r,
-      rule,
-    ];
+    final next = <BlockedTopicRule>[];
+    for (final r in state.blockedTopics) {
+      if (!r.isActiveAt(now)) continue;
+      if (r.tid != rule.tid) {
+        next.add(r);
+        continue;
+      }
+      if (rule.source == null) {
+        // 通用规则覆盖同 tid 旧规则
+        continue;
+      }
+      if (r.source == rule.source) {
+        // 同站规则直接被新规则替换
+        continue;
+      }
+      if (r.source == null) {
+        // 写时拆分：保留旧版通用规则对另一站点的屏蔽效果，避免误删另一侧
+        final otherSource = rule.source == ForumSource.nga
+            ? ForumSource.hupu
+            : ForumSource.nga;
+        next.add(r.copyWith(source: otherSource));
+        continue;
+      }
+      next.add(r);
+    }
+    next.add(rule);
     state = state.copyWith(blockedTopics: next);
     await _persistBlockedTopics(next);
   }
 
   Future<void> removeBlockedTopic(int tid, {ForumSource? source}) async {
-    final next = state.blockedTopics.where((r) {
-      if (r.tid != tid) return true;
-      if (source == null) return false;
-      return r.source != null && r.source != source;
-    }).toList();
+    final next = <BlockedTopicRule>[];
+    for (final r in state.blockedTopics) {
+      if (r.tid != tid) {
+        next.add(r);
+        continue;
+      }
+      if (source == null) {
+        // 未指定站点：移除全部同 tid 规则
+        continue;
+      }
+      if (r.source == source) {
+        continue;
+      }
+      if (r.source == null) {
+        // 写时拆分：在单站解除旧版通用规则时，为另一站点保留屏蔽
+        final otherSource = source == ForumSource.nga
+            ? ForumSource.hupu
+            : ForumSource.nga;
+        next.add(r.copyWith(source: otherSource));
+        continue;
+      }
+      next.add(r);
+    }
     state = state.copyWith(blockedTopics: next);
     await _persistBlockedTopics(next);
   }

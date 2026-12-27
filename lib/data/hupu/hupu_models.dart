@@ -820,6 +820,52 @@ class HupuImageItem {
   final String? pid;
 }
 
+/// 虎扑帖子中的视频信息（来自 API / SSR 字段或正文 `<video>` 标签）。
+class HupuVideoInfo {
+  const HupuVideoInfo({
+    required this.url,
+    this.coverUrl,
+    this.title,
+    this.durationSeconds,
+  });
+
+  final String url;
+  final String? coverUrl;
+  final String? title;
+  final int? durationSeconds;
+
+  String? get formattedDuration {
+    final secs = durationSeconds;
+    if (secs == null || secs <= 0) return null;
+    final h = secs ~/ 3600;
+    final m = (secs % 3600) ~/ 60;
+    final s = secs % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  Map<String, dynamic> toJson() => {
+    'url': url,
+    if (coverUrl != null) 'coverUrl': coverUrl,
+    if (title != null) 'title': title,
+    if (durationSeconds != null) 'durationSeconds': durationSeconds,
+  };
+
+  factory HupuVideoInfo.fromJson(Map<String, dynamic> json) {
+    final rawDuration = json['durationSeconds'];
+    return HupuVideoInfo(
+      url: (json['url'] ?? '').toString(),
+      coverUrl: json['coverUrl']?.toString(),
+      title: json['title']?.toString(),
+      durationSeconds: rawDuration is int
+          ? rawDuration
+          : int.tryParse('${rawDuration ?? ''}'),
+    );
+  }
+}
+
 /// 虎扑帖子详情页数据。
 class HupuTopicDetail {
   const HupuTopicDetail({
@@ -838,6 +884,7 @@ class HupuTopicDetail {
     this.maxPage = 1,
     this.lights = const [],
     this.replies = const [],
+    this.videos = const [],
     this.webUrl,
     this.plainText,
     this.imageUrls,
@@ -858,6 +905,7 @@ class HupuTopicDetail {
   final int maxPage;
   final List<HupuReply> lights;
   final List<HupuReply> replies;
+  final List<HupuVideoInfo> videos;
   final String? webUrl;
   /// 解析阶段预计算的主楼纯文本。
   final String? plainText;
@@ -882,6 +930,7 @@ class HupuTopicDetail {
     'maxPage': maxPage,
     'lights': [for (final r in lights) r.toJson()],
     'replies': [for (final r in replies) r.toJson()],
+    if (videos.isNotEmpty) 'videos': [for (final v in videos) v.toJson()],
     if (webUrl != null) 'webUrl': webUrl,
   };
 
@@ -894,6 +943,15 @@ class HupuTopicDetail {
         for (final item in raw)
           if (item is Map) HupuReply.fromJson(Map<String, dynamic>.from(item)),
       ];
+    }
+
+    List<HupuVideoInfo> parseVideos(dynamic raw) {
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map)
+            HupuVideoInfo.fromJson(Map<String, dynamic>.from(item)),
+      ].where((v) => v.url.isNotEmpty).toList(growable: false);
     }
 
     return HupuTopicDetail(
@@ -912,6 +970,7 @@ class HupuTopicDetail {
       maxPage: asInt(json['maxPage'], 1).clamp(1, 9999),
       lights: parseList(json['lights']),
       replies: parseList(json['replies']),
+      videos: parseVideos(json['videos']),
       webUrl: json['webUrl']?.toString(),
     );
   }
