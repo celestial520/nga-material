@@ -46,6 +46,55 @@ String _normalizeTreeMatchText(String html) {
 bool _isGenericAuthor(String author) =>
     author.isEmpty || _kGenericHupuAuthors.contains(author.toLowerCase());
 
+final RegExp _kSyntheticHupuPidRe = RegExp(r'^r_\d+_\d+$');
+
+bool _isSyntheticHupuPid(String pid) => _kSyntheticHupuPidRe.hasMatch(pid);
+
+String _replyContentFingerprint(HupuReply r) {
+  final plain = r.plainText != null
+      ? r.plainText!
+            .toLowerCase()
+            .replaceAll(RegExp(r'[\s\u200B-\u200D\uFEFF]+'), '')
+            .trim()
+      : _normalizeTreeMatchText(r.contentHtml);
+  return '${r.author.trim().toLowerCase()}|${r.timeText?.trim() ?? ''}|$plain';
+}
+
+/// 合并多页虎扑回复并彻底去重：
+/// - 真实 `pid` 按 `pid` 去重；
+/// - 有效正数楼层号（`floor > 0`）按楼层号去重（防翻页偏移或合成 `pid` 导致同楼层重复）；
+/// - 缺失真实 `pid` 且无楼层号的合成节点（`r_<page>_<idx>`）按作者+时间+正文指纹去重。
+({List<HupuReply> replies, int addedCount}) mergeHupuReplies(
+  List<HupuReply> existing,
+  List<HupuReply> incoming,
+) {
+  final seenPids = <String>{};
+  final seenFloors = <int>{};
+  final seenFingerprints = <String>{};
+  final merged = <HupuReply>[];
+
+  bool accept(HupuReply r) {
+    final pid = r.pid.trim();
+    final isSynthetic = pid.isEmpty || _isSyntheticHupuPid(pid);
+    if (!isSynthetic && !seenPids.add(pid)) return false;
+    final floor = r.floor;
+    if (floor != null && floor > 0 && !seenFloors.add(floor)) return false;
+    if (isSynthetic && (floor == null || floor <= 0)) {
+      if (!seenFingerprints.add(_replyContentFingerprint(r))) return false;
+    }
+    return true;
+  }
+
+  for (final r in existing) {
+    if (accept(r)) merged.add(r);
+  }
+  final baseLen = merged.length;
+  for (final r in incoming) {
+    if (accept(r)) merged.add(r);
+  }
+  return (replies: merged, addedCount: merged.length - baseLen);
+}
+
 /// 将虎扑楼层列表组织为多级递进对话树（DFS 展平，保持 NGA 脉络视图体验）。
 ///
 /// 关联优先级：
@@ -61,9 +110,10 @@ List<HupuThreadedNode> buildHupuThreadedTree(
 }) {
   if (replies.isEmpty) return const [];
 
+  final deduped = mergeHupuReplies(const <HupuReply>[], replies).replies;
   final filtered = onlyOp
-      ? replies.where((r) => r.isOp).toList(growable: false)
-      : replies;
+      ? deduped.where((r) => r.isOp).toList(growable: false)
+      : deduped;
   if (filtered.isEmpty) return const [];
 
   final byPid = <String, HupuReply>{};

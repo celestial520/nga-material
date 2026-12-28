@@ -120,9 +120,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
       }
       final first = _offlinePages.first;
       _detail = first;
-      _replies = <HupuReply>[
+      _replies = mergeHupuReplies(const <HupuReply>[], <HupuReply>[
         for (final pg in _offlinePages) ...pg.replies,
-      ];
+      ]).replies;
       _repliesVersion++;
       _loadedStartPage = _offlinePages.first.page;
       _page = _offlinePages.last.page;
@@ -220,6 +220,12 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         );
       }
       if (!mounted || gen != _loadGeneration) return;
+      // 递进树翻页追加前，记录当前屏幕内锚点楼层的位置，防止跨页引用插到视口上方把已看楼层顶回眼前
+      final viewportAnchor =
+          (!reset && _detail != null && _treeMode && _scrollCtrl.hasClients && _scrollCtrl.offset > 0)
+          ? _captureTreeViewportAnchor()
+          : null;
+      var addedCount = data.replies.length;
       setState(() {
         _isOfflineMode = false;
         _loadedPagesCache[page] = data;
@@ -228,23 +234,33 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
         }
         if (reset || _detail == null) {
           _detail = data;
-          _replies = List<HupuReply>.of(data.replies);
+          _replies = mergeHupuReplies(const <HupuReply>[], data.replies).replies;
           _loadedStartPage = page;
+          _page = page;
+          _maxPage = data.maxPage < page ? page : data.maxPage;
         } else {
-          final seen = {for (final r in _replies) r.pid};
-          _replies = [
-            ..._replies,
-            for (final r in data.replies)
-              if (seen.add(r.pid)) r,
-          ];
+          final merged = mergeHupuReplies(_replies, data.replies);
+          _replies = merged.replies;
+          addedCount = merged.addedCount;
+          if (addedCount > 0) {
+            _page = page;
+            _maxPage = data.maxPage < page ? page : data.maxPage;
+          } else {
+            // 服务端返回全重复页或空页时立即截停，避免重复刷出相同楼层
+            _maxPage = _page;
+          }
         }
         _repliesVersion++;
-        _page = page;
-        _maxPage = data.maxPage < page ? page : data.maxPage;
         _loading = false;
         _loadingMore = false;
       });
-      _recordHistoryIfNeeded(_detail ?? data, page: page);
+      if (viewportAnchor != null && addedCount > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _restoreTreeViewportAnchor(viewportAnchor);
+        });
+      }
+      _recordHistoryIfNeeded(_detail ?? data, page: _page);
     } catch (e) {
       if (!mounted || gen != _loadGeneration) return;
       setState(() {
@@ -315,6 +331,67 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
 
   GlobalKey _keyForReply(String pid) =>
       _replyKeys.putIfAbsent(pid, () => GlobalKey());
+
+  ({String pid, double dy, int oldIndex})? _captureTreeViewportAnchor() {
+    if (!_scrollCtrl.hasClients || _cachedTreeNodes.isEmpty) return null;
+    final media = MediaQuery.maybeOf(context);
+    final topEdge = (media?.padding.top ?? 0) + kToolbarHeight;
+    final bottomEdge = media?.size.height ?? 900.0;
+    ({String pid, double dy, int oldIndex})? fallback;
+    for (var i = 0; i < _cachedTreeNodes.length; i++) {
+      final pid = _cachedTreeNodes[i].reply.pid;
+      final ctx = _replyKeys[pid]?.currentContext;
+      if (ctx == null) continue;
+      final ro = ctx.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      final dy = ro.localToGlobal(Offset.zero).dy;
+      fallback ??= (pid: pid, dy: dy, oldIndex: i);
+      if (dy >= topEdge - 24 && dy < bottomEdge) {
+        return (pid: pid, dy: dy, oldIndex: i);
+      }
+    }
+    return fallback;
+  }
+
+  void _restoreTreeViewportAnchor(
+    ({String pid, double dy, int oldIndex}) anchor, {
+    bool allowEstimateFallback = true,
+  }) {
+    if (!mounted || !_treeMode || !_scrollCtrl.hasClients) return;
+    final ctx = _replyKeys[anchor.pid]?.currentContext;
+    final ro = ctx?.findRenderObject();
+    if (ro is RenderBox && ro.attached && ro.hasSize) {
+      final newDy = ro.localToGlobal(Offset.zero).dy;
+      final delta = newDy - anchor.dy;
+      // 翻页追加只会在锚点上方插入新回复（delta > 0），只做正向补偿，绝不反向回滚
+      if (delta > 1.0) {
+        final target = (_scrollCtrl.offset + delta).clamp(
+          0.0,
+          _scrollCtrl.position.maxScrollExtent,
+        );
+        if ((target - _scrollCtrl.offset).abs() > 0.5) {
+          _scrollCtrl.jumpTo(target);
+        }
+      }
+      return;
+    }
+    if (!allowEstimateFallback) return;
+    // 若上方插入过多导致原锚点暂离渲染缓存区，先按新增节点数估算补偿，再在下一帧精调
+    final newIndex = _cachedTreeNodes.indexWhere(
+      (n) => n.reply.pid == anchor.pid,
+    );
+    if (newIndex > anchor.oldIndex) {
+      final insertedAbove = newIndex - anchor.oldIndex;
+      final estimated = (_scrollCtrl.offset + insertedAbove * 140.0).clamp(
+        0.0,
+        _scrollCtrl.position.maxScrollExtent,
+      );
+      _scrollCtrl.jumpTo(estimated);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _restoreTreeViewportAnchor(anchor, allowEstimateFallback: false);
+      });
+    }
+  }
 
   Future<void> _jumpToReplyPid(String pid) async {
     final key = _replyKeys[pid];
@@ -1498,6 +1575,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                           itemBuilder: (context, index) {
                             final node = lightTreeNodes[index];
                             return RepaintBoundary(
+                              key: ValueKey('hupu_light_tree_${node.reply.pid}'),
                               child: HupuThreadedTreeTile(
                                 node: node,
                                 child: _buildReplyCard(
@@ -1583,6 +1661,7 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                           itemBuilder: (context, index) {
                             final node = treeNodes[index];
                             return RepaintBoundary(
+                              key: ValueKey('hupu_tree_${node.reply.pid}'),
                               child: HupuThreadedTreeTile(
                                 node: node,
                                 child: _buildReplyCard(
