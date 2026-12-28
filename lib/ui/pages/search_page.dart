@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/layout.dart';
 import '../../core/page_transitions.dart';
@@ -83,10 +84,57 @@ class _SearchPageState extends ConsumerState<SearchPage>
       ? {ForumSource.nga, ForumSource.hupu}
       : {_sourceFilter!};
 
+  static const _kPrefSourceFilter = 'search_source_filter';
+  static const _kPrefForumMode = 'search_forum_mode';
+  static const _kPrefIncludeContent = 'search_include_content';
+  static const _kPrefSortMode = 'search_sort_mode';
+
+  SharedPreferences? _tryReadPrefs() {
+    try {
+      return ref.read(appStorageProvider).prefs;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _encodeSourceFilter(ForumSource? source) => switch (source) {
+    ForumSource.nga => 'nga',
+    ForumSource.hupu => 'hupu',
+    null => 'all',
+  };
+
+  static ForumSource? _decodeSourceFilter(String? raw) => switch (raw) {
+    'hupu' => ForumSource.hupu,
+    'all' => null,
+    'nga' || null || _ => ForumSource.nga,
+  };
+
+  static FederatedSortMode _decodeSortMode(String? raw) {
+    for (final mode in FederatedSortMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    return FederatedSortMode.relevance;
+  }
+
+  void _restoreSearchPrefs() {
+    final prefs = _tryReadPrefs();
+    if (prefs == null) {
+      _sourceFilter = widget.initialSource ?? ForumSource.nga;
+      return;
+    }
+    _sourceFilter = widget.initialSource ??
+        _decodeSourceFilter(prefs.getString(_kPrefSourceFilter));
+    _searchContent = prefs.getBool(_kPrefIncludeContent) ?? false;
+    if (!_isBoardScoped) {
+      _searchForumMode = prefs.getBool(_kPrefForumMode) ?? false;
+      _sortMode = _decodeSortMode(prefs.getString(_kPrefSortMode));
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _sourceFilter = widget.initialSource ?? ForumSource.nga;
+    _restoreSearchPrefs();
     _scrollCtrl.addListener(_onScroll);
   }
 
@@ -398,6 +446,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
   void _onSelectSourceFilter(ForumSource? next) {
     if (_sourceFilter == next) return;
     setState(() => _sourceFilter = next);
+    _tryReadPrefs()?.setString(_kPrefSourceFilter, _encodeSourceFilter(next));
     if (_ctrl.text.trim().isNotEmpty) {
       _submit();
     }
@@ -408,6 +457,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
     setState(() {
       _sortMode = next;
     });
+    _tryReadPrefs()?.setString(_kPrefSortMode, next.name);
     if (_ctrl.text.trim().isNotEmpty) {
       _submit();
     }
@@ -424,6 +474,13 @@ class _SearchPageState extends ConsumerState<SearchPage>
       _loadMoreError = null;
       _sourceErrors = const {};
     });
+    _tryReadPrefs()?.setBool(_kPrefForumMode, forumMode);
+  }
+
+  void _onToggleSearchContent(bool includeContent) {
+    if (_searchContent == includeContent) return;
+    setState(() => _searchContent = includeContent);
+    _tryReadPrefs()?.setBool(_kPrefIncludeContent, includeContent);
   }
 
   @override
@@ -623,7 +680,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
                       FilterChip(
                         label: const Text('包含正文'),
                         selected: _searchContent,
-                        onSelected: (v) => setState(() => _searchContent = v),
+                        onSelected: _onToggleSearchContent,
                       ),
                   ],
                 ),
