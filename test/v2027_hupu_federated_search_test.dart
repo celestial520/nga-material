@@ -508,6 +508,13 @@ window.\$\$data = {
       await tester.tap(find.byTooltip('搜索'));
       await tester.pumpAndSettle();
 
+      // 默认仅搜 NGA，手动切换到「NGA+虎扑」后才聚合展示双站结果
+      expect(find.text('NGA 聚合搜索命中'), findsOneWidget);
+      expect(find.text('虎扑聚合搜索命中'), findsNothing);
+
+      await tester.tap(find.text('NGA+虎扑'));
+      await tester.pumpAndSettle();
+
       expect(find.text('NGA 聚合搜索命中'), findsOneWidget);
       expect(find.text('虎扑聚合搜索命中'), findsOneWidget);
     });

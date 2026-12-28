@@ -38,6 +38,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
     with TopicActionMixin<SearchPage> {
   final _ctrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final _searchFocusNode = FocusNode();
 
   bool _searchContent = false;
   bool _searchForumMode = false;
@@ -85,15 +86,21 @@ class _SearchPageState extends ConsumerState<SearchPage>
   @override
   void initState() {
     super.initState();
-    _sourceFilter = widget.initialSource;
+    _sourceFilter = widget.initialSource ?? ForumSource.nga;
     _scrollCtrl.addListener(_onScroll);
   }
 
   @override
   void dispose() {
+    _searchFocusNode.dispose();
     _scrollCtrl.dispose();
     _ctrl.dispose();
     super.dispose();
+  }
+
+  void _dismissKeyboard() {
+    _searchFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   void _onScroll() {
@@ -112,6 +119,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
     Rect? sourceRect,
   }) {
     if (topic.tid == null) return;
+    _dismissKeyboard();
     if (isTwoPane) {
       setState(() {
         _selectedHupuTopic = null;
@@ -123,15 +131,19 @@ class _SearchPageState extends ConsumerState<SearchPage>
         );
       });
     } else {
-      Navigator.of(context).push(
-        buildTopicRoute<void>(
-          mode: ref.read(settingsProvider).threadReadMode,
-          tid: topic.tid!,
-          fid: topic.fid,
-          subject: topic.subject,
-          sourceRect: sourceRect,
-        ),
-      );
+      Navigator.of(context)
+          .push(
+            buildTopicRoute<void>(
+              mode: ref.read(settingsProvider).threadReadMode,
+              tid: topic.tid!,
+              fid: topic.fid,
+              subject: topic.subject,
+              sourceRect: sourceRect,
+            ),
+          )
+          .then((_) {
+            if (mounted) _dismissKeyboard();
+          });
     }
   }
 
@@ -141,6 +153,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
     required bool isTwoPane,
     Rect? sourceRect,
   }) {
+    _dismissKeyboard();
     if (item.source == ForumSource.nga) {
       final ngaTopic =
           item.ngaTopic ??
@@ -166,23 +179,28 @@ class _SearchPageState extends ConsumerState<SearchPage>
         _selectedHupuTopic = item;
       });
     } else {
-      Navigator.of(context).push(
-        SourceContainerPageRoute<void>(
-          sourceRect: sourceRect,
-          sourceBorderRadius: 16.0,
-          builder: (_) => HupuTopicDetailPage(
-            tid: item.id,
-            initialTitle: item.title,
-            boardName: item.boardName,
-          ),
-        ),
-      );
+      Navigator.of(context)
+          .push(
+            SourceContainerPageRoute<void>(
+              sourceRect: sourceRect,
+              sourceBorderRadius: 16.0,
+              builder: (_) => HupuTopicDetailPage(
+                tid: item.id,
+                initialTitle: item.title,
+                boardName: item.boardName,
+              ),
+            ),
+          )
+          .then((_) {
+            if (mounted) _dismissKeyboard();
+          });
     }
   }
 
   Future<void> _submit() async {
     final keyword = _ctrl.text.trim();
     if (keyword.isEmpty) return;
+    _dismissKeyboard();
     final generation = ++_searchGeneration;
     setState(() {
       _loading = true;
@@ -456,9 +474,9 @@ class _SearchPageState extends ConsumerState<SearchPage>
 
   Widget? _buildPartialErrorBanner(ColorScheme scheme) {
     if (_sourceErrors.isEmpty || _error != null) return null;
-    final failedNames = _sourceErrors.keys
-        .map((s) => s.displayName)
-        .join('、');
+    final details = _sourceErrors.entries
+        .map((e) => '${e.key.displayName}：${e.value}')
+        .join('；');
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -473,7 +491,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '$failedNames 暂时不可用，已优先展示其他站点结果',
+              '$details（已优先展示其他站点结果）',
               style: TextStyle(
                 fontSize: 12,
                 color: scheme.onTertiaryContainer,
@@ -540,9 +558,16 @@ class _SearchPageState extends ConsumerState<SearchPage>
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
               child: SearchBar(
                 controller: _ctrl,
+                focusNode: _searchFocusNode,
                 hintText: _searchForumMode
                     ? '输入 NGA / 虎扑版块名称...'
-                    : (_isBoardScoped ? '输入版内帖子关键词...' : '聚合搜索 NGA 与虎扑帖子...'),
+                    : _isBoardScoped
+                    ? '输入版内帖子关键词...'
+                    : switch (_sourceFilter) {
+                        ForumSource.nga => '搜索 NGA 帖子...',
+                        ForumSource.hupu => '搜索虎扑帖子...',
+                        null => '聚合搜索 NGA 与虎扑帖子...',
+                      },
                 leading: const Icon(Icons.search),
                 trailing: [
                   IconButton(
@@ -576,11 +601,6 @@ class _SearchPageState extends ConsumerState<SearchPage>
                       ),
                       const SizedBox(width: 2),
                       ChoiceChip(
-                        label: const Text('全部'),
-                        selected: _sourceFilter == null,
-                        onSelected: (_) => _onSelectSourceFilter(null),
-                      ),
-                      ChoiceChip(
                         label: const Text('NGA'),
                         selected: _sourceFilter == ForumSource.nga,
                         onSelected: (_) =>
@@ -591,6 +611,11 @@ class _SearchPageState extends ConsumerState<SearchPage>
                         selected: _sourceFilter == ForumSource.hupu,
                         onSelected: (_) =>
                             _onSelectSourceFilter(ForumSource.hupu),
+                      ),
+                      ChoiceChip(
+                        label: const Text('NGA+虎扑'),
+                        selected: _sourceFilter == null,
+                        onSelected: (_) => _onSelectSourceFilter(null),
                       ),
                     ],
                     if (!_searchForumMode &&
@@ -698,6 +723,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
       return const Center(child: Text('输入版块名称搜索 NGA 与虎扑版块'));
     }
     return ListView.builder(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       itemCount: total,
       itemBuilder: (context, index) {
         if (index < _hupuBoards.length) {
@@ -722,6 +748,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
               title: Text(b.name),
               subtitle: Text('${b.category} · bbs.hupu.com/${b.slug}'),
               onTap: () {
+                _dismissKeyboard();
                 final rect = captureWidgetRect(itemCtx);
                 Navigator.of(context).push(
                   SourceContainerPageRoute<void>(
@@ -756,6 +783,7 @@ class _SearchPageState extends ConsumerState<SearchPage>
             title: Text(f.name),
             subtitle: Text('FID: ${f.fid}'),
             onTap: () {
+              _dismissKeyboard();
               final rect = captureWidgetRect(itemCtx);
               Navigator.of(context).push(
                 SourceContainerPageRoute<void>(
@@ -783,10 +811,13 @@ class _SearchPageState extends ConsumerState<SearchPage>
     bool isTwoPane,
   ) {
     if (_boardTopics.isEmpty) {
-      return const Center(child: Text('输入关键词开始搜索'));
+      return Center(
+        child: Text(_activeKeyword.isNotEmpty ? '未找到相关帖子' : '输入关键词开始搜索'),
+      );
     }
     return ListView.builder(
       controller: _scrollCtrl,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       scrollCacheExtent: ScrollCacheExtent.pixels(800),
       padding: const EdgeInsets.only(top: 4, bottom: 24),
       itemCount: rows.length + 1,
@@ -834,10 +865,18 @@ class _SearchPageState extends ConsumerState<SearchPage>
     bool isTwoPane,
   ) {
     if (_unifiedTopics.isEmpty) {
-      return const Center(child: Text('输入关键词同时搜索 NGA 与虎扑'));
+      final emptyHint = _activeKeyword.isNotEmpty
+          ? '未找到相关帖子'
+          : switch (_sourceFilter) {
+              ForumSource.nga => '输入关键词搜索 NGA 帖子',
+              ForumSource.hupu => '输入关键词搜索虎扑帖子',
+              null => '输入关键词同时搜索 NGA 与虎扑',
+            };
+      return Center(child: Text(emptyHint));
     }
     return ListView.builder(
       controller: _scrollCtrl,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       scrollCacheExtent: ScrollCacheExtent.pixels(800),
       padding: const EdgeInsets.only(top: 4, bottom: 24),
       itemCount: rows.length + 1,

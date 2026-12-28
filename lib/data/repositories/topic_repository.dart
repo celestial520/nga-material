@@ -781,23 +781,39 @@ class TopicRepository {
     return ToggleLikeReaction.fromJson(response.data ?? const {});
   }
 
+  static bool _isEmptySearchMessage(Object error) {
+    if (!NgaDioConfigurator.isExplicitServerError(error)) return false;
+    final msg = error.toString();
+    return msg.contains('没有符合条件') ||
+        msg.contains('没有找到') ||
+        msg.contains('未找到');
+  }
+
   Future<TopicListData> searchTopic({
     required String keyword,
     int? fid,
     bool content = false,
     int page = 1,
   }) async {
-    final response = await _dio.get<Map<String, dynamic>>(
-      'thread.php',
-      queryParameters: {
-        'fid': ?fid,
-        'key': keyword,
-        'page': page,
-        if (content) 'content': 1,
-        '__output': 8,
-      },
+    final encodedKey = code_utils.urlEncodeGbk(keyword);
+    final buffer = StringBuffer(
+      'thread.php?__output=8&key=$encodedKey&page=$page',
     );
-    return TopicListData.fromJson(response.data ?? const {}, page);
+    if (fid != null) {
+      buffer.write('&fid=$fid');
+    }
+    if (content) {
+      buffer.write('&content=1');
+    }
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(buffer.toString());
+      return TopicListData.fromJson(response.data ?? const {}, page);
+    } on DioException catch (e) {
+      if (_isEmptySearchMessage(e)) {
+        return TopicListData.fromJson(const {}, page);
+      }
+      rethrow;
+    }
   }
 
   Future<int> insertTopicHistory(TopicHistory history) async {
