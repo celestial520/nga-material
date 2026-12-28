@@ -211,17 +211,27 @@ List<HupuThreadedNode> buildHupuThreadedTree(
     required bool isLastSibling,
     required List<bool> ancestorHasMore,
     required HupuReply? parentReply,
+    required bool hasMoreInClampedCol,
   }) {
     if (!emitted.add(reply.pid)) return;
     final children = childrenByPid[reply.pid] ?? const <HupuReply>[];
     final clampedDepth = depth.clamp(0, kHupuTreeMaxVisualDepth);
+    final atVisualCap =
+        kHupuTreeMaxVisualDepth > 0 && clampedDepth == kHupuTreeMaxVisualDepth;
+    // 到达视觉深度上限后不再开新缩进列，避免画出悬空圆点与短竖线
+    final hasVisualChildren =
+        children.isNotEmpty && clampedDepth < kHupuTreeMaxVisualDepth;
+    // 在视觉深度上限处，只要有扁平化子节点或同列后续仍有节点，父干线必须继续向下延伸
+    final effectiveIsLastSibling = atVisualCap
+        ? !(children.isNotEmpty || hasMoreInClampedCol)
+        : isLastSibling;
 
     out.add(
       HupuThreadedNode(
         reply: reply,
         depth: clampedDepth,
-        hasChildren: children.isNotEmpty,
-        isLastSibling: isLastSibling,
+        hasChildren: hasVisualChildren,
+        isLastSibling: effectiveIsLastSibling,
         ancestorHasMore: List<bool>.unmodifiable(ancestorHasMore),
         parentReply: parentReply,
       ),
@@ -236,12 +246,19 @@ List<HupuThreadedNode> buildHupuThreadedTree(
         : List<bool>.of(ancestorHasMore);
 
     for (var i = 0; i < children.length; i++) {
+      final childIsLast = i == children.length - 1;
+      final childHasMoreInClampedCol = atVisualCap
+          ? (!childIsLast || hasMoreInClampedCol)
+          : (kHupuTreeMaxVisualDepth > 0 &&
+                clampedDepth + 1 == kHupuTreeMaxVisualDepth &&
+                !childIsLast);
       visit(
         children[i],
         depth: depth + 1,
-        isLastSibling: i == children.length - 1,
+        isLastSibling: childIsLast,
         ancestorHasMore: nextAncestors,
         parentReply: reply,
+        hasMoreInClampedCol: childHasMoreInClampedCol,
       );
     }
   }
@@ -253,6 +270,7 @@ List<HupuThreadedNode> buildHupuThreadedTree(
       isLastSibling: i == roots.length - 1,
       ancestorHasMore: const [],
       parentReply: null,
+      hasMoreInClampedCol: false,
     );
   }
 

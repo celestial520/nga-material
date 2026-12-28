@@ -381,11 +381,18 @@ ThreadedTreeData buildThreadedTree(
       int? parentPid,
       bool isLastSibling,
       List<bool> ancestorHasMore,
+      bool hasMoreInClampedCol,
     ) {
       final children = directChildren[node] ?? const <Reply>[];
       final visualDepth = trueDepth > maxDepth ? maxDepth : trueDepth;
-      // 当到达视觉深度上限时，不再为下一层开新缩进列
+      // 当到达视觉深度上限时，不再为下一层开新缩进列，而是将所有后代扁平化挂在同一父干线上
+      final atVisualCap = maxDepth > 0 && visualDepth == maxDepth;
       final hasVisualChildren = children.isNotEmpty && visualDepth < maxDepth;
+      // 在视觉深度上限处，只要当前节点还有扁平化子节点或同列后续仍有兄弟/分支，
+      // 父干线（col = maxDepth - 1）就必须继续向下延伸，避免连线在拐角处提前中断“缺一节”
+      final effectiveIsLastSibling = atVisualCap
+          ? !(children.isNotEmpty || hasMoreInClampedCol)
+          : isLastSibling;
 
       nodes.add(
         ThreadedTreeNode(
@@ -394,7 +401,7 @@ ThreadedTreeData buildThreadedTree(
           trueDepth: trueDepth,
           parentPid: parentPid,
           hasChildren: hasVisualChildren,
-          isLastSibling: isLastSibling,
+          isLastSibling: effectiveIsLastSibling,
           ancestorHasMore: List<bool>.unmodifiable(ancestorHasMore),
           isLastInTree: false,
         ),
@@ -410,17 +417,21 @@ ThreadedTreeData buildThreadedTree(
           }
           nextAncestors.add(!childIsLast);
         }
+        final childHasMoreInClampedCol = atVisualCap
+            ? (!childIsLast || hasMoreInClampedCol)
+            : (maxDepth > 0 && visualDepth + 1 == maxDepth && !childIsLast);
         dfs(
           child,
           trueDepth + 1,
           node.pid,
           childIsLast,
           nextAncestors,
+          childHasMoreInClampedCol,
         );
       }
     }
 
-    dfs(root, 0, null, true, const []);
+    dfs(root, 0, null, true, const [], false);
 
     if (nodes.length > treeStartIdx) {
       final last = nodes.last;
