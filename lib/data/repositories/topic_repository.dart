@@ -789,24 +789,55 @@ class TopicRepository {
         msg.contains('未找到');
   }
 
-  Future<TopicListData> searchTopic({
+  static String buildSearchQueryPath({
     required String keyword,
     int? fid,
+    int type = 0,
     bool content = false,
     int page = 1,
-  }) async {
-    final encodedKey = code_utils.urlEncodeGbk(keyword);
+    String? fidGroup,
+  }) {
+    final encodedKey = Uri.encodeQueryComponent(keyword);
     final buffer = StringBuffer(
-      'thread.php?__output=8&key=$encodedKey&page=$page',
+      'thread.php?__output=8&__inchst=UTF8&key=$encodedKey&page=$page',
     );
     if (fid != null) {
-      buffer.write('&fid=$fid');
+      if (type == 1) {
+        buffer.write('&stid=$fid');
+      } else {
+        buffer.write('&fid=$fid');
+        if (fid < 0 && (fidGroup == null || fidGroup.isEmpty)) {
+          buffer.write('&fidgroup=user');
+        }
+      }
+    }
+    if (fidGroup != null && fidGroup.isNotEmpty) {
+      buffer.write('&fidgroup=$fidGroup');
     }
     if (content) {
       buffer.write('&content=1');
     }
+    return buffer.toString();
+  }
+
+  Future<TopicListData> _searchSingleScope({
+    required String keyword,
+    int? fid,
+    int type = 0,
+    bool content = false,
+    int page = 1,
+    String? fidGroup,
+  }) async {
+    final path = buildSearchQueryPath(
+      keyword: keyword,
+      fid: fid,
+      type: type,
+      content: content,
+      page: page,
+      fidGroup: fidGroup,
+    );
     try {
-      final response = await _dio.get<Map<String, dynamic>>(buffer.toString());
+      final response = await _dio.get<Map<String, dynamic>>(path);
       return TopicListData.fromJson(response.data ?? const {}, page);
     } on DioException catch (e) {
       if (_isEmptySearchMessage(e)) {
@@ -814,6 +845,110 @@ class TopicRepository {
       }
       rethrow;
     }
+  }
+
+  static TopicListData _mergeSearchScopes(
+    TopicListData official,
+    TopicListData user,
+  ) {
+    final seenTids = <int>{};
+    final seenFallbackKeys = <String>{};
+    final merged = <Topic>[];
+
+    void addAll(List<Topic> items) {
+      for (final t in items) {
+        final tid = t.tid;
+        if (tid != null) {
+          if (!seenTids.add(tid)) continue;
+        } else {
+          final key = '${t.subject}|${t.author}|${t.postDate}';
+          if (!seenFallbackKeys.add(key)) continue;
+        }
+        merged.add(t);
+      }
+    }
+
+    addAll(official.topics);
+    addAll(user.topics);
+
+    merged.sort((a, b) {
+      final ta = a.lastPost ?? a.postDate ?? 0;
+      final tb = b.lastPost ?? b.postDate ?? 0;
+      return tb.compareTo(ta);
+    });
+
+    final rowsA = official.rows ?? official.topics.length;
+    final rowsB = user.rows ?? user.topics.length;
+    final effectiveRows = rowsA >= rowsB ? rowsA : rowsB;
+    final topicRows = official.topicRows > 0
+        ? official.topicRows
+        : (user.topicRows > 0 ? user.topicRows : 35);
+    final rRows = official.rRows > 0
+        ? official.rRows
+        : (user.rRows > 0 ? user.rRows : 20);
+
+    return TopicListData(
+      forum: official.forum,
+      rows: merged.isEmpty ? 0 : effectiveRows,
+      topics: merged,
+      currentRows: merged.length,
+      topicRows: topicRows,
+      rRows: rRows,
+    );
+  }
+
+  Future<TopicListData> searchTopic({
+    required String keyword,
+    int? fid,
+    int type = 0,
+    bool content = false,
+    int page = 1,
+  }) async {
+    if (fid != null) {
+      return _searchSingleScope(
+        keyword: keyword,
+        fid: fid,
+        type: type,
+        content: content,
+        page: page,
+      );
+    }
+
+    // 全站搜索：NGA 默认只查非用户版（fid > 0），需并发补查 fidgroup=user（用户版，fid < 0）后合并去重。
+    Object? officialErr;
+    Object? userErr;
+    TopicListData? officialData;
+    TopicListData? userData;
+
+    await Future.wait([
+      _searchSingleScope(
+        keyword: keyword,
+        content: content,
+        page: page,
+      ).then((v) {
+        officialData = v;
+      }).catchError((Object e) {
+        officialErr = e;
+      }),
+      _searchSingleScope(
+        keyword: keyword,
+        content: content,
+        page: page,
+        fidGroup: 'user',
+      ).then((v) {
+        userData = v;
+      }).catchError((Object e) {
+        userErr = e;
+      }),
+    ]);
+
+    if (officialData == null && userData == null) {
+      throw officialErr ?? userErr!;
+    }
+    return _mergeSearchScopes(
+      officialData ?? TopicListData.fromJson(const {}, page),
+      userData ?? TopicListData.fromJson(const {}, page),
+    );
   }
 
   Future<int> insertTopicHistory(TopicHistory history) async {

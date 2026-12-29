@@ -75,6 +75,10 @@ flutter build apk --release
 
 ## 更新日志
 
+### v2.0.49
+- **修复 NGA 中文关键词搜索与负数版块/合集版内搜索失效**：`TopicRepository.searchTopic` 改用 `__inchst=UTF8` + UTF-8 编码，彻底解决中文搜索词（如「信号」）被误解析并命中无关陈年旧帖的问题；版内搜索在负数 `fid` 用户版面（如影音讨论区 `-576177`、网事杂谈 `-7`、晴风村 `-7955747`）下自动补带 `fidgroup=user`，并由 `ForumDetailPage` 透传 `initialType` 至 `SearchPage`，合集（`type == 1`）改传 `stid=` 不再搜偏。
+- **NGA 全站搜索覆盖全部官方版与用户版**：全站搜索（`fid == null`）并发查询非用户版与 `fidgroup=user` 用户版并按 `tid` 去重、按时间倒序合并，单侧空结果或异常时自动容错降级，确保全站所有版块帖子均可搜到。
+
 ### v2.0.48
 - **优化 NGA 未读帖子首次打开掉帧（`topic_detail_page.dart`）**：
   - **首帧渐进式预渲染缓冲区**：未读冷帖在首次展示正文时先使用 `250px` 轻量 `scrollCacheExtent` 仅渲染首屏可见楼层，避免未命中 `NgaHtmlCache` 时在同一帧同步解析下方 `1200px` 屏幕外楼层的 UBB/HTML 撑爆帧耗时；首帧落位 `120ms` 后自动平滑展开回 `1200px` 缓冲保证滚动顺滑（已读热缓存秒开则直接保持 `1200px`）。

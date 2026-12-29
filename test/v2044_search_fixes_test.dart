@@ -5,7 +5,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:nga_material/core/code_utils.dart' as code_utils;
 import 'package:nga_material/data/core/app_database.dart';
 import 'package:nga_material/data/core/nga_dio_configurator.dart';
 import 'package:nga_material/data/repositories/topic_repository.dart';
@@ -98,9 +97,10 @@ void main() {
         final repo = TopicRepository(db, dio, () async => null);
 
         await repo.searchTopic(keyword: '琳院长', page: 1);
-        final expectedKey = code_utils.urlEncodeGbk('琳院长');
+        final expectedKey = Uri.encodeQueryComponent('琳院长');
         expect(capturedPath, contains('key=$expectedKey'));
         expect(capturedPath, contains('__output=8'));
+        expect(capturedPath, contains('__inchst=UTF8'));
 
         final emptyDio = Dio(BaseOptions(baseUrl: 'https://bbs.nga.cn/'));
         emptyDio.httpClientAdapter = _StubAdapter((options) async {

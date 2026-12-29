@@ -259,7 +259,7 @@ class _ForumDetailPageState extends ConsumerState<ForumDetailPage>
               onPressed: () {
                 Navigator.of(context).push(
                   SpringOptionPageRoute<void>(
-                    builder: (_) => SearchPage(initialFid: widget.fid),
+                    builder: (_) => SearchPage(initialFid: widget.fid, initialType: widget.type),
                   ),
                 );
               },
