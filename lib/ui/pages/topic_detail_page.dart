@@ -128,6 +128,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   int? _highlightedPid;
   Timer? _highlightTimer;
   Timer? _centerPidThrottle;
+  Timer? _expandCacheExtentTimer;
+  Timer? _historyTimer;
+  bool _expandedCacheExtent = false;
   Animation<double>? _routeAnimation;
 
   @override
@@ -140,6 +143,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _scrollCtrl.addListener(_onScroll);
     final offline = widget.offlinePages;
     if (offline != null && offline.isNotEmpty) {
+      _expandedCacheExtent = true;
       _applyOfflinePages(offline);
     } else {
       final pid = widget.initialPid;
@@ -164,6 +168,8 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
     _scrollCtrl.removeListener(_onScroll);
     _highlightTimer?.cancel();
     _centerPidThrottle?.cancel();
+    _expandCacheExtentTimer?.cancel();
+    _historyTimer?.cancel();
     _currentPageNotifier.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -379,6 +385,7 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         _loadedEndPage = page;
         _currentPage = page;
         _maxPage = cached.maxPage;
+        _expandedCacheExtent = true;
         _loading = false;
         _loadingMore = false;
         _treeAutoLoading = false;
@@ -428,10 +435,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         forceRefresh: forceRefresh,
       );
       if (!mounted || gen != _loadGeneration) return;
-      // 最多等待 220ms 让进场动画过半，不再硬等完整 480ms 尾帧拖慢首屏展示。
+      // 等待进场弹簧动画基本落位（最多 450ms，动画提前结束则 0ms 放行），
+      // 避免未读冷帖在动画高速运动期抢跑构建大量未缓存富文本导致掉帧。
       await waitForRouteTransition(
         _routeAnimation,
-        maxWait: const Duration(milliseconds: 220),
+        maxWait: const Duration(milliseconds: 450),
       );
       if (!mounted || gen != _loadGeneration) return;
       _replyKeys.clear();
@@ -440,6 +448,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
         ..clear()
         ..[page] = data;
       _rebuildMergedCaches();
+      if (initial) {
+        _expandedCacheExtent = false;
+      }
       setState(() {
         _data = data;
         _loadedStartPage = page;
@@ -456,6 +467,17 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
           final maxExtent = _scrollCtrl.position.maxScrollExtent;
           _scrollCtrl.jumpTo(scrollToOffset.clamp(0.0, maxExtent));
         }
+        // 首帧仅渲染可见区域附近，稳定后再平滑展开 1200px 预渲染缓冲区
+        if (!_expandedCacheExtent) {
+          _expandCacheExtentTimer?.cancel();
+          _expandCacheExtentTimer = Timer(
+            const Duration(milliseconds: 120),
+            () {
+              if (!mounted || _expandedCacheExtent) return;
+              setState(() => _expandedCacheExtent = true);
+            },
+          );
+        }
       });
       _recordHistory(repo, data);
       if (_treeMode && _maxPage > 1) {
@@ -471,15 +493,30 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
   }
 
   void _recordHistory(TopicRepository repo, TopicDetailData data) {
-    if (data.topic.tid == null || data.topic.tid! <= 0) return;
+    final tid = data.topic.tid;
+    if (tid == null || tid <= 0) return;
     final history = data.topic.createHistory();
-    // 错开进场转场收尾与首帧楼层渲染，避免底层版块列表立即监听刷新抢占 UI 帧。
-    Future<void>.delayed(const Duration(milliseconds: 180), () async {
-      await repo.insertTopicHistory(history);
-      if (mounted) {
-        ref.invalidate(historyTopicIdsProvider);
-      }
-    });
+    _historyTimer?.cancel();
+    // 等进场动画彻底结束并错开首帧渲染后再落盘历史记录，
+    // 且已读帖子跳过不必要的全量 invalidate，避免底层列表页抢帧重建。
+    unawaited(
+      waitForRouteTransition(
+        _routeAnimation,
+        maxWait: const Duration(milliseconds: 520),
+      ).then((_) {
+        if (!mounted) return;
+        _historyTimer?.cancel();
+        _historyTimer = Timer(const Duration(milliseconds: 220), () async {
+          if (!mounted) return;
+          final alreadyVisited =
+              ref.read(historyTopicIdsProvider).value?.contains(tid) ?? false;
+          await repo.insertTopicHistory(history);
+          if (mounted && !alreadyVisited) {
+            ref.invalidate(historyTopicIdsProvider);
+          }
+        });
+      }),
+    );
   }
 
   Future<void> _loadNextPage() async {
@@ -1341,6 +1378,13 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
 
   Future<void> _autoLoadTreePages(int gen) async {
     if (_offline || !_treeMode || _treeAutoLoading) return;
+    await waitForRouteTransition(
+      _routeAnimation,
+      maxWait: const Duration(milliseconds: 520),
+    );
+    if (!mounted || _offline || !_treeMode || _treeAutoLoading || gen != _loadGeneration) {
+      return;
+    }
     final targetEnd = math.min(_maxPage, _treeAutoLoadMaxPages);
     final pending = <int>[
       for (var p = 1; p <= targetEnd; p++)
@@ -1765,7 +1809,9 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                 child: ListView.builder(
                   controller: _scrollCtrl,
                   physics: kAppBouncingScrollPhysics,
-                  scrollCacheExtent: ScrollCacheExtent.pixels(1200),
+                  scrollCacheExtent: ScrollCacheExtent.pixels(
+                    _expandedCacheExtent ? 1200 : 250,
+                  ),
                   padding: EdgeInsets.only(top: topBarHeight, bottom: 100),
                 itemCount: bodyItemCount + 2,
                 itemBuilder: (context, index) {
