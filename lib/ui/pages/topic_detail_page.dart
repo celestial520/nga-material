@@ -2148,16 +2148,11 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                     ),
                                   ),
                                   IconButton(
-                                    tooltip: '刷新当前页',
+                                    tooltip: '回到顶部',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: _loading
                                         ? null
-                                        : () => _loadPage(
-                                            currentPage,
-                                            scrollToOffset:
-                                                _currentScrollOffset,
-                                            forceRefresh: true,
-                                          ),
+                                        : _jumpToTopOfThread,
                                     icon: _loading
                                         ? const SizedBox(
                                             width: 16,
@@ -2166,7 +2161,10 @@ class _TopicDetailPageState extends ConsumerState<TopicDetailPage> {
                                               strokeWidth: 2,
                                             ),
                                           )
-                                        : const Icon(Icons.refresh, size: 19),
+                                        : const Icon(
+                                            Icons.vertical_align_top,
+                                            size: 19,
+                                          ),
                                   ),
                                 ],
                               );

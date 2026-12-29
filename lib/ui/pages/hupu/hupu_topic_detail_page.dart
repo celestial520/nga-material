@@ -441,11 +441,15 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
   }
 
   void _jumpToTop() {
+    if (_loading) return;
     if (!_isOfflineMode && _loadedStartPage > 1) {
       _load(page: 1, reset: true);
       return;
     }
     if (_scrollCtrl.hasClients) {
+      if (_scrollCtrl.offset > 80) {
+        setState(() => _jumpBackOffset = _scrollCtrl.offset);
+      }
       _scrollCtrl.animateTo(
         0,
         duration: const Duration(milliseconds: 260),
@@ -1836,15 +1840,9 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                 icon: const Icon(Icons.chevron_right, size: 20),
                               ),
                               IconButton(
-                                tooltip: '刷新当前页',
+                                tooltip: '回到顶部',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: _isOfflineMode || _loading
-                                    ? null
-                                    : () => _load(
-                                        page: _page,
-                                        reset: true,
-                                        forceRefresh: true,
-                                      ),
+                                onPressed: _loading ? null : _jumpToTop,
                                 icon: _loading
                                     ? const SizedBox(
                                         width: 16,
@@ -1853,7 +1851,10 @@ class _HupuTopicDetailPageState extends ConsumerState<HupuTopicDetailPage> {
                                           strokeWidth: 2,
                                         ),
                                       )
-                                    : const Icon(Icons.refresh, size: 19),
+                                    : const Icon(
+                                        Icons.vertical_align_top,
+                                        size: 19,
+                                      ),
                               ),
                               SpringPopupMenuButton<String>(
                                 tooltip: '快捷操作',
