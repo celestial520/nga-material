@@ -37,4 +37,24 @@ class SavedTopicStore {
   Future<void> delete(int tid) => _store.record(tid).delete(database);
 
   Future<int> clear() => _store.delete(database);
+
+  /// 导出全部 NGA 离线整帖的原始 JSON 列表（用于完整备份）。
+  Future<List<Map<String, dynamic>>> exportRawList() async {
+    final records = await _store.find(
+      database,
+      finder: Finder(sortOrders: [SortOrder('savedAtMs', false)]),
+    );
+    return [for (final r in records) Map<String, dynamic>.from(r.value)];
+  }
+
+  /// 从备份导入 NGA 离线整帖原始 JSON 列表（按 tid 覆盖写入，保留未冲突旧项）。
+  Future<void> importRawList(List<Map<String, dynamic>> items) async {
+    await database.transaction((tx) async {
+      for (final raw in items) {
+        final tid = raw['tid'];
+        if (tid is! int || tid <= 0) continue;
+        await _store.record(tid).put(tx, Map<String, dynamic>.from(raw));
+      }
+    });
+  }
 }

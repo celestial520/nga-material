@@ -986,4 +986,19 @@ class TopicRepository {
   Future<void> deleteHistoryById(int id) => _historyStore.record(id).delete(database);
 
   Future<int> deleteAllHistory() => _historyStore.delete(database);
+
+  /// 从备份全量替换 NGA 浏览历史（按 tid 去重）。
+  Future<void> replaceAllHistories(List<TopicHistory> histories) async {
+    final seen = <int>{};
+    final deduped = <TopicHistory>[];
+    for (final h in histories) {
+      if (seen.add(h.tid)) deduped.add(h);
+    }
+    await database.transaction((tx) async {
+      await _historyStore.delete(tx);
+      for (final h in deduped) {
+        await _historyStore.add(tx, h.toJson());
+      }
+    });
+  }
 }

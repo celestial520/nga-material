@@ -105,6 +105,37 @@ class UserRepository {
     _invalidateDefaultUserCache();
   }
 
+  /// 从备份全量替换已登录账号列表，确保非空时至少且仅有一个活跃账号。
+  Future<void> replaceAllLoginUsers(List<CacheUser> users) async {
+    final cleaned = <CacheUser>[];
+    final seen = <String>{};
+    for (final u in users) {
+      final uid = u.uid.trim();
+      final cid = u.cid.trim();
+      if (uid.isEmpty || cid.isEmpty || !seen.add(uid)) continue;
+      final name = code_utils.decodeNgaUsername(u.nickname).trim();
+      cleaned.add(
+        CacheUser(uid, cid, name.isEmpty ? 'UID $uid' : name, u.enabled),
+      );
+    }
+    if (cleaned.isEmpty) return;
+
+    var enabledIdx = cleaned.indexWhere((u) => u.enabled);
+    if (enabledIdx < 0) enabledIdx = 0;
+
+    await database.transaction((tx) async {
+      await _store.delete(tx);
+      for (var i = 0; i < cleaned.length; i++) {
+        final u = cleaned[i];
+        await _store.add(
+          tx,
+          CacheUser(u.uid, u.cid, u.nickname, i == enabledIdx).toJson(),
+        );
+      }
+    });
+    _invalidateDefaultUserCache();
+  }
+
   Future<bool> setDefault(CacheUser target) async {
     final prev = await getDefaultUser();
     if (prev != null) {

@@ -1,5 +1,6 @@
 package com.nga.material.nga_material
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,8 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.nga.material/installer"
         private const val ICON_CHANNEL = "com.nga.material/app_icon"
         private const val SHARE_CHANNEL = "com.nga.material/share"
+        private const val REQ_SAVE_JSON = 4101
+        private const val REQ_PICK_JSON = 4102
         private val ICON_ALIASES = linkedMapOf(
             "icon_n02" to ".AliasIconN02",
             "icon_03" to ".AliasIcon03",
@@ -25,6 +28,9 @@ class MainActivity : FlutterActivity() {
             "icon_69" to ".AliasIcon69",
         )
     }
+
+    private var pendingFileResult: MethodChannel.Result? = null
+    private var pendingSaveContent: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -272,8 +278,96 @@ class MainActivity : FlutterActivity() {
                         result.error("SHARE_FAILED", e.message, null)
                     }
                 }
+                "saveJsonFile" -> {
+                    val fileName = call.argument<String>("fileName") ?: "nga_material_backup.json"
+                    val content = call.argument<String>("content")
+                    if (content == null) {
+                        result.error("INVALID_CONTENT", "备份内容为空", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingFileResult?.error("CANCELLED", "操作被新请求覆盖", null)
+                    pendingFileResult = result
+                    pendingSaveContent = content
+                    try {
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TITLE, fileName)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_SAVE_JSON)
+                    } catch (e: Exception) {
+                        pendingFileResult = null
+                        pendingSaveContent = null
+                        result.error("SAVE_FAILED", e.message, null)
+                    }
+                }
+                "pickJsonFile" -> {
+                    pendingFileResult?.error("CANCELLED", "操作被新请求覆盖", null)
+                    pendingFileResult = result
+                    pendingSaveContent = null
+                    try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf("application/json", "text/plain", "application/octet-stream")
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_JSON)
+                    } catch (e: Exception) {
+                        pendingFileResult = null
+                        result.error("PICK_FAILED", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_SAVE_JSON) {
+            val cb = pendingFileResult
+            val content = pendingSaveContent
+            pendingFileResult = null
+            pendingSaveContent = null
+            if (cb == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null || content == null) {
+                cb.success(false)
+                return
+            }
+            try {
+                contentResolver.openOutputStream(data.data!!, "wt")?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                cb.success(true)
+            } catch (e: Exception) {
+                cb.error("WRITE_FAILED", e.message, null)
+            }
+            return
+        }
+        if (requestCode == REQ_PICK_JSON) {
+            val cb = pendingFileResult
+            pendingFileResult = null
+            if (cb == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                cb.success(null)
+                return
+            }
+            try {
+                val text = contentResolver.openInputStream(data.data!!)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                }
+                cb.success(text)
+            } catch (e: Exception) {
+                cb.error("READ_FAILED", e.message, null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 }

@@ -467,6 +467,16 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   /// 导出所有非敏感配置。**绝不**导出 lastCheckInByUid 或任何账号信息。
+  Future<void> importLastCheckInByUid(Map<String, String> map) async {
+    if (map.isEmpty) return;
+    final merged = {...state.lastCheckInByUid, ...map};
+    state = state.copyWith(lastCheckInByUid: merged);
+    await ref
+        .read(appStorageProvider)
+        .prefs
+        .setString(_kLastCheckInByUid, json.encode(merged));
+  }
+
   Map<String, dynamic> exportSettingsMap() {
     return {
       'themeMode': state.themeMode.index,
@@ -1198,6 +1208,22 @@ class HupuVisitedTopicIdsNotifier extends Notifier<Set<String>> {
     state = Set<String>.from(ordered);
     await ref.read(appStorageProvider).prefs.setStringList(_kPrefKey, ordered);
   }
+
+  Future<void> replaceAll(List<String> tids) async {
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final raw in tids) {
+      final tid = raw.trim();
+      if (tid.isNotEmpty && seen.add(tid)) {
+        cleaned.add(tid);
+      }
+    }
+    if (cleaned.length > _maxEntries) {
+      cleaned.removeRange(0, cleaned.length - _maxEntries);
+    }
+    state = Set<String>.from(cleaned);
+    await ref.read(appStorageProvider).prefs.setStringList(_kPrefKey, cleaned);
+  }
 }
 
 /// 虎扑独立递进树阅读开关（与 NGA `settingsProvider.threadReadMode` 完全隔离，互不覆盖）。
@@ -1549,6 +1575,21 @@ class HupuOfflineTopicsNotifier extends Notifier<List<HupuOfflineTopic>> {
     }
     await prefs.remove(_kIndexKey);
     state = const [];
+  }
+
+  List<Map<String, dynamic>> exportRawList() => [
+    for (final t in state) t.toJson(),
+  ];
+
+  Future<void> importRawList(List<Map<String, dynamic>> items) async {
+    for (final raw in items.reversed) {
+      try {
+        final record = HupuOfflineTopic.fromJson(raw);
+        if (record.tid.isNotEmpty) {
+          await save(record);
+        }
+      } catch (_) {}
+    }
   }
 }
 
